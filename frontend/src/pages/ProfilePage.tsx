@@ -62,7 +62,7 @@ export function ProfilePage() {
   );
   const [errors, setErrors] = useState<ProfileValidationErrors>({});
   const [feedback, setFeedback] = useState<{
-    tone: "emerald" | "neutral";
+    tone: "emerald" | "neutral" | "danger";
     title: string;
     message: string;
   } | null>(null);
@@ -111,7 +111,11 @@ export function ProfilePage() {
     const validationErrors = validateFields(draftFields);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
-      setFeedback(null);
+      setFeedback({
+        tone: "danger",
+        title: "Validation Error",
+        message: "Fix the highlighted profile field before saving.",
+      });
       if (validationErrors.fullName) {
         document.getElementById("profile-full-name")?.focus();
       } else if (validationErrors.jobTitle) {
@@ -144,10 +148,13 @@ export function ProfilePage() {
       className="mx-auto flex w-full max-w-[820px] min-w-0 flex-col pb-4"
     >
       {/* Page Header Row */}
-      <header className="flex flex-col justify-between gap-3 border-b border-border-default pb-4 sm:flex-row sm:items-center">
-        <div className="min-w-0 space-y-1">
+      <header className="flex flex-col justify-between gap-3 border-b border-border-default pb-4 sm:flex-row sm:items-end">
+        <div className="min-w-0 space-y-1.5">
+          <span className="block font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-metadata">
+            Personal Account · Identity &amp; Defaults
+          </span>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold tracking-tight text-text-primary sm:text-[24px]">
+            <h1 className="font-display text-[26px] font-medium leading-tight tracking-[-0.02em] text-text-primary sm:text-[30px]">
               Profile
             </h1>
             {isDirty ? (
@@ -162,7 +169,7 @@ export function ProfilePage() {
                 tone="neutral"
                 label="Mock Profile · PATCH /api/v1/profile pending"
                 showDot={false}
-                className="text-[10px]"
+                className="max-w-full !whitespace-normal text-left text-[10px] sm:!whitespace-nowrap"
               />
             )}
           </div>
@@ -191,9 +198,15 @@ export function ProfilePage() {
       {/* Validation Summary or Save/Cancel Feedback Banner */}
       {feedback && (
         <div
-          role="status"
+          role={feedback.tone === "danger" ? "alert" : "status"}
           aria-live="polite"
-          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-border-interactive bg-surface-2 px-3.5 py-2.5 text-xs"
+          className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border px-3.5 py-2.5 text-xs ${
+            feedback.tone === "danger"
+              ? "border-danger/40 bg-section-clay/65"
+              : feedback.tone === "emerald"
+                ? "border-section-sage-border bg-section-sage/45"
+                : "border-border-interactive bg-surface-1"
+          }`}
         >
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge
@@ -206,7 +219,7 @@ export function ProfilePage() {
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="font-mono text-[11px] text-text-metadata hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan"
+            className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] px-2 font-mono text-[11px] text-text-metadata transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
           >
             Dismiss
           </button>
@@ -229,16 +242,25 @@ export function ProfilePage() {
       <ProfileSecuritySection authStatusRows={PROFILE_MOCK_DATA.authStatusRows} />
 
       {/* Section 4: Personal Delegation Defaults (Matches Stitch Section 4) */}
-      <section aria-label="Delegation defaults" className="pt-6">
-        <span className="mb-4 block font-mono text-[11px] uppercase tracking-wider text-text-metadata">
+      <section
+        aria-labelledby="profile-delegation-heading"
+        className="pt-6"
+      >
+        <h2
+          id="profile-delegation-heading"
+          className="mb-4 font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata"
+        >
           Delegation Defaults
-        </span>
+        </h2>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-4 sm:grid-cols-2">
           <div className="flex flex-col">
-            <span className="mb-1.5 text-xs font-medium text-text-secondary">
+            <label
+              htmlFor="profile-default-report-format-trigger"
+              className="mb-1.5 text-xs font-medium text-text-secondary"
+            >
               Default Report Format
-            </span>
+            </label>
             <SelectDropdown<DefaultReportFormat>
               id="profile-default-report-format"
               label="Default report format"
@@ -251,9 +273,12 @@ export function ProfilePage() {
           </div>
 
           <div className="flex flex-col">
-            <span className="mb-1.5 text-xs font-medium text-text-secondary">
+            <label
+              htmlFor="profile-default-region-trigger"
+              className="mb-1.5 text-xs font-medium text-text-secondary"
+            >
               Default Research Region
-            </span>
+            </label>
             <SelectDropdown<WorkspaceRegion>
               id="profile-default-region"
               label="Default research region"

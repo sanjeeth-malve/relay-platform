@@ -13,22 +13,25 @@ export function ProfileSecuritySection({
     <>
       {/* Section 2: Authentication & Security (Honest Prototype State) */}
       <section
-        aria-label="Authentication and security"
+        aria-labelledby="profile-security-heading"
         className="border-b border-border-default py-6"
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
+          <h2
+            id="profile-security-heading"
+            className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata"
+          >
             Authentication &amp; Security
-          </span>
+          </h2>
           <Link
             to="/login"
-            className="font-mono text-[11px] text-accent-cyan hover:underline focus-visible:outline-2 focus-visible:outline-accent-cyan whitespace-nowrap"
+            className="inline-flex min-h-[30px] items-center rounded-[var(--radius-badge)] px-2 py-1 font-mono text-[11px] text-brand-forest hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring whitespace-nowrap"
           >
             View Sign-In Screen ↗
           </Link>
         </div>
 
-        <div className="divide-y divide-border-default rounded-[6px] border border-border-default bg-surface-1">
+        <div className="divide-y divide-border-default rounded-[var(--radius-control)] border border-border-default bg-surface-1">
           {authStatusRows.map((row) => (
             <div
               key={row.id}
@@ -53,19 +56,22 @@ export function ProfileSecuritySection({
 
       {/* Section 3: Active Sessions (Transparent Client Preview) */}
       <section
-        aria-label="Session overview"
+        aria-labelledby="profile-session-heading"
         className="border-b border-border-default py-6"
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
+          <h2
+            id="profile-session-heading"
+            className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata"
+          >
             Session Overview
-          </span>
+          </h2>
           <span className="font-mono text-[10px] text-text-metadata">
             Multi-session management requires Supabase Auth
           </span>
         </div>
 
-        <div className="rounded-[6px] border border-border-default bg-surface-1 p-4">
+        <div className="rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div className="flex min-w-0 items-center gap-3">
               <svg

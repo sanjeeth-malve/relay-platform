@@ -33,8 +33,8 @@ export function ReportTableOfContents({
           <div className="flex flex-wrap items-center gap-3 tabular-nums">
             <span>Entities: {report.entitiesCount}</span>
             <span>Sources: {report.sourcesCheckedCount}</span>
-            <span className="text-accent-emerald">
-              Confidence: {report.confidenceScoreLabel}
+            <span className="text-success">
+              Coverage: {report.confidenceScoreLabel}
             </span>
           </div>
         </div>
@@ -53,9 +53,9 @@ export function ReportTableOfContents({
                   event.preventDefault();
                   onSelectSection(item.id);
                 }}
-                className={`rounded-[4px] border px-2 py-1 font-mono text-[11px] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+                className={`inline-flex min-h-[34px] items-center rounded-[var(--radius-badge)] border px-2.5 py-1 font-mono text-[11px] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
                   isActive
-                    ? "border-accent-cyan bg-surface-2 text-accent-cyan"
+                    ? "border-brand-forest bg-surface-2 text-brand-forest"
                     : "border-border-default bg-canvas text-text-secondary hover:border-border-interactive hover:text-text-primary"
                 }`}
               >
@@ -87,9 +87,9 @@ export function ReportTableOfContents({
                     event.preventDefault();
                     onSelectSection(item.id);
                   }}
-                  className={`flex items-center gap-2 rounded-r-[4px] border-l-2 px-2 py-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+                  className={`flex items-center gap-2 rounded-r-[var(--radius-badge)] border-l-2 px-2 py-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
                     isActive
-                      ? "border-accent-cyan bg-surface-2 font-medium text-text-primary"
+                      ? "border-brand-forest bg-surface-2 font-medium text-text-primary"
                       : "border-transparent text-text-secondary hover:bg-surface-2/50 hover:text-text-primary"
                   }`}
                 >
@@ -118,7 +118,7 @@ export function ReportTableOfContents({
           </div>
           <div className="flex items-center justify-between gap-2">
             <dt className="text-text-metadata">Verified Facts</dt>
-            <dd className="text-accent-emerald tabular-nums">
+            <dd className="text-success tabular-nums">
               {report.verifiedCount}
             </dd>
           </div>
@@ -127,7 +127,7 @@ export function ReportTableOfContents({
             <dd
               className={`tabular-nums ${
                 report.unverifiedCount > 0
-                  ? "text-accent-amber"
+                  ? "text-warning"
                   : "text-text-secondary"
               }`}
             >
@@ -135,8 +135,8 @@ export function ReportTableOfContents({
             </dd>
           </div>
           <div className="flex items-center justify-between gap-2 border-t border-border-default pt-2 font-medium">
-            <dt className="text-accent-emerald">Verification</dt>
-            <dd className="text-accent-emerald tabular-nums">
+            <dt className="text-success">Coverage Score</dt>
+            <dd className="text-success tabular-nums">
               {report.confidenceScoreLabel}
             </dd>
           </div>

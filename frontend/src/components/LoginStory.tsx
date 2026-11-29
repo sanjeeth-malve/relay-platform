@@ -7,6 +7,7 @@ import {
   useTransform,
   type MotionValue,
 } from "framer-motion";
+import { useMotionPreference } from "../context/MotionPreferenceContext";
 
 // ---------------------------------------------------------------------------
 // Content Definitions (strictly aligned with RELAY product & MVP scope)
@@ -164,7 +165,8 @@ export function LoginStory() {
     1: true,
   });
 
-  const shouldReduceMotion = Boolean(useReducedMotion());
+  const { reducedMotion } = useMotionPreference();
+  const shouldReduceMotion = Boolean(useReducedMotion()) || reducedMotion;
   const isDesktop = useIsDesktop();
 
   // Observe story sections for one-time reveal on entry and active chapter tracking.

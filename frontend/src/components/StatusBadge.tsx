@@ -9,7 +9,17 @@ export type TaskStatus =
   | "failed"
   | "cancelled";
 
-export type BadgeTone = "neutral" | "cyan" | "emerald" | "amber" | "danger";
+export type BadgeTone =
+  | "neutral"
+  | "info"
+  | "cyan"
+  | "emerald"
+  | "amber"
+  | "danger"
+  | "forest"
+  | "planning"
+  | "input"
+  | "cancelled";
 
 export interface StatusBadgeProps {
   status?: TaskStatus;
@@ -21,30 +31,41 @@ export interface StatusBadgeProps {
 
 const statusConfig: Record<TaskStatus, { label: string; tone: BadgeTone }> = {
   queued: { label: "queued", tone: "neutral" },
-  planning: { label: "planning", tone: "cyan" },
-  running: { label: "running", tone: "cyan" },
-  waiting_input: { label: "waiting_input", tone: "amber" },
+  planning: { label: "planning", tone: "planning" },
+  running: { label: "running", tone: "info" },
+  waiting_input: { label: "waiting_input", tone: "input" },
   waiting_approval: { label: "waiting_approval", tone: "amber" },
-  verifying: { label: "verifying", tone: "cyan" },
+  verifying: { label: "verifying", tone: "forest" },
   completed: { label: "completed", tone: "emerald" },
   failed: { label: "failed", tone: "danger" },
-  cancelled: { label: "cancelled", tone: "neutral" },
+  cancelled: { label: "cancelled", tone: "cancelled" },
 };
 
 const toneClasses: Record<BadgeTone, string> = {
   neutral: "bg-surface-2 text-text-secondary border-border-default",
-  cyan: "bg-accent-cyan/10 text-accent-cyan border-accent-cyan/30",
-  emerald: "bg-accent-emerald/10 text-accent-emerald border-accent-emerald/30",
-  amber: "bg-accent-amber/10 text-accent-amber border-accent-amber/30",
-  danger: "bg-accent-danger/10 text-accent-danger border-accent-danger/30",
+  planning: "bg-section-mist/75 text-info border-dashed border-info/55",
+  info: "bg-info/10 text-info border-info/40",
+  cyan: "bg-info/10 text-info border-info/40",
+  forest: "bg-section-sage/85 text-brand-forest border-section-sage-border",
+  input: "bg-section-ochre/85 text-text-primary border-info/45",
+  emerald: "bg-success/10 text-success border-success/40",
+  amber: "bg-section-clay/75 text-warning border-warning-border/50",
+  danger: "bg-danger/10 text-danger border-danger/45",
+  cancelled:
+    "bg-surface-2/85 text-text-secondary border-dashed border-border-interactive/65",
 };
 
 const dotClasses: Record<BadgeTone, string> = {
   neutral: "bg-text-metadata",
-  cyan: "bg-accent-cyan",
-  emerald: "bg-accent-emerald",
-  amber: "bg-accent-amber",
-  danger: "bg-accent-danger",
+  planning: "border-[1.5px] border-info bg-transparent",
+  info: "bg-info",
+  cyan: "bg-info",
+  forest: "bg-brand-forest",
+  input: "bg-info",
+  emerald: "bg-success",
+  amber: "bg-warning",
+  danger: "bg-danger",
+  cancelled: "bg-text-disabled",
 };
 
 export function StatusBadge({
@@ -60,7 +81,7 @@ export function StatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 font-mono text-[11px] leading-4 whitespace-nowrap ${toneClasses[finalTone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-[var(--radius-badge)] border px-2 py-0.5 font-mono text-[11px] leading-4 whitespace-nowrap ${toneClasses[finalTone]} ${className}`}
     >
       {showDot && (
         <span

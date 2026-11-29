@@ -1,89 +1,192 @@
-export type NavGroupName = "Workspace" | "Management" | "Personal";
+export type PrimaryNavId = "overview" | "workforce" | "activity" | "reports";
 
-export type NavIconName =
-  | "overview"
-  | "workspace"
-  | "tasks"
-  | "reports"
-  | "approvals"
-  | "team"
-  | "profile"
-  | "settings";
-
-export interface NavItem {
+export interface PrimaryNavItem {
+  id: PrimaryNavId;
   label: string;
   path: string;
-  group: NavGroupName;
-  icon: NavIconName;
+  exact?: boolean;
+  matchPrefixes?: readonly string[];
 }
 
-export interface NavGroup {
-  name: NavGroupName;
-  items: NavItem[];
+export interface CommandDestinationItem {
+  id: string;
+  label: string;
+  description: string;
+  path: string;
+  group: "Workspace" | "Governance & Account";
+  keywords: readonly string[];
+  shortcutHint?: string;
 }
 
-export const SIDEBAR_GROUPS: NavGroup[] = [
+export interface AccountMenuItem {
+  id: string;
+  label: string;
+  description?: string;
+  path: string;
+}
+
+export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
+  { id: "overview", label: "Overview", path: "/app", exact: true },
   {
-    name: "Workspace",
-    items: [
-      { label: "Overview", path: "/", group: "Workspace", icon: "overview" },
-      {
-        label: "AI Workspace",
-        path: "/workspace",
-        group: "Workspace",
-        icon: "workspace",
-      },
-      { label: "My Tasks", path: "/tasks", group: "Workspace", icon: "tasks" },
-      { label: "Reports", path: "/reports", group: "Workspace", icon: "reports" },
-    ],
+    id: "workforce",
+    label: "Workforce",
+    path: "/team",
+    matchPrefixes: ["/team"],
   },
   {
-    name: "Management",
-    items: [
-      {
-        label: "Approvals",
-        path: "/approvals",
-        group: "Management",
-        icon: "approvals",
-      },
-      { label: "Team", path: "/team", group: "Management", icon: "team" },
-    ],
+    id: "activity",
+    label: "Activity",
+    path: "/tasks",
+    matchPrefixes: ["/tasks", "/approvals"],
   },
   {
-    name: "Personal",
-    items: [
-      {
-        label: "Profile",
-        path: "/profile",
-        group: "Personal",
-        icon: "profile",
-      },
-      {
-        label: "Settings",
-        path: "/settings",
-        group: "Personal",
-        icon: "settings",
-      },
-    ],
+    id: "reports",
+    label: "Reports",
+    path: "/reports",
+    matchPrefixes: ["/reports"],
   },
 ];
 
+export const ACCOUNT_MENU_ITEMS: readonly AccountMenuItem[] = [
+  { id: "profile", label: "Profile", path: "/profile" },
+  { id: "settings", label: "Settings", path: "/settings" },
+  {
+    id: "team-admin",
+    label: "Team administration",
+    path: "/team",
+  },
+  {
+    id: "login",
+    label: "Login",
+    description: "Sign-in screen (auth not connected)",
+    path: "/login",
+  },
+];
+
+export const COMMAND_PALETTE_ITEMS: readonly CommandDestinationItem[] = [
+  {
+    id: "cmd-overview",
+    label: "Overview",
+    description: "Workspace KPI summary, live activity, and quick reviews",
+    path: "/app",
+    group: "Workspace",
+    keywords: ["dashboard", "home", "overview", "metrics", "kpi"],
+  },
+  {
+    id: "cmd-delegate",
+    label: "+ Delegate task",
+    description: "Open AI Workspace to submit a new research delegation brief",
+    path: "/workspace",
+    group: "Workspace",
+    keywords: ["delegate", "new task", "ai workspace", "brief", "prompt", "create"],
+    shortcutHint: "Primary CTA",
+  },
+  {
+    id: "cmd-workforce",
+    label: "Workforce",
+    description: "Organization members, RBAC authority, and AI workforce units",
+    path: "/team",
+    group: "Workspace",
+    keywords: ["workforce", "team", "members", "agents", "workers", "roles"],
+  },
+  {
+    id: "cmd-activity",
+    label: "Activity",
+    description: "Monitor active runs, execution history, and task status",
+    path: "/tasks",
+    group: "Workspace",
+    keywords: ["activity", "tasks", "my tasks", "runs", "queue", "history"],
+  },
+  {
+    id: "cmd-reports",
+    label: "Reports",
+    description: "Verified deliverables, facts vs assessments, and citations",
+    path: "/reports",
+    group: "Workspace",
+    keywords: ["reports", "deliverables", "evidence", "research"],
+  },
+  {
+    id: "cmd-approvals",
+    label: "Approvals",
+    description: "Human-in-the-loop checkpoints and policy authorization queue",
+    path: "/approvals",
+    group: "Governance & Account",
+    keywords: ["approvals", "pending", "review", "governance", "checkpoint"],
+  },
+  {
+    id: "cmd-profile",
+    label: "Profile",
+    description: "Personal display details, organization scope, and defaults",
+    path: "/profile",
+    group: "Governance & Account",
+    keywords: ["profile", "account", "organization", "identity"],
+  },
+  {
+    id: "cmd-settings",
+    label: "Settings",
+    description: "Interface preferences, authorized tools, and policies",
+    path: "/settings",
+    group: "Governance & Account",
+    keywords: ["settings", "preferences", "motion", "tools", "policies"],
+  },
+  {
+    id: "cmd-login",
+    label: "Login",
+    description: "Navigate to RELAY sign-in screen",
+    path: "/login",
+    group: "Governance & Account",
+    keywords: ["login", "sign in", "auth", "sso"],
+  },
+];
+
+export function isPrimaryNavActive(
+  item: PrimaryNavItem,
+  pathname: string,
+): boolean {
+  if (item.exact) {
+    return pathname === item.path;
+  }
+  if (pathname === item.path) {
+    return true;
+  }
+  return Boolean(
+    item.matchPrefixes?.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    ),
+  );
+}
+
+/**
+ * Resolves `aria-current="page"` for mobile drawer workspace links, avoiding
+ * duplicate `aria-current` between `Activity` and the sibling `Approvals` link
+ * when on `/approvals`.
+ */
+export function isMobilePrimaryNavCurrent(
+  item: PrimaryNavItem,
+  pathname: string,
+): boolean {
+  if (item.id === "activity" && pathname === "/approvals") {
+    return false;
+  }
+  return isPrimaryNavActive(item, pathname);
+}
+
 export function getBreadcrumbs(pathname: string): string[] {
-  if (pathname === "/") return ["Workspace", "Overview"];
-  if (pathname === "/workspace") return ["Workspace", "AI Workspace"];
-  if (pathname === "/tasks") return ["Workspace", "My Tasks"];
+  if (pathname === "/app") return ["Overview"];
+  if (pathname === "/workspace") return ["AI Delegation"];
+  if (pathname === "/tasks") return ["Activity", "My Tasks"];
   if (pathname.startsWith("/tasks/")) {
     const id = pathname.slice("/tasks/".length);
-    return ["Workspace", "My Tasks", id || "Task Execution"];
+    return ["Activity", id || "Task Execution"];
   }
-  if (pathname === "/reports") return ["Workspace", "Reports"];
+  if (pathname === "/approvals") return ["Activity", "Approvals"];
+  if (pathname === "/reports") return ["Reports", "Deliverables"];
   if (pathname.startsWith("/reports/")) {
     const id = pathname.slice("/reports/".length);
-    return ["Workspace", "Reports", id || "Report Detail"];
+    return ["Reports", id || "Report Detail"];
   }
-  if (pathname === "/approvals") return ["Management", "Approvals"];
-  if (pathname === "/team") return ["Management", "Team"];
-  if (pathname === "/profile") return ["Personal", "Profile"];
-  if (pathname === "/settings") return ["Personal", "Settings"];
-  return ["Workspace", "Not Found"];
+  if (pathname === "/team") return ["Workforce", "Team & AI Units"];
+  if (pathname === "/profile") return ["Account", "Profile"];
+  if (pathname === "/settings") return ["Account", "Settings"];
+  return ["RELAY", "Not Found"];
 }

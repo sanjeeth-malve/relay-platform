@@ -1,68 +1,89 @@
-import { useNavigate } from "react-router";
-import { Button } from "../components/Button";
-import { DashboardKpiStrip } from "../components/DashboardKpiStrip";
+import { useMemo } from "react";
+import { CommandHeroArea } from "../components/CommandHeroArea";
+import { OperationalSummaryBand } from "../components/OperationalSummaryBand";
 import { PendingApprovalsPanel } from "../components/PendingApprovalsPanel";
 import { RecentDeliverablesPanel } from "../components/RecentDeliverablesPanel";
 import { WorkforceActivityPanel } from "../components/WorkforceActivityPanel";
-import { DASHBOARD_OVERVIEW_MOCK } from "../data/dashboardMock";
+import { WorkforceReadinessStrip } from "../components/WorkforceReadinessStrip";
+import { APPROVALS_INITIAL_MOCK } from "../data/approvalsMock";
+import { REPORTS_LIST_MOCK } from "../data/reportsMock";
+import { MY_TASKS_LIST } from "../data/tasksList";
 
 export function DashboardPage() {
-  const navigate = useNavigate();
-  const data = DASHBOARD_OVERVIEW_MOCK;
+  const {
+    activeTasks,
+    pausedTasksCount,
+    haltedTasksCount,
+    pendingApprovals,
+    verifiedDeliverablesCount,
+    withGapsDeliverablesCount,
+  } = useMemo(() => {
+    const active = MY_TASKS_LIST.filter(
+      (task) =>
+        task.status === "running" ||
+        task.status === "verifying" ||
+        task.status === "planning" ||
+        task.status === "queued",
+    );
+    const paused = MY_TASKS_LIST.filter(
+      (task) =>
+        task.status === "waiting_approval" || task.status === "waiting_input",
+    );
+    const halted = MY_TASKS_LIST.filter(
+      (task) => task.status === "failed" || task.status === "cancelled",
+    );
+    const pending = APPROVALS_INITIAL_MOCK.filter(
+      (item) => item.status === "pending",
+    );
+    const verifiedReports = REPORTS_LIST_MOCK.filter(
+      (report) => report.publishStatus === "verified",
+    );
+    const withGapsReports = REPORTS_LIST_MOCK.filter(
+      (report) => report.publishStatus === "verified_with_gaps",
+    );
+
+    return {
+      activeTasks: active,
+      pausedTasksCount: paused.length,
+      haltedTasksCount: halted.length,
+      pendingApprovals: pending,
+      verifiedDeliverablesCount: verifiedReports.length,
+      withGapsDeliverablesCount: withGapsReports.length,
+    };
+  }, []);
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] min-w-0 flex-col gap-5 sm:gap-6">
-      {/* 1. Page Header Row */}
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-text-primary sm:text-[22px]">
-            Overview
-          </h1>
-          <p className="mt-1 text-sm text-text-secondary">
-            Live AI workforce operations and verification queue.
-          </p>
-        </div>
+    <div className="mx-auto flex w-full max-w-[1200px] min-w-0 flex-col gap-6 pb-10 sm:gap-7">
+      {/* Section A: Full-Width Editorial Command Centre Hero */}
+      <CommandHeroArea />
 
-        <Button
-          variant="primary"
-          size="md"
-          onClick={() => navigate("/workspace")}
-          className="h-9 shrink-0 px-3.5 text-xs font-semibold"
-        >
-          <svg
-            aria-hidden="true"
-            className="h-3.5 w-3.5 shrink-0"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M8 3v10M3 8h10" />
-          </svg>
-          <span>Delegate Task</span>
-        </Button>
-      </header>
+      {/* Section C: Integrated Operational Summary Ledger */}
+      <OperationalSummaryBand
+        activeRunsCount={activeTasks.length}
+        waitingApprovalCount={pausedTasksCount}
+        pendingApprovalsCount={pendingApprovals.length}
+        deliverablesCount={REPORTS_LIST_MOCK.length}
+        verifiedDeliverablesCount={verifiedDeliverablesCount}
+        withGapsDeliverablesCount={withGapsDeliverablesCount}
+      />
 
-      {/* 2. Top KPI Metric Strip */}
-      <DashboardKpiStrip metrics={data.kpis} />
+      {/* Section B: Soft Sage Coordinated AI Workforce Readiness */}
+      <WorkforceReadinessStrip />
 
-      {/* 3. Main 2-Column Operational Grid */}
-      <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-12 xl:items-start">
-        {/* Left Column — Live Workforce Activity */}
-        <div className="min-w-0 xl:col-span-8">
+      {/* Sections D–F: Asymmetric Execution Stream & Governance/Deliverables Rail */}
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start lg:gap-7">
+        <div className="min-w-0 lg:col-span-7">
           <WorkforceActivityPanel
-            activeRunsLabel={data.activeRunsLabel}
-            items={data.activities}
+            items={activeTasks}
+            totalTasksCount={MY_TASKS_LIST.length}
+            pausedCount={pausedTasksCount}
+            haltedCount={haltedTasksCount}
           />
         </div>
 
-        {/* Right Column — Pending Approvals & Recent Deliverables */}
-        <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-2 xl:col-span-4 xl:grid-cols-1">
-          <PendingApprovalsPanel
-            countLabel={data.pendingApprovalsCountLabel}
-            items={data.pendingApprovals}
-          />
-          <RecentDeliverablesPanel items={data.recentDeliverables} />
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-5">
+          <PendingApprovalsPanel items={pendingApprovals} />
+          <RecentDeliverablesPanel items={REPORTS_LIST_MOCK} />
         </div>
       </div>
     </div>

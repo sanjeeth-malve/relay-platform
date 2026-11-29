@@ -1,21 +1,28 @@
+import { AnimatePresence, motion } from "framer-motion";
 import { useMemo, useState, type FormEvent } from "react";
 import { AiWorkforceSection } from "../components/AiWorkforceSection";
 import { Button } from "../components/Button";
 import { SelectDropdown } from "../components/SelectDropdown";
-import { StatusBadge } from "../components/StatusBadge";
 import { TeamDirectoryTable } from "../components/TeamDirectoryTable";
 import { TeamEntityInspectorDrawer } from "../components/TeamEntityInspectorDrawer";
 import {
   CpuIcon,
+  LockIcon,
   PlusIcon,
   ShieldCheckIcon,
   UsersIcon,
 } from "../components/TeamIcons";
+import { WorkforceGovernanceAndActivity } from "../components/WorkforceGovernanceAndActivity";
+import {
+  ARCHITECTURAL_EASE,
+  OVERLAY_DURATION_SEC,
+  useMotionPreference,
+} from "../context/MotionPreferenceContext";
 import {
   AI_WORKFORCE_UNITS,
   HUMAN_TEAM_MEMBERS_INITIAL,
-  WORKSPACE_ACCESS_TIERS,
 } from "../data/teamMock";
+import { getWorkerIdentity } from "../utils/workerIdentity";
 import type {
   AiWorkerFilter,
   HumanRoleFilter,
@@ -50,6 +57,7 @@ function initialsFromEmailOrName(name: string, email: string): string {
 }
 
 export function TeamPage() {
+  const { reducedMotion } = useMotionPreference();
   const [members, setMembers] = useState<readonly HumanTeamMember[]>(
     HUMAN_TEAM_MEMBERS_INITIAL,
   );
@@ -109,6 +117,9 @@ export function TeamPage() {
         unit.name.toLowerCase().includes(query) ||
         unit.specialization.toLowerCase().includes(query) ||
         unit.stageCode.toLowerCase().includes(query) ||
+        getWorkerIdentity(unit.stageId)
+          .categoryLabel.toLowerCase()
+          .includes(query) ||
         unit.allowedTools.some((tool) => tool.toLowerCase().includes(query))
       );
     });
@@ -138,11 +149,13 @@ export function TeamPage() {
 
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setInviteError("Enter a valid organization email address.");
+      document.getElementById("invite-member-email")?.focus();
       return;
     }
 
     if (members.some((m) => m.email.toLowerCase() === trimmedEmail)) {
       setInviteError("A member or pending invite with this email already exists.");
+      document.getElementById("invite-member-email")?.focus();
       return;
     }
 
@@ -210,24 +223,28 @@ export function TeamPage() {
   ];
 
   return (
-    <div className="mx-auto flex w-full max-w-[1160px] min-w-0 flex-col gap-5">
-      {/* 1. Page Header Row */}
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold tracking-tight text-text-primary sm:text-[24px]">
-              Team
-            </h1>
-            <StatusBadge
-              tone="neutral"
-              label="Mock Directory · GET /api/v1/team/members pending"
-              showDot={false}
-              className="text-[10px]"
-            />
+    <div className="mx-auto flex w-full max-w-[1160px] min-w-0 flex-col gap-6">
+      {/* 1. Editorial Page Header */}
+      <header className="flex flex-col justify-between gap-4 border-b border-border-default pb-5 sm:flex-row sm:items-end">
+        <div className="min-w-0 max-w-2xl space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-metadata">
+              Organization Workforce · Governance &amp; Execution
+            </span>
+            <span className="rounded-[4px] border border-border-default bg-surface-1 px-2 py-0.5 font-mono text-[10px] text-text-metadata">
+              UI Prototype · Local Snapshot
+            </span>
           </div>
-          <p className="text-[13px] text-text-secondary">
-            Manage human organization members, approval authority, and specialized AI
-            workforce units.
+
+          <h1 className="font-display text-[30px] font-medium leading-[1.15] tracking-[-0.02em] text-text-primary sm:text-[34px]">
+            Workforce
+          </h1>
+
+          <p className="text-[13.5px] leading-relaxed text-text-secondary">
+            RELAY separates human governance from autonomous execution. Human
+            members manage access tiers, delegate objectives, and authorize
+            checkpoints; specialized AI units execute bounded subtasks under
+            Supervisor orchestration and Tool Executor controls.
           </p>
         </div>
 
@@ -238,198 +255,266 @@ export function TeamPage() {
             setIsInviteOpen((prev) => !prev);
             setInviteError(null);
           }}
-          className="self-start sm:self-auto"
+          className="shrink-0 self-start sm:self-auto"
         >
           <PlusIcon className="h-4 w-4" />
-          <span>Invite Member</span>
+          <span>{isInviteOpen ? "Close Invite Form" : "Invite Member"}</span>
         </Button>
       </header>
 
-      {/* Collapsible Prototype Invite Member Composer */}
-      {isInviteOpen && (
-        <form
-          onSubmit={handleInviteSubmit}
-          aria-label="Invite organization member prototype form"
-          className="space-y-3 rounded-[6px] border border-border-interactive bg-surface-1 p-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-accent-cyan">
-              Invite Human Organization Member · UI Prototype Only
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setIsInviteOpen(false);
-                setInviteError(null);
-              }}
-              className="font-mono text-[11px] text-text-metadata hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan"
-            >
-              Cancel
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-            <div className="sm:col-span-4">
-              <label
-                htmlFor="invite-member-name"
-                className="mb-1 block text-xs text-text-secondary"
-              >
-                Full Name (Optional)
-              </label>
-              <input
-                id="invite-member-name"
-                type="text"
-                value={inviteName}
-                onChange={(event) => setInviteName(event.target.value)}
-                placeholder="e.g. Meera Iyer"
-                className="h-9 w-full rounded-[6px] border border-border-default bg-surface-2 px-3 text-xs text-text-primary placeholder:text-text-metadata focus:border-accent-cyan focus:outline-none"
-              />
-            </div>
-
-            <div className="sm:col-span-5">
-              <label
-                htmlFor="invite-member-email"
-                className="mb-1 block text-xs text-text-secondary"
-              >
-                Work Email
-              </label>
-              <input
-                id="invite-member-email"
-                type="email"
-                value={inviteEmail}
-                onChange={(event) => {
-                  setInviteEmail(event.target.value);
-                  if (inviteError) setInviteError(null);
-                }}
-                placeholder="meera.iyer@relay-ops.io"
-                aria-invalid={Boolean(inviteError)}
-                className="h-9 w-full rounded-[6px] border border-border-default bg-surface-2 px-3 text-xs text-text-primary placeholder:text-text-metadata focus:border-accent-cyan focus:outline-none"
-              />
-            </div>
-
-            <div className="flex flex-col justify-end sm:col-span-3">
-              <span className="mb-1 block text-xs text-text-secondary">
-                Target Role
-              </span>
-              <SelectDropdown<InviteRoleOption>
-                id="invite-member-role"
-                label="Target role"
-                value={inviteRole}
-                options={INVITE_ROLE_OPTIONS}
-                onChange={setInviteRole}
-                className="w-full"
-              />
-            </div>
-          </div>
-
-          {inviteError && (
-            <p role="alert" className="text-xs text-accent-danger">
-              {inviteError}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span className="font-mono text-[10px] text-text-metadata">
-              Adds invite to local session state only; resets on reload.
-            </span>
-            <Button type="submit" size="sm" variant="primary">
-              Queue Prototype Invite
-            </Button>
-          </div>
-        </form>
-      )}
-
-      {/* Local Prototype Action Feedback Banner */}
-      {statusNotice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-border-interactive bg-surface-2 px-3.5 py-2.5 text-xs"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge
-              tone="cyan"
-              label="Prototype Action"
-              showDot={false}
-            />
-            <span className="text-text-secondary">{statusNotice}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="font-mono text-[11px] text-text-metadata hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* 2. Compact 3-Column Summary Strip (Matches Stitch Team) */}
+      {/* 2. Dual-Identity Workforce Architecture Summary */}
       <section
         aria-label="Organization workforce summary"
-        className="grid grid-cols-1 divide-y divide-border-default rounded-[6px] border border-border-default bg-surface-1 md:grid-cols-3 md:divide-x md:divide-y-0"
+        className="grid grid-cols-1 gap-3.5 md:grid-cols-2"
       >
-        <div className="flex flex-col justify-between px-4 py-3.5">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
-              Total Members
+        {/* Human Governance Summary Card (Soft Sage Identity) */}
+        <div className="flex flex-col justify-between rounded-[8px] border border-section-sage-border bg-section-sage p-4 shadow-[var(--shadow-control)] sm:px-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-brand-forest">
+              <UsersIcon className="h-3.5 w-3.5" />
+              Human Workforce · Governance
             </span>
-            <UsersIcon className="h-4 w-4 text-text-metadata" />
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] border border-section-sage-border bg-surface-elevated px-2 py-0.5 font-mono text-[10px] font-medium text-success">
+              <ShieldCheckIcon className="h-3 w-3 shrink-0" />
+              {counts.approvers} Approvers
+            </span>
           </div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold leading-none text-text-primary tabular-nums">
-              {counts.total}
-            </span>
-            <span className="text-xs text-text-secondary tabular-nums">
+
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-display text-[28px] font-medium leading-none text-text-primary tabular-nums">
+                {counts.total}
+              </span>
+              <span className="text-xs font-medium text-text-secondary">
+                human accounts
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-text-secondary tabular-nums">
               · {counts.pending} pending{" "}
               {counts.pending === 1 ? "invite" : "invites"}
             </span>
           </div>
+
+          <p className="mt-2 text-xs text-text-secondary">
+            Own workspace roles, delegate research briefs, and hold final
+            approval authority over gated actions.
+          </p>
         </div>
 
-        <div className="flex flex-col justify-between px-4 py-3.5">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
-              Approval Authorities
+        {/* Controlled AI Execution Summary Card (Deep Forest Identity) */}
+        <div className="flex flex-col justify-between rounded-[8px] border border-border-deep bg-surface-deep p-4 text-on-deep shadow-[var(--shadow-control)] sm:px-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-on-deep">
+              <CpuIcon className="h-3.5 w-3.5 text-on-deep-muted" />
+              AI Workforce · Controlled Execution
             </span>
-            <ShieldCheckIcon className="h-4 w-4 text-accent-amber" />
-          </div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold leading-none text-text-primary tabular-nums">
-              {counts.approvers}
-            </span>
-            <span className="text-xs font-medium text-accent-amber">
-              Can authorize checkpoints
+            <span className="shrink-0 whitespace-nowrap rounded-[4px] border border-border-deep bg-[#1B2E29] px-2 py-0.5 font-mono text-[10px] text-on-deep-muted">
+              Tool Executor gated
             </span>
           </div>
-        </div>
 
-        <div className="flex flex-col justify-between px-4 py-3.5">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
-              AI Workforce Units
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-display text-[28px] font-medium leading-none text-on-deep tabular-nums">
+                {counts.aiUnitsTotal}
+              </span>
+              <span className="text-xs font-medium text-on-deep-muted">
+                units (1 Supervisor ·{" "}
+                {Math.max(0, counts.aiUnitsTotal - 1)} specialists)
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-on-deep-muted tabular-nums">
+              · {counts.aiUnitsActive} active in snapshots
             </span>
-            <CpuIcon className="h-4 w-4 text-accent-emerald" />
           </div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold leading-none text-text-primary tabular-nums">
-              {counts.aiUnitsActive} / {counts.aiUnitsTotal}
-            </span>
-            <span className="text-xs font-medium text-accent-emerald">
-              Active non-human units
-            </span>
-          </div>
+
+          <p className="mt-2 text-xs text-on-deep-muted">
+            Coordinate subtasks inside a single LangGraph workflow; no direct
+            provider credentials or user privilege escalation.
+          </p>
         </div>
       </section>
 
-      {/* 3. Human Members Filter & Search Control Bar */}
-      <section aria-label="Human organization directory" className="space-y-3.5">
+      {/* 3. Section A: Human Workforce Domain (#team-directory in Soft Sage) */}
+      <section
+        id="team-directory"
+        aria-label="Human organization directory"
+        className="scroll-mt-[var(--relay-anchor-offset,120px)] space-y-4 rounded-[8px] border border-section-sage-border bg-section-sage p-5 shadow-[var(--shadow-surface)] sm:p-6"
+      >
+        <div className="flex flex-col justify-between gap-3 border-b border-section-sage-border pb-4 sm:flex-row sm:items-end">
+          <div className="space-y-1">
+            <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-brand-forest">
+              Human Workforce · Organization Directory
+            </span>
+            <h2 className="font-display text-[22px] font-medium leading-tight tracking-[-0.015em] text-text-primary sm:text-[26px]">
+              Organization Members &amp; Approvers
+            </h2>
+            <p className="text-[13px] text-text-secondary">
+              Review human team roles, explicit approval gates, and currently
+              delegated tasks.
+            </p>
+          </div>
+
+          <div className="font-mono text-[10.5px] text-text-secondary">
+            Showing {filteredMembers.length} of {members.length} accounts
+          </div>
+        </div>
+
+        {/* Collapsible Prototype Invite Member Composer */}
+        <AnimatePresence initial={false}>
+          {isInviteOpen && (
+            <motion.form
+              key="invite-member-form"
+              onSubmit={handleInviteSubmit}
+              aria-label="Invite organization member prototype form"
+              initial={reducedMotion ? false : { opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={
+                reducedMotion
+                  ? { opacity: 0, transition: { duration: 0 } }
+                  : { opacity: 0, y: -6, pointerEvents: "none" }
+              }
+              transition={{
+                duration: reducedMotion ? 0 : OVERLAY_DURATION_SEC,
+                ease: ARCHITECTURAL_EASE,
+              }}
+              className="space-y-3 rounded-[8px] border border-section-sage-border bg-surface-elevated p-4 shadow-[var(--shadow-control)] sm:p-5"
+            >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.07em] text-brand-forest">
+                Invite Human Member · UI Session Prototype
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsInviteOpen(false);
+                  setInviteError(null);
+                }}
+                className="font-mono text-[11px] text-text-metadata transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-4">
+                <label
+                  htmlFor="invite-member-name"
+                  className="mb-1 block text-xs font-medium text-text-secondary"
+                >
+                  Full Name (Optional)
+                </label>
+                <input
+                  id="invite-member-name"
+                  type="text"
+                  value={inviteName}
+                  onChange={(event) => setInviteName(event.target.value)}
+                  placeholder="e.g. Meera Iyer"
+                  className="h-9 w-full rounded-[var(--radius-control)] border border-border-interactive bg-surface-1 px-3 text-xs text-text-primary placeholder:text-text-metadata focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-5">
+                <label
+                  htmlFor="invite-member-email"
+                  className="mb-1 block text-xs font-medium text-text-secondary"
+                >
+                  Work Email
+                </label>
+                <input
+                  id="invite-member-email"
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(event) => {
+                    setInviteEmail(event.target.value);
+                    if (inviteError) setInviteError(null);
+                  }}
+                  placeholder="meera.iyer@relay-ops.io"
+                  aria-invalid={Boolean(inviteError)}
+                  aria-describedby={
+                    inviteError ? "invite-member-email-error" : undefined
+                  }
+                  className={`h-9 w-full rounded-[var(--radius-control)] border bg-surface-1 px-3 text-xs text-text-primary placeholder:text-text-metadata focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
+                    inviteError ? "border-danger" : "border-border-interactive"
+                  }`}
+                />
+              </div>
+
+              <div className="flex flex-col justify-end sm:col-span-3">
+                <label
+                  htmlFor="invite-member-role-trigger"
+                  className="mb-1 block text-xs font-medium text-text-secondary"
+                >
+                  Target Role
+                </label>
+                <SelectDropdown<InviteRoleOption>
+                  id="invite-member-role"
+                  label="Target role"
+                  value={inviteRole}
+                  options={INVITE_ROLE_OPTIONS}
+                  onChange={setInviteRole}
+                  fullWidth
+                />
+              </div>
+            </div>
+
+            {inviteError && (
+              <p
+                id="invite-member-email-error"
+                role="alert"
+                className="text-xs font-medium text-danger"
+              >
+                {inviteError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="font-mono text-[10.5px] text-text-metadata">
+                Prototype preview only — adds pending invite to current session
+                state (
+                <code className="rounded-[3px] bg-surface-1 px-1 py-0.5 font-mono text-[10px] text-text-secondary">
+                  POST /api/v1/team/members
+                </code>{" "}
+                pending).
+              </span>
+              <Button type="submit" size="sm" variant="primary">
+                Queue Prototype Invite
+              </Button>
+            </div>
+            </motion.form>
+          )}
+        </AnimatePresence>
+
+        {/* Local Prototype Action Feedback Banner */}
+        {statusNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-brand-forest/30 bg-surface-elevated px-3.5 py-2.5 text-xs shadow-[var(--shadow-control)]"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-[4px] border border-section-sage-border bg-section-sage px-2 py-0.5 font-mono text-[10px] font-medium text-brand-forest">
+                Prototype Action
+              </span>
+              <span className="text-text-secondary">{statusNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusNotice(null)}
+              className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] px-2 font-mono text-[11px] text-text-metadata transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Human Directory Filter & Search Control Bar */}
         <div className="flex flex-col items-stretch justify-between gap-2.5 xl:flex-row xl:items-center">
           {/* Segmented Filter Tabs */}
           <div
             role="group"
             aria-label="Filter team members"
-            className="flex w-full shrink-0 flex-nowrap items-center justify-between gap-1 rounded-[6px] border border-border-default bg-surface-1 p-1 sm:w-auto sm:self-start sm:justify-start"
+            className="flex w-full shrink-0 flex-wrap items-center gap-1.5 sm:w-auto sm:self-start"
           >
             {tabItems.map((tab) => {
               const isSelected = activeTab === tab.id;
@@ -439,16 +524,19 @@ export function TeamPage() {
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-[4px] border px-2 font-mono text-[11px] leading-none transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan sm:px-3 ${
+                  className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[6px] border px-3 font-mono text-[11px] leading-none whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
                     isSelected
-                      ? "border-border-interactive bg-surface-2 text-text-primary"
-                      : "border-transparent text-text-secondary hover:text-text-primary"
+                      ? "border-brand-forest bg-surface-elevated font-semibold text-brand-forest shadow-[var(--shadow-control)]"
+                      : "border-section-sage-border bg-surface-1/85 text-text-secondary hover:bg-surface-elevated hover:text-text-primary"
                   }`}
                 >
                   <span>
                     {tab.labelPrefix}
                     {tab.labelSuffix && (
-                      <span className="hidden sm:inline"> {tab.labelSuffix}</span>
+                      <span className="hidden sm:inline">
+                        {" "}
+                        {tab.labelSuffix}
+                      </span>
                     )}
                   </span>
                   <span className="text-[10px] text-text-metadata tabular-nums">
@@ -459,7 +547,7 @@ export function TeamPage() {
             })}
           </div>
 
-          {/* Search Input & Custom Role SelectDropdown */}
+          {/* Search Input & Role SelectDropdown */}
           <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1 sm:w-60 xl:w-64">
               <label htmlFor="team-member-search" className="sr-only">
@@ -471,7 +559,7 @@ export function TeamPage() {
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search by name, email, or task..."
-                className="h-9 w-full rounded-[6px] border border-border-default bg-surface-1 px-3 text-xs text-text-primary placeholder:text-text-metadata focus:border-accent-cyan focus:outline-none"
+                className="h-9 w-full rounded-[var(--radius-control)] border border-section-sage-border bg-surface-elevated px-3 text-xs text-text-primary placeholder:text-text-metadata transition-colors focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none"
               />
             </div>
 
@@ -488,7 +576,7 @@ export function TeamPage() {
           </div>
         </div>
 
-        {/* 4. High-Density Human Organization Members Directory */}
+        {/* High-Density Human Organization Members Directory */}
         <TeamDirectoryTable
           members={filteredMembers}
           selectedMemberId={
@@ -501,65 +589,44 @@ export function TeamPage() {
           hasActiveFilters={hasHumanFilters}
           onResetFilters={resetHumanFilters}
         />
-      </section>
 
-      {/* 5. Compact Workspace Access Tiers Reference Strip */}
-      <section
-        aria-label="Workspace access tiers"
-        className="rounded-[6px] border border-border-default bg-surface-1 p-4"
-      >
-        <h2 className="mb-3 font-mono text-[11px] font-medium uppercase tracking-wider text-text-metadata">
-          Workspace Access Tiers (Human RBAC)
-        </h2>
-        <div className="grid grid-cols-1 divide-y divide-border-default/60 md:grid-cols-3 md:divide-x md:divide-y-0">
-          {WORKSPACE_ACCESS_TIERS.map((tier) => (
-            <div
-              key={tier.id}
-              className="flex min-w-0 flex-col py-3 first:pt-0 last:pb-0 md:px-4 md:py-0 first:md:pl-0 last:md:pr-0"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-semibold text-text-primary">
-                  {tier.name}
-                </span>
-                <span
-                  className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] ${
-                    tier.id === "admin"
-                      ? "border-accent-cyan/25 bg-accent-cyan/10 text-accent-cyan"
-                      : tier.id === "lead_ops"
-                        ? "border-border-interactive bg-surface-2 text-text-secondary"
-                        : "border-border-default bg-canvas text-text-metadata"
-                  }`}
-                >
-                  {tier.tierBadge}
-                </span>
-                <span className="font-mono text-[10px] text-text-metadata">
-                  {tier.rbacMapping}
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">
-                {tier.description}
-              </p>
-            </div>
-          ))}
+        {/* Backend Authorization Caveat Footer */}
+        <div className="flex items-start gap-2 rounded-[6px] border border-section-sage-border bg-surface-1/85 px-3.5 py-2.5 text-[11px] leading-relaxed text-text-secondary">
+          <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-metadata" />
+          <span>
+            Directory visibility is a UI representation of sample workspace
+            accounts. Membership verification, approval eligibility, and tenant
+            isolation execute strictly in FastAPI and PostgreSQL RLS.
+          </span>
         </div>
       </section>
 
-      {/* 6. Separate AI Workforce Units Section (Non-Human Agents) */}
-      <AiWorkforceSection
-        units={filteredAiUnits}
-        filter={aiFilter}
-        onFilterChange={setAiFilter}
-        searchQuery={aiSearchQuery}
-        onSearchChange={setAiSearchQuery}
-        selectedWorkerId={
-          selectedEntity?.kind === "ai_worker" ? selectedEntity.worker.id : null
-        }
-        onSelectWorker={(worker) =>
-          setSelectedEntity({ kind: "ai_worker", worker })
-        }
-      />
+      {/* 4. Section B: Controlled AI Workforce Units (#ai-workforce-units in Deep Forest) */}
+      <div
+        id="ai-workforce-units"
+        className="scroll-mt-[var(--relay-anchor-offset,120px)]"
+      >
+        <AiWorkforceSection
+          units={filteredAiUnits}
+          filter={aiFilter}
+          onFilterChange={setAiFilter}
+          searchQuery={aiSearchQuery}
+          onSearchChange={setAiSearchQuery}
+          selectedWorkerId={
+            selectedEntity?.kind === "ai_worker"
+              ? selectedEntity.worker.id
+              : null
+          }
+          onSelectWorker={(worker) =>
+            setSelectedEntity({ kind: "ai_worker", worker })
+          }
+        />
+      </div>
 
-      {/* Slide-Over Detail Drawer */}
+      {/* 5. Section C: Workspace Access Tiers (#access-tiers) & Verifiable Activity (#activity-history) */}
+      <WorkforceGovernanceAndActivity />
+
+      {/* 6. Slide-Over Entity Inspector Drawer */}
       <TeamEntityInspectorDrawer
         selected={selectedEntity}
         onClose={() => setSelectedEntity(null)}

@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef } from "react";
 import { StatusBadge } from "./StatusBadge";
 import type {
   ExecutionEvidenceItem,
@@ -20,13 +21,43 @@ export function ExecutionEvidenceTab({
   filterByNode,
   onToggleFilter,
 }: ExecutionEvidenceTabProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [selectedNode.id, filterByNode]);
+
+  const { verifiedCount, unverifiedCount } = useMemo(() => {
+    let verified = 0;
+    let unverified = 0;
+    for (const item of evidence) {
+      if (item.verificationStatus === "verified") verified += 1;
+      else unverified += 1;
+    }
+    return { verifiedCount: verified, unverifiedCount: unverified };
+  }, [evidence]);
+
   return (
     <div className="flex h-full flex-col">
       {/* Scope Filter Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-default bg-canvas/60 px-4 py-2">
-        <span className="font-mono text-[10px] uppercase tracking-wider text-text-metadata">
-          Collected Citations
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+          <span className="uppercase tracking-wider text-text-metadata">
+            Collected Citations
+          </span>
+          {verifiedCount > 0 && (
+            <span className="rounded-[3px] border border-success/40 bg-success/10 px-1.5 py-0 font-semibold text-success tabular-nums">
+              {verifiedCount} verified
+            </span>
+          )}
+          {unverifiedCount > 0 && (
+            <span className="rounded-[3px] border border-warning-border/45 bg-section-clay/70 px-1.5 py-0 font-semibold text-warning tabular-nums">
+              {unverifiedCount} unverified
+            </span>
+          )}
+        </div>
         <div
           role="group"
           aria-label="Filter evidence scope"
@@ -35,20 +66,20 @@ export function ExecutionEvidenceTab({
           <button
             type="button"
             onClick={() => onToggleFilter(true)}
-            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-focus-ring ${
               filterByNode
-                ? "bg-surface-2 text-accent-cyan"
+                ? "bg-surface-elevated font-semibold text-brand-forest shadow-[var(--shadow-control)]"
                 : "text-text-metadata hover:text-text-primary"
             }`}
           >
-            Selected ({evidence.length})
+            Selected ({filterByNode ? evidence.length : "node"})
           </button>
           <button
             type="button"
             onClick={() => onToggleFilter(false)}
-            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-focus-ring ${
               !filterByNode
-                ? "bg-surface-2 text-accent-cyan"
+                ? "bg-surface-elevated font-semibold text-brand-forest shadow-[var(--shadow-control)]"
                 : "text-text-metadata hover:text-text-primary"
             }`}
           >
@@ -57,7 +88,10 @@ export function ExecutionEvidenceTab({
         </div>
       </div>
 
-      <div className="relay-subtle-scroll flex-1 overflow-y-auto bg-canvas p-4">
+      <div
+        ref={scrollRef}
+        className="relay-subtle-scroll flex-1 overflow-y-auto bg-canvas p-4"
+      >
         {evidence.length === 0 ? (
           <div className="rounded-[6px] border border-border-default bg-surface-1 p-4 text-xs leading-relaxed text-text-secondary">
             {selectedNode.allowedTools.length === 0 &&
@@ -68,7 +102,7 @@ export function ExecutionEvidenceTab({
                 </span>{" "}
                 operates on upstream worker outputs with no direct external
                 API or web scraping tools. Switch to{" "}
-                <span className="font-mono text-accent-cyan">
+                <span className="font-mono font-semibold text-brand-forest">
                   All ({totalCount})
                 </span>{" "}
                 to review task-wide collected sources.
@@ -92,7 +126,11 @@ export function ExecutionEvidenceTab({
               return (
                 <li
                   key={item.id}
-                  className="rounded-[6px] border border-border-default bg-surface-1 p-3"
+                  className={`rounded-[6px] border p-3 ${
+                    isVerified
+                      ? "border-border-default bg-surface-1"
+                      : "border-warning-border/45 bg-section-clay/25"
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
@@ -105,7 +143,7 @@ export function ExecutionEvidenceTab({
                     </div>
                     <StatusBadge
                       tone={isVerified ? "emerald" : "amber"}
-                      label={isVerified ? "Verified" : "Unverified"}
+                      label={isVerified ? "Verified" : "Unverified · Gap"}
                       showDot
                       className="shrink-0 text-[10px]"
                     />
@@ -121,7 +159,7 @@ export function ExecutionEvidenceTab({
                         href={safeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex max-w-full items-center gap-1 text-accent-cyan hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan"
+                        className="inline-flex max-w-full items-center gap-1 font-medium text-brand-forest hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                         aria-label={`Open source ${item.sourceName} in a new tab`}
                       >
                         <span className="truncate">{safeUrl}</span>

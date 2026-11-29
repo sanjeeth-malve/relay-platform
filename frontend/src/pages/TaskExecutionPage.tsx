@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Button } from "../components/Button";
 import { ExecutionGraph } from "../components/ExecutionGraph";
 import { ExecutionInspector } from "../components/ExecutionInspector";
 import { StatusBadge } from "../components/StatusBadge";
+import { useMotionPreference } from "../context/MotionPreferenceContext";
 import {
   TASK_EXECUTION_MOCKS,
   TASK_MOCK_SWITCHER_LINKS,
 } from "../data/taskExecutionMock";
-import type { ExecutionWorkerStage } from "../types/execution";
+import type {
+  ExecutionInspectorTab,
+  ExecutionWorkerStage,
+} from "../types/execution";
+import { NODE_STATUS_VISUALS } from "../utils/executionStatus";
 
 const CANCELLABLE_STATUSES = new Set([
   "queued",
@@ -22,6 +27,40 @@ const CANCELLABLE_STATUSES = new Set([
 export function TaskExecutionPage() {
   const { taskId = "RLY-104" } = useParams<{ taskId?: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { reducedMotion } = useMotionPreference();
+
+  const dagSectionRef = useRef<HTMLElement | null>(null);
+  const inspectorSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const rawTab = searchParams.get("tab");
+  const activeTab: ExecutionInspectorTab =
+    rawTab === "evidence" || rawTab === "output" ? rawTab : "logs";
+
+  const handleInspectorTabChange = useCallback(
+    (nextTab: ExecutionInspectorTab) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("tab", nextTab);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const scrollToSection = useCallback(
+    (element: HTMLElement | null) => {
+      if (!element) return;
+      element.scrollIntoView({
+        behavior: reducedMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    },
+    [reducedMotion],
+  );
 
   const task = TASK_EXECUTION_MOCKS[taskId];
 
@@ -44,13 +83,21 @@ export function TaskExecutionPage() {
     );
   }, [task, selectedNodeId]);
 
+  const primaryFailedNode = useMemo(
+    () =>
+      task?.nodes.find(
+        (node) => node.role === "worker" && node.status === "failed",
+      ) ?? task?.nodes.find((node) => node.status === "failed"),
+    [task],
+  );
+
   if (!task || !selectedNode) {
     return (
       <div className="mx-auto flex w-full max-w-[960px] flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <Link
             to="/tasks"
-            className="inline-flex items-center gap-1.5 rounded-[4px] font-mono text-xs text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan"
+            className="inline-flex items-center gap-1.5 rounded-[4px] font-mono text-xs text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
           >
             <span aria-hidden="true">←</span>
             <span>Back to My Tasks</span>
@@ -59,7 +106,7 @@ export function TaskExecutionPage() {
 
         <section
           aria-label="Task Not Found"
-          className="rounded-[6px] border border-border-default bg-surface-1 p-6"
+          className="rounded-[var(--radius-panel)] border border-border-default bg-surface-1 p-6 shadow-[var(--shadow-surface)]"
         >
           <div className="flex flex-wrap items-center gap-2.5">
             <StatusBadge tone="danger" label="Not Found in Mock Registry" />
@@ -67,13 +114,13 @@ export function TaskExecutionPage() {
               ID: {taskId}
             </span>
           </div>
-          <h1 className="mt-3 text-lg font-semibold text-text-primary">
+          <h1 className="mt-3 font-display text-xl font-medium text-text-primary">
             Task execution record unavailable locally
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-text-secondary">
             Task <span className="font-mono text-text-primary">{taskId}</span>{" "}
             is not present in the local mock snapshot registry, and{" "}
-            <span className="font-mono text-accent-cyan">
+            <span className="font-mono font-semibold text-brand-forest">
               GET /api/v1/tasks/{taskId}
             </span>{" "}
             is not yet connected. Open one of the seeded mock tasks below to
@@ -97,35 +144,40 @@ export function TaskExecutionPage() {
   }
 
   const effectiveStatus = isLocalCancelled ? "cancelled" : task.status;
+  const statusVisual = NODE_STATUS_VISUALS[effectiveStatus];
   const canCancel = CANCELLABLE_STATUSES.has(effectiveStatus);
 
   return (
     <div className="mx-auto flex w-full max-w-[1600px] min-w-0 flex-col gap-3.5">
       {/* Task Execution Header Bar */}
-      <header className="rounded-[6px] border border-border-default bg-surface-1 px-4 py-3">
+      <header className="rounded-[var(--radius-panel)] border border-border-default bg-surface-1 px-4 py-3 shadow-[var(--shadow-surface)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Left Identity & Overall Task Status */}
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <Link
               to="/tasks"
-              className="inline-flex items-center gap-1 rounded-[4px] border border-border-default bg-surface-2 px-2 py-1 font-mono text-[11px] text-text-secondary transition-colors hover:border-border-interactive hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan whitespace-nowrap"
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-[var(--radius-badge)] border border-border-default bg-surface-2 px-2 py-1 font-mono text-[11px] text-text-secondary transition-colors hover:border-border-interactive hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring whitespace-nowrap"
             >
               <span aria-hidden="true">←</span>
               <span>My Tasks</span>
             </Link>
 
-            <span className="rounded-[4px] border border-border-default bg-surface-2 px-2 py-1 font-mono text-xs font-semibold text-accent-cyan whitespace-nowrap">
+            <span className="rounded-[4px] border border-section-sage-border bg-section-sage/65 px-2 py-1 font-mono text-xs font-semibold text-brand-forest whitespace-nowrap">
               {task.id}
             </span>
 
-            <h1 className="min-w-0 text-[16px] font-semibold leading-snug text-text-primary sm:text-[18px]">
+            <h1 className="min-w-0 font-display text-[19px] font-medium leading-tight tracking-[-0.015em] text-text-primary sm:text-[21px]">
               {task.title}
             </h1>
 
             <StatusBadge
               status={effectiveStatus}
-              label={`${effectiveStatus.replace("_", " ")} · ${task.stageSummary}`}
+              label={`${statusVisual.label} · ${task.stageSummary}`}
             />
+
+            <span className="hidden font-mono text-[10.5px] text-text-metadata lg:inline">
+              {statusVisual.shortHint}
+            </span>
           </div>
 
           {/* Right Mock Telemetry Timings & Honest Actions */}
@@ -142,7 +194,7 @@ export function TaskExecutionPage() {
                 variant="primary"
                 size="sm"
                 onClick={() => navigate(task.approvalPrompt!.reviewPath)}
-                className="h-8 bg-accent-amber text-canvas border-accent-amber hover:brightness-110 font-semibold"
+                className="h-8 border-warning-border bg-warning text-on-accent hover:brightness-110 font-semibold"
               >
                 Review Approval
               </Button>
@@ -192,9 +244,9 @@ export function TaskExecutionPage() {
                   key={item.id}
                   to={`/tasks/${item.id}`}
                   aria-current={isCurrent ? "page" : undefined}
-                  className={`rounded-[4px] border px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+                  className={`inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] border px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
                     isCurrent
-                      ? "border-accent-cyan bg-accent-cyan/10 text-accent-cyan"
+                      ? "border-brand-forest bg-section-sage/75 font-semibold text-brand-forest shadow-[var(--shadow-control)]"
                       : "border-border-default bg-surface-2 text-text-secondary hover:border-border-interactive hover:text-text-primary"
                   }`}
                 >
@@ -210,10 +262,10 @@ export function TaskExecutionPage() {
           <div
             role="region"
             aria-label="Approval required notice"
-            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-accent-amber/40 bg-accent-amber/10 px-3 py-2 text-xs"
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-warning-border/45 bg-section-clay/50 px-3 py-2 text-xs"
           >
             <div className="min-w-0">
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent-amber">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-warning">
                 {task.approvalPrompt.title}:
               </span>{" "}
               <span className="text-text-primary">
@@ -222,10 +274,65 @@ export function TaskExecutionPage() {
             </div>
             <Link
               to={task.approvalPrompt.reviewPath}
-              className="font-mono text-[11px] font-medium text-accent-amber underline-offset-2 hover:underline whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan"
+              className="rounded-[var(--radius-badge)] font-mono text-[11px] font-semibold text-warning underline-offset-2 hover:underline whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             >
               Open Approvals Queue →
             </Link>
+          </div>
+        )}
+
+        {/* Verification Audit Notice (distinguishes verifying stage from active tool execution) */}
+        {effectiveStatus === "verifying" && (
+          <div
+            role="status"
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-section-sage-border bg-section-sage/45 px-3 py-2 text-xs"
+          >
+            <div className="min-w-0">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-brand-forest">
+                Verification Gate Active:
+              </span>{" "}
+              <span className="text-text-primary">
+                Report Generator / Verification is auditing claims against collected evidence before publishing the final deliverable.
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Failure Diagnostic Banner (surfaces failed worker + quick log jump) */}
+        {effectiveStatus === "failed" && primaryFailedNode && (
+          <div
+            role="region"
+            aria-label="Execution failure diagnostic"
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-danger/35 bg-danger/10 px-3 py-2 text-xs"
+          >
+            <div className="min-w-0">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-danger">
+                Execution Halted · Stage {primaryFailedNode.stepBadge} (
+                {primaryFailedNode.name}):
+              </span>{" "}
+              <span className="text-text-primary">
+                {primaryFailedNode.activitySummary}
+              </span>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setSelectedNodeId(primaryFailedNode.id);
+                handleInspectorTabChange("logs");
+                if (
+                  typeof window !== "undefined" &&
+                  window.matchMedia("(max-width: 1279px)").matches
+                ) {
+                  window.requestAnimationFrame(() =>
+                    scrollToSection(inspectorSectionRef.current),
+                  );
+                }
+              }}
+              className="h-7 shrink-0 border-danger/40 px-2.5 font-mono text-[11px] text-danger hover:bg-danger/10"
+            >
+              Focus Error Logs
+            </Button>
           </div>
         )}
 
@@ -236,10 +343,10 @@ export function TaskExecutionPage() {
             className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-border-interactive bg-surface-2 px-3 py-2 text-xs"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge tone="amber" label="Local Prototype Action" />
+              <StatusBadge tone="cancelled" label="Local Prototype Action" />
               <span className="text-text-secondary">
                 Marked cancelled in local UI preview only.{" "}
-                <span className="font-mono text-accent-cyan">
+                <span className="font-mono font-semibold text-brand-forest">
                   POST /api/v1/tasks/{task.id}/cancel
                 </span>{" "}
                 is not connected.
@@ -257,31 +364,48 @@ export function TaskExecutionPage() {
         )}
       </header>
 
-      {/* Main 65 / 35 Responsive Execution Split Pane */}
-      <div className="flex min-w-0 flex-col overflow-hidden rounded-[6px] border border-border-default bg-surface-1 xl:h-[clamp(560px,calc(100vh-235px),740px)] xl:flex-row">
-        {/* Left Panel (65% on xl+): React Flow Execution DAG */}
+      {/* Main 64 / 36 Responsive Execution Split Pane */}
+      <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-border-default bg-surface-1 shadow-[var(--shadow-surface)] xl:h-[clamp(510px,calc(100vh-320px),720px)] xl:flex-row">
+        {/* Left Panel (64% on xl+): React Flow Execution DAG */}
         <section
+          ref={dagSectionRef}
+          id="execution-dag"
           aria-label="Task execution DAG"
-          className="h-[460px] w-full min-w-0 border-b border-border-default sm:h-[520px] xl:h-full xl:w-[65%] xl:border-r xl:border-b-0"
+          className="h-[480px] w-full min-w-0 scroll-mt-[var(--relay-anchor-offset,120px)] border-b border-border-default sm:h-[540px] xl:h-full xl:w-[64%] xl:border-r xl:border-b-0"
         >
           <ExecutionGraph
             taskId={task.id}
+            taskStatus={effectiveStatus}
             nodes={task.nodes}
             edges={task.edges}
             selectedNodeId={selectedNode.id}
             onSelectNode={setSelectedNodeId}
+            onInspectStageMobile={() =>
+              scrollToSection(inspectorSectionRef.current)
+            }
           />
         </section>
 
-        {/* Right Panel (35% on xl+): Telemetry, Evidence & Output Inspector */}
-        <div className="h-[520px] w-full min-w-0 xl:h-full xl:w-[35%]">
+        {/* Right Panel (36% on xl+): Telemetry, Evidence & Output Inspector */}
+        <div
+          ref={inspectorSectionRef}
+          id="execution-inspector"
+          className="h-[580px] w-full min-w-0 scroll-mt-[var(--relay-anchor-offset,120px)] xl:h-full xl:w-[36%]"
+        >
           <ExecutionInspector
             key={task.id}
             selectedNode={selectedNode}
+            allNodes={task.nodes}
+            edges={task.edges}
+            taskStatus={effectiveStatus}
             logs={task.logs}
             evidence={task.evidence}
             nodeOutput={task.outputByNode[selectedNode.id]}
             taskOutputJson={task.taskOutputJson}
+            activeTab={activeTab}
+            onTabChange={handleInspectorTabChange}
+            onSelectNode={setSelectedNodeId}
+            onJumpToGraph={() => scrollToSection(dagSectionRef.current)}
           />
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "framer-motion";
 import {
   useCallback,
   useEffect,
@@ -6,6 +7,11 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import {
+  ARCHITECTURAL_EASE,
+  MENU_DURATION_SEC,
+  useMotionPreference,
+} from "../context/MotionPreferenceContext";
 
 export interface SelectDropdownProps<T extends string> {
   id?: string;
@@ -21,7 +27,7 @@ export interface SelectDropdownProps<T extends string> {
 }
 
 /**
- * Reusable accessible dark dropdown matching RELAY's border, surface, and cyan focus/selection tokens.
+ * Reusable accessible combobox dropdown matching RELAY's border, elevated surface, and Deep Forest focus/selection tokens.
  */
 export function SelectDropdown<T extends string>({
   id,
@@ -34,6 +40,7 @@ export function SelectDropdown<T extends string>({
   menuClassName = "",
   fullWidth = false,
 }: SelectDropdownProps<T>) {
+  const { reducedMotion } = useMotionPreference();
   const generatedId = useId();
   const baseId = id ?? generatedId;
   const labelId = `${baseId}-label`;
@@ -168,16 +175,16 @@ export function SelectDropdown<T extends string>({
         }
         onClick={() => (isOpen ? closeMenu(false) : openMenu())}
         onKeyDown={handleTriggerKeyDown}
-        className={`items-center gap-1.5 rounded-[6px] border transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-cyan ${
+        className={`items-center gap-1.5 rounded-[var(--radius-control)] border transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus-ring ${
           fullWidth
             ? "flex h-9 w-full justify-between px-3 font-sans text-[13px]"
             : "inline-flex min-h-[28px] px-2 py-1 font-mono text-[11px]"
         } ${
           isOpen
-            ? "border-accent-cyan bg-surface-2 text-text-primary"
+            ? "border-accent-sage bg-surface-hover text-text-primary"
             : fullWidth
-              ? "border-border-interactive bg-surface-2 text-text-primary hover:border-text-metadata"
-              : "border-border-default bg-surface-2 text-text-secondary hover:border-border-interactive hover:text-text-primary"
+              ? "border-border-interactive bg-surface-elevated text-text-primary shadow-[var(--shadow-control)] hover:bg-surface-hover hover:border-border-strong"
+              : "border-border-default bg-surface-elevated text-text-secondary shadow-[var(--shadow-control)] hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary"
         }`}
       >
         {inlineLabel && (
@@ -189,7 +196,7 @@ export function SelectDropdown<T extends string>({
           className={
             fullWidth
               ? "min-w-0 truncate text-left text-text-primary"
-              : "font-medium text-accent-cyan"
+              : "font-medium text-accent-sage"
           }
         >
           {value}
@@ -197,7 +204,7 @@ export function SelectDropdown<T extends string>({
         <svg
           aria-hidden="true"
           className={`h-3 w-3 shrink-0 text-text-metadata transition-transform duration-150 motion-reduce:transition-none ${
-            isOpen ? "rotate-180 text-accent-cyan" : ""
+            isOpen ? "rotate-180 text-accent-sage" : ""
           }`}
           viewBox="0 0 16 16"
           fill="none"
@@ -208,58 +215,74 @@ export function SelectDropdown<T extends string>({
         </svg>
       </button>
 
-      {isOpen && (
-        <ul
-          id={listboxId}
-          role="listbox"
-          aria-labelledby={labelId}
-          tabIndex={-1}
-          className={`absolute top-full z-40 mt-1.5 min-w-[170px] max-w-[calc(100vw-2rem)] rounded-[6px] border border-border-interactive bg-surface-1 p-1 font-mono text-[11px] ${
-            alignRight ? "right-0" : "left-0"
-          } ${menuClassName}`}
-        >
-          {options.map((opt, idx) => {
-            const isSelected = opt === value;
-            const isHighlighted = idx === activeIndex;
+      <AnimatePresence>
+        {isOpen && (
+          <motion.ul
+            key={listboxId}
+            id={listboxId}
+            role="listbox"
+            aria-labelledby={labelId}
+            tabIndex={-1}
+            initial={
+              reducedMotion ? false : { opacity: 0, y: -4, scale: 0.985 }
+            }
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={
+              reducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { opacity: 0, y: -4, scale: 0.985, pointerEvents: "none" }
+            }
+            transition={{
+              duration: reducedMotion ? 0 : MENU_DURATION_SEC,
+              ease: ARCHITECTURAL_EASE,
+            }}
+            className={`absolute top-full z-40 mt-1.5 min-w-[170px] max-w-[calc(100vw-2rem)] origin-top rounded-[var(--radius-control)] border border-border-interactive bg-surface-overlay p-1 font-mono text-[11px] shadow-[var(--shadow-overlay)] ${
+              alignRight ? "right-0" : "left-0"
+            } ${menuClassName}`}
+          >
+            {options.map((opt, idx) => {
+              const isSelected = opt === value;
+              const isHighlighted = idx === activeIndex;
 
-            return (
-              <li
-                key={opt}
-                id={`${baseId}-option-${idx}`}
-                role="option"
-                aria-selected={isSelected}
-                onMouseEnter={() => setActiveIndex(idx)}
-                onMouseDown={(event) => {
-                  // Prevent blur before selection commits cleanly
-                  event.preventDefault();
-                }}
-                onClick={() => selectOption(opt)}
-                className={`flex cursor-pointer items-center justify-between gap-2.5 rounded-[4px] px-2.5 py-1.5 transition-colors whitespace-nowrap ${
-                  isSelected
-                    ? "bg-accent-cyan/10 font-medium text-accent-cyan"
-                    : isHighlighted
-                      ? "bg-surface-2 text-text-primary"
-                      : "text-text-secondary hover:bg-surface-2 hover:text-text-primary"
-                }`}
-              >
-                <span className="truncate">{opt}</span>
-                {isSelected && (
-                  <svg
-                    aria-hidden="true"
-                    className="h-3 w-3 shrink-0 text-accent-cyan"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M3.5 8.5l3 3 6-6.5" />
-                  </svg>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+              return (
+                <li
+                  key={opt}
+                  id={`${baseId}-option-${idx}`}
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onMouseDown={(event) => {
+                    // Prevent blur before selection commits cleanly
+                    event.preventDefault();
+                  }}
+                  onClick={() => selectOption(opt)}
+                  className={`flex cursor-pointer items-center justify-between gap-2.5 rounded-[var(--radius-badge)] px-2.5 py-1.5 transition-colors whitespace-nowrap ${
+                    isSelected
+                      ? "bg-accent-sage/10 font-medium text-accent-sage"
+                      : isHighlighted
+                        ? "bg-surface-hover text-text-primary"
+                        : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                  }`}
+                >
+                  <span className="truncate">{opt}</span>
+                  {isSelected && (
+                    <svg
+                      aria-hidden="true"
+                      className="h-3 w-3 shrink-0 text-accent-sage"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M3.5 8.5l3 3 6-6.5" />
+                    </svg>
+                  )}
+                </li>
+              );
+            })}
+          </motion.ul>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

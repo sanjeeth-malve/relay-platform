@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { StatusBadge } from "./StatusBadge";
 import type { EvidenceSourceTag, ReportDetailRecord } from "../types/reports";
 import { toSafeExternalUrl } from "../utils/executionStatus";
@@ -12,10 +12,10 @@ export interface ReportEvidencePanelProps {
 }
 
 const SOURCE_TAG_CLASSES: Record<EvidenceSourceTag, string> = {
-  CRUSTDATA: "text-accent-cyan border-accent-cyan/30 bg-accent-cyan/10",
+  CRUSTDATA: "text-brand-forest border-brand-forest/30 bg-brand-forest/10",
   OLOSTEP: "text-text-primary border-border-interactive bg-surface-2",
-  VERIFIER: "text-accent-emerald border-accent-emerald/30 bg-accent-emerald/10",
-  UNVERIFIED: "text-accent-amber border-accent-amber/30 bg-accent-amber/10",
+  VERIFIER: "text-success border-success/30 bg-success/10",
+  UNVERIFIED: "text-warning border-warning-border/45 bg-warning/10",
 };
 
 export function ReportEvidencePanel({
@@ -41,16 +41,21 @@ export function ReportEvidencePanel({
     [report.companies, selectedCompanyId],
   );
 
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: 0 });
+  }, [selectedCitationId, selectedCompanyId]);
+
   const displayedCitations = useMemo(() => {
     if (selectedCitation) {
       const rest = report.citations.filter((c) => c.id !== selectedCitation.id);
       return [selectedCitation, ...rest];
     }
     if (selectedCompanyId) {
-      const matched = report.citations.filter(
+      return report.citations.filter(
         (c) => c.companyId === selectedCompanyId || c.companyId === "all",
       );
-      if (matched.length > 0) return matched;
     }
     return report.citations;
   }, [report.citations, selectedCitation, selectedCompanyId]);
@@ -79,7 +84,7 @@ export function ReportEvidencePanel({
             <button
               type="button"
               onClick={onClearFilter}
-              className="rounded-[4px] font-mono text-[10px] text-accent-cyan hover:underline focus-visible:outline-2 focus-visible:outline-accent-cyan"
+              className="rounded-[var(--radius-badge)] font-mono text-[10px] text-brand-forest hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             >
               Show all ({report.citations.length})
             </button>
@@ -132,8 +137,30 @@ export function ReportEvidencePanel({
       </div>
 
       {/* Citations Stack */}
-      <div className="relay-subtle-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        {displayedCitations.map((citation) => {
+      <div
+        ref={listRef}
+        className="relay-subtle-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+      >
+        {displayedCitations.length === 0 ? (
+          <div className="rounded-[var(--radius-control)] border border-border-default bg-canvas p-4 text-center">
+            <p className="text-xs font-medium text-text-primary">
+              No direct citations recorded for {selectedCompany?.name ?? "this filter"}.
+            </p>
+            <p className="mt-1 text-[11px] text-text-secondary">
+              Cohort-wide records and other entity evidence remain available in the full set.
+            </p>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={onClearFilter}
+                className="mt-3 inline-flex min-h-[30px] items-center rounded-[var(--radius-badge)] border border-border-interactive bg-surface-elevated px-2.5 py-1 font-mono text-[10.5px] font-medium text-brand-forest transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                Show all ({report.citations.length})
+              </button>
+            )}
+          </div>
+        ) : (
+          displayedCitations.map((citation) => {
           const isSelected = citation.id === selectedCitationId;
           const isVerified = citation.verificationState === "verified";
           const safeUrl = toSafeExternalUrl(citation.url);
@@ -144,10 +171,10 @@ export function ReportEvidencePanel({
               data-testid={`evidence-card-${citation.id}`}
               className={`rounded-[6px] border p-3 transition-colors ${
                 isSelected
-                  ? "border-accent-cyan bg-surface-2"
+                  ? "border-brand-forest bg-surface-2"
                   : isVerified
                     ? "border-border-default bg-canvas hover:border-border-interactive"
-                    : "border-accent-amber/40 bg-accent-amber/5 hover:border-accent-amber"
+                    : "border-warning-border/45 bg-warning/5 hover:border-warning-border"
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -161,7 +188,7 @@ export function ReportEvidencePanel({
                     type="button"
                     onClick={() => onSelectCitation(citation.id)}
                     aria-pressed={isSelected}
-                    className="rounded-[4px] font-mono text-[10px] font-medium text-text-secondary hover:text-accent-cyan focus-visible:outline-2 focus-visible:outline-accent-cyan"
+                    className="rounded-[var(--radius-badge)] font-mono text-[10px] font-medium text-text-secondary hover:text-brand-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                   >
                     {citation.code}
                   </button>
@@ -194,7 +221,7 @@ export function ReportEvidencePanel({
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`Open ${citation.sourceName} in a new tab`}
-                    className="inline-flex max-w-full items-center gap-1 text-accent-cyan hover:underline focus-visible:outline-2 focus-visible:outline-accent-cyan"
+                    className="inline-flex max-w-full items-center gap-1 text-brand-forest hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                   >
                     <span className="max-w-[140px] truncate">{safeUrl}</span>
                     <span aria-hidden="true">↗</span>
@@ -205,25 +232,29 @@ export function ReportEvidencePanel({
               </div>
             </article>
           );
-        })}
+        })
+        )}
       </div>
 
       {/* Audit Telemetry Footer */}
       <div className="mt-auto shrink-0 border-t border-border-default bg-surface-1 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata">
-            Confidence Score
+            Coverage Score
           </span>
-          <div className="flex items-center gap-1.5 font-mono text-sm font-semibold text-accent-emerald tabular-nums">
+          <div className="flex items-center gap-1.5 font-mono text-sm font-semibold text-success tabular-nums">
             <span
               aria-hidden="true"
-              className="h-2 w-2 rounded-full bg-accent-emerald"
+              className="h-2 w-2 rounded-full bg-success"
             />
             <span>{report.confidenceScoreLabel}</span>
           </div>
         </div>
-        <p className="mt-1 font-mono text-[10px] text-text-metadata">
-          Mock audit snapshot · GET /api/v1/reports/{"{id}"}/evidence pending
+        <p className="mt-1 font-mono text-[10px] leading-relaxed text-text-metadata">
+          Rubric citation coverage only (not certainty; inspect{" "}
+          {report.unverifiedCount} open{" "}
+          {report.unverifiedCount === 1 ? "gap" : "gaps"} above).{" "}
+          GET /api/v1/reports/{"{id}"}/evidence pending.
         </p>
       </div>
     </aside>

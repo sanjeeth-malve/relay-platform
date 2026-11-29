@@ -1,307 +1,551 @@
-import { useState, type FormEvent } from "react";
-import { Button } from "../components/Button";
-import { LoginStory } from "../components/LoginStory";
+import { motion } from "framer-motion";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router";
+import { SilkHeroCanvas } from "../components/SilkHeroCanvas";
+import {
+  ARCHITECTURAL_EASE,
+  useOptionalMotionPreference,
+} from "../context/MotionPreferenceContext";
+import { LANDING_MOTION } from "../styles/landingTokens";
+import {
+  hasVerifiedSession,
+  isAuthServiceConfigured,
+  requestWorkspaceSignIn,
+  validateLoginCredentials,
+  type LoginValidationErrors,
+} from "../utils/authSession";
 
-interface FormErrors {
-  email?: string;
-  password?: string;
-  form?: string;
+interface FormAlertState {
+  kind: "auth_unavailable" | "error";
+  message: string;
 }
 
+/**
+ * Public RELAY Authentication Surface (`/login`) — Landing Page Redesign V1.0.
+ *
+ * Visually continues the public landing surface (`#F5F2EA` Warm Ivory, restrained
+ * `SilkHeroCanvas` backdrop, Newsreader + IBM Plex Sans/Mono, Deep Forest action)
+ * while maintaining strict honesty until Supabase Auth and backend JWT validation
+ * are connected in `frontend/src/services/`.
+ */
 export function LoginPage() {
+  const navigate = useNavigate();
+  const motionPreference = useOptionalMotionPreference();
+  const reducedMotion = motionPreference?.reducedMotion ?? false;
+  const timeline = LANDING_MOTION.loginEntranceSec;
+  const authConfigured = isAuthServiceConfigured();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errors, setErrors] = useState<FormErrors>({});
+  const [errors, setErrors] = useState<LoginValidationErrors>({});
+  const [formAlert, setFormAlert] = useState<FormAlertState | null>(null);
 
-  const validate = (): FormErrors => {
-    const next: FormErrors = {};
-    const trimmedEmail = email.trim();
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+  const isMountedRef = useRef(true);
 
-    if (!trimmedEmail) {
-      next.email = "Work email is required.";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      next.email = "Enter a valid work email address.";
-    }
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
-    if (!password) {
-      next.password = "Password is required.";
-    }
-
-    return next;
-  };
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const validationErrors = validate();
-    if (Object.keys(validationErrors).length > 0) {
+    if (isSubmitting) return;
+
+    const validationErrors = validateLoginCredentials({ email, password });
+    if (validationErrors.email || validationErrors.password) {
       setErrors(validationErrors);
+      setFormAlert(null);
+      if (validationErrors.email) {
+        emailInputRef.current?.focus();
+      } else if (validationErrors.password) {
+        passwordInputRef.current?.focus();
+      }
       return;
     }
 
     setErrors({});
+    setFormAlert(null);
     setIsSubmitting(true);
 
-    // Supabase Auth integration is scheduled in the authentication task.
-    // Do not simulate or fake a successful login session.
-    setIsSubmitting(false);
-    setErrors({
-      form: "Authentication service is not connected yet. Supabase Auth will be wired in the authentication task.",
-    });
-  };
+    try {
+      const result = await requestWorkspaceSignIn({ email, password });
+      if (!isMountedRef.current) return;
 
-  const handleSsoClick = () => {
-    setErrors({
-      form: "Enterprise SSO is not connected yet. Configure Supabase Auth SAML/SSO in the authentication task.",
-    });
-  };
+      if (result.status === "authenticated" && hasVerifiedSession()) {
+        navigate("/app", { replace: true });
+        return;
+      }
 
-  const handleForgotPassword = () => {
-    setErrors({
-      form: "Password reset requires Supabase Auth integration.",
-    });
+      if (result.status === "auth_unavailable") {
+        setFormAlert({
+          kind: "auth_unavailable",
+          message: result.message,
+        });
+        return;
+      }
+
+      setFormAlert({
+        kind: "error",
+        message:
+          result.status === "error"
+            ? result.message
+            : "Unable to complete sign-in right now. Please try again.",
+      });
+    } catch {
+      if (!isMountedRef.current) return;
+      setFormAlert({
+        kind: "error",
+        message: "Unable to reach the authentication service. Please try again.",
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
+    }
   };
 
   return (
-    <main className="min-h-screen w-full overflow-x-hidden bg-canvas text-text-primary lg:h-screen lg:overflow-hidden">
-      <div className="grid min-h-screen w-full grid-cols-1 lg:h-full lg:grid-cols-2">
-        {/* Left Pane (First on stacked): Scroll-Driven Editorial Story */}
-        <LoginStory />
+    <main
+      data-relay-surface="landing"
+      className="relay-landing relative isolate flex min-h-dvh w-full flex-col overflow-x-hidden"
+    >
+      {/* 0.12s: Quiet V4 silk network backdrop over Warm Ivory foundation */}
+      <motion.div
+        aria-hidden="true"
+        className="absolute inset-0 z-0"
+        initial={reducedMotion ? false : { opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={
+          reducedMotion
+            ? { duration: 0 }
+            : {
+                duration: timeline.silkDuration,
+                delay: timeline.silkDelay,
+                ease: ARCHITECTURAL_EASE,
+              }
+        }
+      >
+        <SilkHeroCanvas
+          className="h-full w-full"
+          interactive
+          variant="backdrop"
+        />
+      </motion.div>
 
-        {/* Right Pane (Second on stacked): Authentication Form (stationary on desktop) */}
-        <section className="relay-subtle-scroll relative flex w-full flex-col items-center justify-center border-t border-border-default bg-canvas px-4 py-8 sm:px-6 sm:py-12 lg:h-full lg:overflow-x-hidden lg:overflow-y-auto lg:border-t-0 lg:pb-16">
-          <div className="flex w-full max-w-[360px] flex-col">
-            {/* Brand Identity */}
-            <div className="mb-8 flex flex-col gap-1.5">
-              <div className="flex items-center gap-2.5">
-                <svg
-                  aria-hidden="true"
-                  className="h-5 w-5 shrink-0 text-accent-cyan"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                >
-                  <rect x="2" y="2" width="7" height="7" rx="1" fill="currentColor" />
-                  <rect
-                    x="11"
-                    y="2"
-                    width="7"
-                    height="7"
-                    rx="1"
-                    fill="currentColor"
-                    fillOpacity="0.35"
-                  />
-                  <rect
-                    x="2"
-                    y="11"
-                    width="7"
-                    height="7"
-                    rx="1"
-                    fill="currentColor"
-                    fillOpacity="0.35"
-                  />
-                  <rect x="11" y="11" width="7" height="7" rx="1" fill="currentColor" />
-                </svg>
-                <span className="text-lg font-semibold tracking-tight text-text-primary">
-                  RELAY
-                </span>
-              </div>
-              <p className="text-xs font-medium text-text-secondary">
-                Enterprise AI Workforce Platform
-              </p>
-              <p className="text-[13px] text-text-metadata">
-                Work moves. Results happen.
-              </p>
-            </div>
-
-            {/* Welcome Heading */}
-            <div className="mb-6">
-              <h1 className="text-lg font-semibold tracking-tight text-text-primary">
-                Sign in to your workspace
-              </h1>
-              <p className="mt-1 text-[13px] text-text-secondary">
-                Authenticate with your organization credentials to delegate and monitor tasks.
-              </p>
-            </div>
-
-            {/* Form-level Error / Status Banner */}
-            {errors.form && (
-              <div
-                role="alert"
-                className="mb-4 rounded-[6px] border border-accent-amber/40 bg-accent-amber/10 px-3 py-2.5 text-xs text-accent-amber"
-              >
-                {errors.form}
-              </div>
-            )}
-
-            {/* Login Form */}
-            <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-              {/* Work Email */}
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="work-email"
-                  className="text-[13px] font-medium text-text-secondary"
-                >
-                  Work Email
-                </label>
-                <input
-                  id="work-email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }));
-                  }}
-                  placeholder="name@company.com"
-                  aria-invalid={Boolean(errors.email)}
-                  aria-describedby={errors.email ? "work-email-error" : undefined}
-                  className={`h-10 w-full rounded-[6px] border bg-surface-2 px-3 text-sm text-text-primary placeholder:text-text-metadata transition-colors focus:outline-none ${
-                    errors.email
-                      ? "border-accent-danger focus:border-accent-danger"
-                      : "border-border-default focus:border-accent-cyan"
-                  }`}
-                />
-                {errors.email && (
-                  <p id="work-email-error" className="text-xs text-accent-danger">
-                    {errors.email}
-                  </p>
-                )}
-              </div>
-
-              {/* Password */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="password"
-                    className="text-[13px] font-medium text-text-secondary"
-                  >
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleForgotPassword}
-                    className="text-xs font-medium text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-
-                <div className="relative flex items-center">
-                  <input
-                    id="password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (errors.password)
-                        setErrors((prev) => ({ ...prev, password: undefined }));
-                    }}
-                    placeholder="Enter your password"
-                    aria-invalid={Boolean(errors.password)}
-                    aria-describedby={errors.password ? "password-error" : undefined}
-                    className={`h-10 w-full rounded-[6px] border bg-surface-2 pl-3 pr-10 text-sm text-text-primary placeholder:text-text-metadata transition-colors focus:outline-none ${
-                      errors.password
-                        ? "border-accent-danger focus:border-accent-danger"
-                        : "border-border-default focus:border-accent-cyan"
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                    aria-pressed={showPassword}
-                    className="absolute right-2.5 inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-text-metadata hover:text-text-secondary focus-visible:outline-2 focus-visible:outline-accent-cyan"
-                  >
-                    {showPassword ? (
-                      <svg
-                        className="h-4 w-4"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        aria-hidden="true"
-                      >
-                        <path d="M2 2l12 12" />
-                        <path d="M6.6 6.6a2 2 0 002.8 2.8" />
-                        <path d="M9.9 12.1A7.4 7.4 0 018 12.5c-3.5 0-6-3-6.7-4.5a7.8 7.8 0 012.2-2.8M6.2 3.7A7.2 7.2 0 018 3.5c3.5 0 6 3 6.7 4.5a8 8 0 01-1.6 2.2" />
-                      </svg>
-                    ) : (
-                      <svg
-                        className="h-4 w-4"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        aria-hidden="true"
-                      >
-                        <path d="M1.3 8C2 6.5 4.5 3.5 8 3.5s6 3 6.7 4.5c-.7 1.5-3.2 4.5-6.7 4.5S2 9.5 1.3 8z" />
-                        <circle cx="8" cy="8" r="2" />
-                      </svg>
-                    )}
-                  </button>
-                </div>
-                {errors.password && (
-                  <p id="password-error" className="text-xs text-accent-danger">
-                    {errors.password}
-                  </p>
-                )}
-              </div>
-
-              {/* Primary CTA */}
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={isSubmitting}
-                className="mt-2 h-10 w-full font-semibold"
-              >
-                {isSubmitting ? "Authenticating..." : "Sign in"}
-              </Button>
-            </form>
-
-            {/* Divider */}
-            <div className="my-6 flex items-center gap-3">
-              <div className="h-px flex-1 bg-border-default" />
-              <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
-                OR
-              </span>
-              <div className="h-px flex-1 bg-border-default" />
-            </div>
-
-            {/* Secondary SSO CTA */}
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={handleSsoClick}
-              className="h-10 w-full"
+      {/* Foreground composition stacked reliably above canvas */}
+      <div className="pointer-events-none relative z-10 mx-auto flex min-h-dvh w-full max-w-[var(--rl-max-w-wide)] flex-col justify-between px-[var(--rl-gutter-x)] pb-8 sm:pb-10">
+        {/* Top Bar: RELAY brand -> `/` and subtle secondary link back to `/` */}
+        <header className="flex h-[var(--rl-nav-height-mobile)] shrink-0 items-center justify-between md:h-[var(--rl-nav-height)]">
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reducedMotion
+                ? { duration: 0 }
+                : {
+                    duration: timeline.brandDuration,
+                    delay: timeline.brandDelay,
+                    ease: ARCHITECTURAL_EASE,
+                  }
+            }
+            className="pointer-events-auto"
+          >
+            <Link
+              to="/"
+              aria-label="RELAY Home — Return to landing page"
+              className="rl-focus-ring inline-flex items-center gap-2.5 rounded-[var(--rl-radius-sm)] py-1 text-[var(--rl-color-text-primary)] no-underline"
             >
               <svg
-                className="h-4 w-4 shrink-0 text-text-secondary"
-                viewBox="0 0 16 16"
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0"
+                viewBox="0 0 20 20"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <rect
+                  x="2"
+                  y="2"
+                  width="7"
+                  height="7"
+                  rx="1"
+                  fill="var(--rl-color-accent-sage-deep)"
+                />
+                <rect
+                  x="11"
+                  y="2"
+                  width="7"
+                  height="7"
+                  rx="1"
+                  fill="var(--rl-color-accent-sage)"
+                  fillOpacity="0.6"
+                />
+                <rect
+                  x="2"
+                  y="11"
+                  width="7"
+                  height="7"
+                  rx="1"
+                  fill="var(--rl-color-accent-sage)"
+                  fillOpacity="0.6"
+                />
+                <rect
+                  x="11"
+                  y="11"
+                  width="7"
+                  height="7"
+                  rx="1"
+                  fill="var(--rl-color-text-primary)"
+                />
+              </svg>
+              <span className="rl-type-wordmark">RELAY</span>
+            </Link>
+          </motion.div>
+
+          <motion.nav
+            aria-label="Public navigation"
+            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reducedMotion
+                ? { duration: 0 }
+                : {
+                    duration: timeline.brandDuration,
+                    delay: timeline.brandDelay + 0.08,
+                    ease: ARCHITECTURAL_EASE,
+                  }
+            }
+            className="pointer-events-auto"
+          >
+            <Link to="/" className="rl-nav-pill rl-nav-pill--back">
+              <svg
+                aria-hidden="true"
+                className="rl-nav-pill__arrow"
+                viewBox="0 0 14 14"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.5"
-                aria-hidden="true"
               >
-                <path d="M8 1.5L13.5 3.5v4c0 3.3-2.3 5.8-5.5 7-3.2-1.2-5.5-3.7-5.5-7v-4L8 1.5z" />
-                <rect x="6.2" y="7" width="3.6" height="3" rx="0.5" />
-                <path d="M7 7V5.8a1 1 0 012 0V7" />
+                <path d="M11.5 7H3" />
+                <path d="M6.5 3.75L3 7l3.5 3.25" />
               </svg>
-              <span>Continue with Enterprise SSO</span>
-            </Button>
-          </div>
+              <span>Back to overview</span>
+            </Link>
+          </motion.nav>
+        </header>
 
-          {/* Bottom-left Muted Footer */}
-          <div className="mt-10 w-full max-w-[360px] lg:absolute lg:right-6 lg:bottom-6 lg:left-6 lg:mt-0 lg:w-auto lg:max-w-none">
-            <p className="text-xs text-text-metadata">
-              Authorized enterprise access only.
-            </p>
+        {/* Centered Editorial Sign-In Composition */}
+        <section
+          aria-labelledby="login-heading"
+          className="my-auto flex w-full flex-col items-center py-6 sm:py-10"
+        >
+          <div className="w-full max-w-[var(--rl-max-w-form)]">
+            {/* Editorial Intro Directly Over Warm Ivory */}
+            <div className="mb-6 text-left">
+              <motion.p
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : {
+                        duration: timeline.brandDuration,
+                        delay: timeline.brandDelay + 0.06,
+                        ease: ARCHITECTURAL_EASE,
+                      }
+                }
+                className="rl-type-eyebrow mb-2"
+              >
+                Enterprise Workspace
+              </motion.p>
+
+              <h1
+                id="login-heading"
+                className="rl-type-headline text-[clamp(1.95rem,3vw,2.45rem)] font-normal"
+                style={{
+                  textShadow: "0 0 16px rgba(245, 242, 234, 0.72)",
+                }}
+              >
+                <span className="block overflow-hidden px-[0.04em] -mx-[0.04em] pt-[0.06em] -mt-[0.06em] pb-[0.14em] -mb-[0.14em]">
+                  <motion.span
+                    className="block"
+                    initial={reducedMotion ? false : { opacity: 0, y: "100%" }}
+                    animate={{ opacity: 1, y: "0%" }}
+                    transition={
+                      reducedMotion
+                        ? { duration: 0 }
+                        : {
+                            duration: timeline.headlineDuration,
+                            delay: timeline.headlineDelay,
+                            ease: ARCHITECTURAL_EASE,
+                          }
+                    }
+                  >
+                    Welcome back.
+                  </motion.span>
+                </span>
+              </h1>
+
+              <motion.p
+                initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : {
+                        duration: timeline.supportingDuration,
+                        delay: timeline.supportingDelay,
+                        ease: ARCHITECTURAL_EASE,
+                      }
+                }
+                className="rl-type-body mt-2"
+                style={{
+                  textShadow: "0 0 14px rgba(245, 242, 234, 0.72)",
+                }}
+              >
+                Your intelligent workforce is ready when you are.
+              </motion.p>
+            </div>
+
+            {/* Solid Warm Parchment Form Surface (Zero Glassmorphism) */}
+            <motion.div
+              initial={reducedMotion ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={
+                reducedMotion
+                  ? { duration: 0 }
+                  : {
+                      duration: timeline.panelDuration,
+                      delay: timeline.panelDelay,
+                      ease: ARCHITECTURAL_EASE,
+                    }
+              }
+              className="rl-surface rl-surface--elevated pointer-events-auto p-6 sm:p-8"
+            >
+              {formAlert && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className={
+                    formAlert.kind === "auth_unavailable"
+                      ? "mb-5 rounded-[var(--rl-radius-md)] border border-[var(--rl-color-status-warning)]/30 bg-[var(--rl-color-status-warning-bg)] px-3.5 py-3 text-[13px] leading-relaxed text-[var(--rl-color-status-warning)]"
+                      : "mb-5 rounded-[var(--rl-radius-md)] border border-[var(--rl-color-status-error)]/35 bg-[var(--rl-color-status-error-bg)] px-3.5 py-3 text-[13px] leading-relaxed text-[var(--rl-color-status-error)]"
+                  }
+                >
+                  {formAlert.message}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+                {/* Work Email */}
+                <motion.div
+                  initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0 }
+                      : {
+                          duration: timeline.fieldDuration,
+                          delay: timeline.emailDelay,
+                          ease: ARCHITECTURAL_EASE,
+                        }
+                  }
+                  className="flex flex-col gap-1.5"
+                >
+                  <label htmlFor="login-email" className="rl-label">
+                    Work email
+                  </label>
+                  <input
+                    ref={emailInputRef}
+                    id="login-email"
+                    name="email"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(event) => {
+                      setEmail(event.target.value);
+                      if (errors.email) {
+                        setErrors((prev) => ({ ...prev, email: undefined }));
+                      }
+                      if (formAlert) {
+                        setFormAlert(null);
+                      }
+                    }}
+                    placeholder="name@company.com"
+                    aria-invalid={Boolean(errors.email)}
+                    aria-describedby={errors.email ? "login-email-error" : undefined}
+                    className={`rl-input ${errors.email ? "is-error" : ""}`}
+                  />
+                  {errors.email && (
+                    <p
+                      id="login-email-error"
+                      role="alert"
+                      className="rl-field-error"
+                    >
+                      {errors.email}
+                    </p>
+                  )}
+                </motion.div>
+
+                {/* Password */}
+                <motion.div
+                  initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0 }
+                      : {
+                          duration: timeline.fieldDuration,
+                          delay: timeline.passwordDelay,
+                          ease: ARCHITECTURAL_EASE,
+                        }
+                  }
+                  className="flex flex-col gap-1.5"
+                >
+                  <label htmlFor="login-password" className="rl-label">
+                    Password
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      ref={passwordInputRef}
+                      id="login-password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(event) => {
+                        setPassword(event.target.value);
+                        if (errors.password) {
+                          setErrors((prev) => ({ ...prev, password: undefined }));
+                        }
+                        if (formAlert) {
+                          setFormAlert(null);
+                        }
+                      }}
+                      placeholder="Enter your password"
+                      aria-invalid={Boolean(errors.password)}
+                      aria-describedby={
+                        errors.password ? "login-password-error" : undefined
+                      }
+                      className={`rl-input pr-11 ${errors.password ? "is-error" : ""}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
+                      className="rl-focus-ring absolute right-1.5 inline-flex h-9 w-9 items-center justify-center rounded-[var(--rl-radius-sm)] text-[var(--rl-color-text-muted)] transition-colors hover:text-[var(--rl-color-text-primary)]"
+                    >
+                      {showPassword ? (
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          aria-hidden="true"
+                        >
+                          <path d="M2 2l12 12" />
+                          <path d="M6.6 6.6a2 2 0 002.8 2.8" />
+                          <path d="M9.9 12.1A7.4 7.4 0 018 12.5c-3.5 0-6-3-6.7-4.5a7.8 7.8 0 012.2-2.8M6.2 3.7A7.2 7.2 0 018 3.5c3.5 0 6 3 6.7 4.5a8 8 0 01-1.6 2.2" />
+                        </svg>
+                      ) : (
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          aria-hidden="true"
+                        >
+                          <path d="M1.3 8C2 6.5 4.5 3.5 8 3.5s6 3 6.7 4.5c-.7 1.5-3.2 4.5-6.7 4.5S2 9.5 1.3 8z" />
+                          <circle cx="8" cy="8" r="2" />
+                        </svg>
+                      )}
+                    </button>
+                  </div>
+                  {errors.password && (
+                    <p
+                      id="login-password-error"
+                      role="alert"
+                      className="rl-field-error"
+                    >
+                      {errors.password}
+                    </p>
+                  )}
+                </motion.div>
+
+                {/* Primary Sign in Action — Deep Forest #243B35 */}
+                <motion.div
+                  initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0 }
+                      : {
+                          duration: timeline.submitDuration,
+                          delay: timeline.submitDelay,
+                          ease: ARCHITECTURAL_EASE,
+                        }
+                  }
+                  className="pt-1"
+                >
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    aria-busy={isSubmitting}
+                    className="rl-btn rl-btn--forest rl-btn--lg w-full"
+                  >
+                    <span>{isSubmitting ? "Signing in..." : "Sign in"}</span>
+                    {!isSubmitting && (
+                      <svg
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                      >
+                        <path d="M3 8h10" />
+                        <path d="M9.5 4.5L13 8l-3.5 3.5" />
+                      </svg>
+                    )}
+                  </button>
+                </motion.div>
+              </form>
+
+              {/* Honest Pre-Auth Integration Readiness Footer */}
+              <div className="mt-6 border-t border-[var(--rl-color-border-subtle)] pt-4">
+                <p className="rl-type-mono">
+                  {authConfigured
+                    ? "AUTH STATUS · SUPABASE CONNECTED"
+                    : "AUTH STATUS · SUPABASE AUTH PENDING"}
+                </p>
+                <p className="rl-field-help mt-1">
+                  {authConfigured
+                    ? "Sessions are verified by backend Supabase JWT checks."
+                    : "Credentials are validated locally. Live workspace sessions require Supabase Auth integration."}
+                </p>
+              </div>
+            </motion.div>
           </div>
         </section>
+
+        {/* Quiet Editorial Footer */}
+        <footer className="flex flex-wrap items-center justify-between gap-3 pt-4">
+          <p className="rl-type-mono">Authorized enterprise access only.</p>
+          <Link to="/" className="rl-text-link pointer-events-auto text-xs">
+            Return to RELAY
+          </Link>
+        </footer>
       </div>
     </main>
   );

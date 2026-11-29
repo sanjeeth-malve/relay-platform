@@ -1,9 +1,10 @@
 import { Suspense, lazy } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MotionConfig } from "framer-motion";
 import { BrowserRouter, Route, Routes } from "react-router";
+import { MotionPreferenceProvider } from "./context/MotionPreferenceContext";
 import { AppShell } from "./layouts/AppShell";
 import { DashboardPage } from "./pages/DashboardPage";
+import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
@@ -56,6 +57,12 @@ const SettingsPage = lazy(() =>
   })),
 );
 
+const SilkPreviewPage = lazy(() =>
+  import("./pages/SilkPreviewPage").then((module) => ({
+    default: module.SilkPreviewPage,
+  })),
+);
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -68,13 +75,33 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <MotionConfig reducedMotion="user">
+      <MotionPreferenceProvider>
         <BrowserRouter>
           <Routes>
+            <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/silk-preview"
+              element={
+                <Suspense
+                  fallback={
+                    <div
+                      data-relay-surface="landing"
+                      className="relay-landing flex min-h-screen w-full items-center justify-center p-6"
+                    >
+                      <span className="rl-type-mono">
+                        Loading RELAY Silk Hero Preview...
+                      </span>
+                    </div>
+                  }
+                >
+                  <SilkPreviewPage />
+                </Suspense>
+              }
+            />
 
             <Route element={<AppShell />}>
-              <Route path="/" element={<DashboardPage />} />
+              <Route path="/app" element={<DashboardPage />} />
               <Route path="/workspace" element={<WorkspacePage />} />
               <Route
                 path="/tasks"
@@ -217,7 +244,7 @@ export function App() {
             </Route>
           </Routes>
         </BrowserRouter>
-      </MotionConfig>
+      </MotionPreferenceProvider>
     </QueryClientProvider>
   );
 }

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./Button";
 import type { ExecutionNodeItem } from "../types/execution";
+import type { TaskStatus } from "./StatusBadge";
 
 export interface ExecutionOutputTabProps {
   selectedNode: ExecutionNodeItem;
+  effectiveNodeStatus?: TaskStatus;
   nodeOutput: unknown;
   taskOutputJson: Record<string, unknown>;
 }
@@ -12,11 +14,14 @@ type CopyState = "idle" | "copied" | "failed";
 
 export function ExecutionOutputTab({
   selectedNode,
+  effectiveNodeStatus,
   nodeOutput,
   taskOutputJson,
 }: ExecutionOutputTabProps) {
   const [payloadScope, setPayloadScope] = useState<"worker" | "task">("worker");
   const [copyState, setCopyState] = useState<CopyState>("idle");
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const displayStatus = effectiveNodeStatus ?? selectedNode.status;
 
   const activePayload =
     payloadScope === "worker" ? nodeOutput : taskOutputJson;
@@ -26,8 +31,23 @@ export function ExecutionOutputTab({
     return JSON.stringify(activePayload, null, 2);
   }, [activePayload]);
 
+  const errorCount = useMemo(() => {
+    if (
+      typeof activePayload === "object" &&
+      activePayload !== null &&
+      "errors" in activePayload &&
+      Array.isArray((activePayload as { errors?: unknown }).errors)
+    ) {
+      return (activePayload as { errors: unknown[] }).errors.length;
+    }
+    return 0;
+  }, [activePayload]);
+
   useEffect(() => {
     setCopyState("idle");
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
   }, [selectedNode.id, payloadScope]);
 
   useEffect(() => {
@@ -58,9 +78,9 @@ export function ExecutionOutputTab({
           <button
             type="button"
             onClick={() => setPayloadScope("worker")}
-            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-focus-ring ${
               payloadScope === "worker"
-                ? "bg-surface-2 text-accent-cyan"
+                ? "bg-surface-elevated font-semibold text-brand-forest shadow-[var(--shadow-control)]"
                 : "text-text-metadata hover:text-text-primary"
             }`}
           >
@@ -69,9 +89,9 @@ export function ExecutionOutputTab({
           <button
             type="button"
             onClick={() => setPayloadScope("task")}
-            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+            className={`rounded-[3px] px-2 py-0.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-focus-ring ${
               payloadScope === "task"
-                ? "bg-surface-2 text-accent-cyan"
+                ? "bg-surface-elevated font-semibold text-brand-forest shadow-[var(--shadow-control)]"
                 : "text-text-metadata hover:text-text-primary"
             }`}
           >
@@ -80,6 +100,11 @@ export function ExecutionOutputTab({
         </div>
 
         <div className="flex items-center gap-2">
+          {errorCount > 0 && (
+            <span className="rounded-[3px] border border-danger/40 bg-danger/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-danger tabular-nums">
+              {errorCount} {errorCount === 1 ? "error" : "errors"}
+            </span>
+          )}
           <span aria-live="polite" className="sr-only">
             {copyState === "copied"
               ? "Output JSON copied to clipboard"
@@ -103,16 +128,21 @@ export function ExecutionOutputTab({
         </div>
       </div>
 
-      <div className="relay-subtle-scroll flex-1 overflow-auto bg-canvas p-4">
+      <div
+        ref={scrollRef}
+        className="relay-subtle-scroll flex-1 overflow-auto bg-canvas p-4"
+      >
         {!formattedJson ? (
           <div className="rounded-[6px] border border-border-default bg-surface-1 p-4 text-xs leading-relaxed text-text-secondary">
             No structured JSON output has been emitted yet for{" "}
             <span className="font-medium text-text-primary">
               {selectedNode.name}
             </span>{" "}
-            ({selectedNode.status}). Switch to{" "}
-            <span className="font-mono text-accent-cyan">Task Payload</span> to
-            inspect top-level task telemetry.
+            (<span className="font-mono">{displayStatus}</span>). Switch to{" "}
+            <span className="font-mono font-semibold text-brand-forest">
+              Task Payload
+            </span>{" "}
+            to inspect top-level task telemetry.
           </div>
         ) : (
           <pre className="rounded-[6px] border border-border-default bg-surface-1 p-3.5 font-mono text-[11px] leading-relaxed text-text-primary overflow-x-auto">

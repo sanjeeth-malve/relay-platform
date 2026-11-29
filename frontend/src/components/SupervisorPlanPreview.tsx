@@ -1,112 +1,138 @@
 import { Link } from "react-router";
-import { StatusBadge } from "./StatusBadge";
-import { SurfaceCard } from "./SurfaceCard";
 import type { SupervisorPlanStage } from "../types/workspace";
+import {
+  getWorkerIdentity,
+  stepNumberToStageId,
+} from "../utils/workerIdentity";
+import { StatusBadge } from "./StatusBadge";
+import { WorkerIdentityIcon } from "./TeamIcons";
 
 export interface SupervisorPlanPreviewProps {
   estimatedDurationLabel: string;
   stages: SupervisorPlanStage[];
 }
 
+/**
+ * 5-Stage Supervisor Execution Approach Preview (#supervisor-plan).
+ * Dynamically reflects Depth & Authorized Data Sources choices on /workspace.
+ */
 export function SupervisorPlanPreview({
   estimatedDurationLabel,
   stages,
 }: SupervisorPlanPreviewProps) {
   return (
-    <SurfaceCard bodyClassName="p-4 space-y-4">
+    <section
+      aria-label="Supervisor plan preview"
+      className="rounded-[8px] border border-section-mist-border bg-section-mist/55 p-4 shadow-[var(--shadow-control)] sm:p-5"
+    >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3 font-mono text-[11px]">
-        <div className="flex items-center gap-2">
-          <h2 className="font-semibold uppercase tracking-wider text-text-metadata">
-            Supervisor Plan Preview
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-section-mist-border pb-3 font-mono text-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-text-primary">
+            <WorkerIdentityIcon
+              stageId="supervisor"
+              className="h-3.5 w-3.5 text-brand-forest"
+            />
+            <span>Supervisor Plan Preview</span>
           </h2>
-          <StatusBadge tone="neutral" label="Autopilot" showDot={false} />
+          <StatusBadge
+            tone="neutral"
+            label="Single LangGraph Blueprint"
+            showDot={false}
+          />
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 uppercase tracking-wider text-text-metadata">
+        <div className="flex flex-wrap items-center gap-1.5 uppercase tracking-wider text-text-secondary">
           <span className="tabular-nums">{estimatedDurationLabel}</span>
           <span aria-hidden="true">·</span>
-          <span>5 WORKERS</span>
+          <span>5 STAGES</span>
           <span aria-hidden="true">·</span>
-          <span className="text-accent-emerald">VERIFICATION ON</span>
+          <span className="font-medium text-success">VERIFICATION ON</span>
         </div>
       </div>
 
-      {/* 5 Pipeline Stage Cards (2-col on tablet, 5-col on desktop) */}
-      <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+      {/* 5 Pipeline Stage Cards */}
+      <ol className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
         {stages.map((stage) => {
           const isVerify = Boolean(stage.isVerification);
+          const isSkipped = stage.workerName === "Queued Skip";
+          const stageId = stepNumberToStageId(stage.stepNumber);
+          const identity = stageId ? getWorkerIdentity(stageId) : null;
+          const specialistTitle = isSkipped
+            ? "Queued Skip"
+            : identity?.canonicalName ?? stage.workerName;
+          const channelMeta =
+            !isSkipped && identity && identity.canonicalName !== stage.workerName
+              ? `${stage.workerName} · ${stage.detail}`
+              : stage.detail;
+
           return (
             <li
               key={stage.stepNumber}
-              className={`flex min-w-0 flex-col justify-between gap-1 rounded-[6px] border p-2.5 transition-colors ${
+              className={`flex min-w-0 flex-col justify-between gap-1.5 rounded-[6px] border p-3 transition-colors ${
                 isVerify
-                  ? "border-accent-emerald/45 bg-accent-emerald/5 hover:border-accent-emerald"
-                  : "border-border-default bg-surface-2 hover:border-border-interactive"
-              }`}
+                  ? "border-section-sage-border bg-section-sage/65"
+                  : isSkipped
+                    ? "border-border-default bg-surface-1/75 opacity-75"
+                    : "border-border-default bg-surface-elevated"
+              } ${!isSkipped && identity ? identity.topRuleClass : ""}`}
             >
               <div className="min-w-0">
                 <div
-                  className={`mb-0.5 flex items-center justify-between gap-1 font-mono text-[10px] uppercase tracking-wider ${
-                    isVerify ? "text-accent-emerald" : "text-accent-cyan"
+                  className={`mb-1 flex items-center justify-between gap-1 font-mono text-[10px] uppercase tracking-wider ${
+                    isVerify ? "text-success" : "text-info"
                   }`}
                 >
-                  <span className="truncate">{stage.stageLabel}</span>
-                  {isVerify && (
+                  <span className="inline-flex min-w-0 items-center gap-1 truncate font-semibold">
+                    {stageId && (
+                      <WorkerIdentityIcon
+                        stageId={stageId}
+                        className="h-3 w-3 shrink-0"
+                      />
+                    )}
+                    <span className="truncate">{stage.stageLabel}</span>
+                  </span>
+                  {identity && !isSkipped && (
                     <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent-emerald"
-                    />
+                      className={`shrink-0 rounded-[3px] border px-1 py-0 text-[9px] font-semibold ${identity.categoryBadgeClass}`}
+                    >
+                      {identity.categoryLabel}
+                    </span>
                   )}
                 </div>
-                <div className="text-[12px] font-medium leading-snug text-text-primary">
-                  {stage.workerName}
+                <div className="text-[13px] font-semibold leading-snug text-text-primary">
+                  {specialistTitle}
                 </div>
               </div>
               <div
                 className={`pt-1 font-mono text-[10px] leading-snug ${
-                  isVerify ? "text-accent-emerald/90" : "text-text-metadata"
+                  isVerify ? "text-brand-forest" : "text-text-metadata"
                 }`}
               >
-                {stage.detail}
+                {channelMeta}
               </div>
             </li>
           );
         })}
       </ol>
 
-      {/* Bottom Telemetry Sub-strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-default pt-3 font-mono text-[11px] text-text-metadata">
+      {/* Bottom Link Strip */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-section-mist-border pt-3 font-mono text-[11px] text-text-secondary">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <span>
-            SUPERVISOR:{" "}
-            <span className="text-text-primary">STANDBY · 5 STAGES</span>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            WORKERS: <span className="text-text-primary">5 BLUEPRINT STEPS</span>
+            ORCHESTRATION:{" "}
+            <span className="font-medium text-text-primary">
+              SUPERVISOR + 5 WORKER STAGES
+            </span>
           </span>
         </div>
 
         <Link
           to="/tasks"
-          className="inline-flex items-center gap-1.5 rounded-[4px] text-accent-cyan hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-[4px] font-medium text-brand-forest underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring whitespace-nowrap"
         >
-          <span>View execution queue</span>
-          <svg
-            aria-hidden="true"
-            className="h-3.5 w-3.5 shrink-0"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          >
-            <rect x="2" y="2.5" width="4" height="3.5" rx="0.5" />
-            <rect x="10" y="2.5" width="4" height="3.5" rx="0.5" />
-            <rect x="6" y="10" width="4" height="3.5" rx="0.5" />
-            <path d="M4 6v2h8V6M8 8v2" />
-          </svg>
+          <span>View Activity &amp; Execution Queue →</span>
         </Link>
       </div>
-    </SurfaceCard>
+    </section>
   );
 }

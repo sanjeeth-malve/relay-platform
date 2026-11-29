@@ -5,9 +5,10 @@ import { ReportEditorialBody } from "../components/ReportEditorialBody";
 import { ReportEvidencePanel } from "../components/ReportEvidencePanel";
 import { ReportTableOfContents } from "../components/ReportTableOfContents";
 import { StatusBadge } from "../components/StatusBadge";
+import { useMotionPreference } from "../context/MotionPreferenceContext";
 import { REPORT_DETAILS_MOCK, STANDARD_REPORT_TOC } from "../data/reportsMock";
-import { TASK_EXECUTION_MOCKS } from "../data/taskExecutionMock";
 import type { ReportSectionId } from "../types/reports";
+import { getReportDetailIntegrity } from "../utils/reportIntegrity";
 
 function findScrollContainer(startEl: HTMLElement | null): HTMLElement | null {
   let current: HTMLElement | null = startEl;
@@ -22,6 +23,7 @@ function findScrollContainer(startEl: HTMLElement | null): HTMLElement | null {
 }
 
 export function ReportDetailPage() {
+  const { reducedMotion } = useMotionPreference();
   const { reportId = "RLY-104" } = useParams<{ reportId?: string }>();
   const navigate = useNavigate();
 
@@ -30,7 +32,7 @@ export function ReportDetailPage() {
   const [activeSectionId, setActiveSectionId] =
     useState<ReportSectionId>("summary");
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(
-    report?.companies[0]?.id ?? null,
+    null,
   );
   const [selectedCitationId, setSelectedCitationId] = useState<string | null>(
     null,
@@ -69,7 +71,7 @@ export function ReportDetailPage() {
     clickedSectionOverrideRef.current = null;
     programmaticLockUntilRef.current = 0;
     setActiveSectionId("summary");
-    setSelectedCompanyId(report?.companies[0]?.id ?? null);
+    setSelectedCompanyId(null);
     setSelectedCitationId(null);
     setShareState("idle");
     setShowExportNotice(false);
@@ -230,7 +232,7 @@ export function ReportDetailPage() {
       <div className="mx-auto flex w-full max-w-[960px] flex-col gap-4">
         <Link
           to="/reports"
-          className="inline-flex items-center gap-1.5 font-mono text-xs text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan"
+          className="inline-flex items-center gap-1.5 font-mono text-xs text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
         >
           <span aria-hidden="true">←</span>
           <span>Back to Reports</span>
@@ -238,7 +240,7 @@ export function ReportDetailPage() {
 
         <section
           aria-label="Report Not Found"
-          className="rounded-[6px] border border-border-default bg-surface-1 p-6"
+          className="rounded-[8px] border border-border-default bg-surface-1 p-6 shadow-[var(--shadow-control)]"
         >
           <div className="flex flex-wrap items-center gap-2.5">
             <StatusBadge tone="danger" label="Not Found in Mock Registry" />
@@ -246,18 +248,31 @@ export function ReportDetailPage() {
               Report ID: {reportId}
             </span>
           </div>
-          <h1 className="mt-3 text-lg font-semibold text-text-primary">
+          <h1 className="font-display mt-3 text-[24px] font-medium leading-tight text-text-primary sm:text-[28px]">
             Research report unavailable locally
           </h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-text-secondary">
+          <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-text-secondary">
             Report <span className="font-mono text-text-primary">{reportId}</span>{" "}
             is not in the local mock registry, and{" "}
-            <span className="font-mono text-accent-cyan">
+            <span className="font-mono text-brand-forest">
               GET /api/v1/reports/{reportId}
             </span>{" "}
-            is pending backend integration. Open a seeded deliverable below.
+            is pending backend integration. Open one of the seeded deliverables
+            below.
           </p>
-          <div className="mt-5 flex flex-wrap items-center gap-2.5">
+          <div className="mt-4 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-text-metadata">
+            <span>Seeded IDs:</span>
+            {Object.keys(REPORT_DETAILS_MOCK).map((seededId) => (
+              <Link
+                key={seededId}
+                to={`/reports/${seededId}`}
+                className="rounded-[var(--radius-badge)] border border-border-default bg-surface-elevated px-2 py-0.5 text-brand-forest transition-colors hover:border-border-interactive hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                {seededId}
+              </Link>
+            ))}
+          </div>
+          <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-border-default pt-4">
             <Button
               variant="primary"
               onClick={() => navigate("/reports/RLY-104")}
@@ -273,22 +288,20 @@ export function ReportDetailPage() {
     );
   }
 
-  const hasLinkedTask = Boolean(TASK_EXECUTION_MOCKS[report.taskId]);
-  const isCleanAudit = report.publishStatus === "verified";
+  const { linkedTask, hasLinkedTask, isLinkedTaskRunning } =
+    getReportDetailIntegrity(report);
+  const isCleanAudit = report.publishStatus === "verified" && !isLinkedTaskRunning;
 
   const handleSelectSection = (sectionId: ReportSectionId) => {
     commitActiveSection(sectionId);
     clickedSectionOverrideRef.current = sectionId;
-    const reduced = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    programmaticLockUntilRef.current = Date.now() + (reduced ? 120 : 650);
+    programmaticLockUntilRef.current = Date.now() + (reducedMotion ? 120 : 650);
 
     const target = document.getElementById(sectionId);
     if (target) {
       const sectionEl = target.closest("section") ?? target;
       sectionEl.scrollIntoView({
-        behavior: reduced ? "auto" : "smooth",
+        behavior: reducedMotion ? "auto" : "smooth",
         block: "start",
       });
       target.focus({ preventScroll: true });
@@ -296,7 +309,7 @@ export function ReportDetailPage() {
   };
 
   const handleSelectCompany = (companyId: string) => {
-    setSelectedCompanyId(companyId);
+    setSelectedCompanyId((prev) => (prev === companyId ? null : companyId));
     setSelectedCitationId(null);
   };
 
@@ -339,28 +352,39 @@ export function ReportDetailPage() {
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <Link
               to="/reports"
-              className="inline-flex items-center gap-1 rounded-[4px] border border-border-default bg-surface-2 px-2 py-1 font-mono text-[11px] text-text-secondary transition-colors hover:border-border-interactive hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-[var(--radius-badge)] border border-border-default bg-surface-2 px-2 py-1 font-mono text-[11px] text-text-secondary transition-colors hover:border-border-interactive hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring whitespace-nowrap"
             >
               <span aria-hidden="true">←</span>
               <span>Reports</span>
             </Link>
 
-            <span className="rounded-[4px] border border-border-interactive bg-surface-2 px-2 py-0.5 font-mono text-xs font-semibold text-accent-cyan whitespace-nowrap">
+            <span className="rounded-[var(--radius-badge)] border border-border-interactive bg-surface-2 px-2 py-0.5 font-mono text-xs font-semibold text-brand-forest whitespace-nowrap">
               {report.id}
             </span>
 
-            <h1 className="min-w-0 text-[16px] font-semibold leading-snug text-text-primary sm:text-[18px]">
+            <h1 className="font-display min-w-0 text-[18px] font-medium leading-snug text-text-primary sm:text-[21px]">
               {report.title}
             </h1>
 
-            <StatusBadge
-              tone={isCleanAudit ? "emerald" : "amber"}
-              label={isCleanAudit ? "Verified ✓" : "Verified w/ Gaps"}
-              showDot={false}
-            />
+            {isLinkedTaskRunning ? (
+              <StatusBadge
+                tone="info"
+                label="Seed Preview · Task Running"
+                showDot
+              />
+            ) : (
+              <StatusBadge
+                tone={isCleanAudit ? "emerald" : "amber"}
+                label={isCleanAudit ? "Verified ✓" : "Verified w/ Gaps"}
+                showDot={false}
+              />
+            )}
 
             <span className="font-mono text-[11px] text-text-metadata whitespace-nowrap tabular-nums">
-              {report.sourcesCheckedCount} sources · {report.completedLabel}
+              {report.sourcesCheckedCount} sources ·{" "}
+              {isLinkedTaskRunning
+                ? `Task ${report.taskId} ${linkedTask?.status ?? "active"}`
+                : report.completedLabel}
             </span>
           </div>
 
@@ -400,6 +424,35 @@ export function ReportDetailPage() {
           </div>
         </div>
 
+        {/* Task-Report Integrity Callout when originating task is still running */}
+        {isLinkedTaskRunning && (
+          <div
+            role="note"
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-info/35 bg-section-mist/60 px-3 py-2 text-xs text-text-primary"
+          >
+            <div>
+              <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-info">
+                Pre-Completion Seed Sample:
+              </span>{" "}
+              <span>
+                Originating execution{" "}
+                <strong className="font-mono">{report.taskId}</strong> is still{" "}
+                <strong className="font-mono text-info">
+                  {linkedTask?.status}
+                </strong>{" "}
+                ({linkedTask?.stageSummary}). Do not cite as finalized task
+                output.
+              </span>
+            </div>
+            <Link
+              to={`/tasks/${report.taskId}`}
+              className="rounded-[var(--radius-badge)] font-mono text-[11px] font-medium text-info underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring whitespace-nowrap"
+            >
+              Inspect Running Task →
+            </Link>
+          </div>
+        )}
+
         {/* Honest Prototype Notice when Export is toggled */}
         {showExportNotice && (
           <div
@@ -410,7 +463,7 @@ export function ReportDetailPage() {
               <StatusBadge tone="amber" label="Frontend Prototype · Export Pending" />
               <span className="text-text-secondary">
                 Server PDF/Markdown export via{" "}
-                <span className="font-mono text-accent-cyan">
+                <span className="font-mono text-brand-forest">
                   GET /api/v1/reports/{report.id}/export
                 </span>{" "}
                 is not yet connected.
@@ -419,7 +472,7 @@ export function ReportDetailPage() {
             <button
               type="button"
               onClick={() => setShowExportNotice(false)}
-              className="font-mono text-[11px] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan"
+              className="font-mono text-[11px] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             >
               Dismiss
             </button>
@@ -428,29 +481,35 @@ export function ReportDetailPage() {
 
         {/* Mobile/Tablet Quick Jump to Evidence Panel when a Citation is Selected */}
         {selectedCitationId && (
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-accent-cyan/35 bg-accent-cyan/10 px-3 py-1.5 font-mono text-[11px] xl:hidden">
-            <span className="text-accent-cyan">
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-brand-forest/35 bg-brand-forest/10 px-3 py-1.5 font-mono text-[11px] xl:hidden">
+            <span className="text-brand-forest">
               Citation {selectedCitationId} selected in Verification Evidence
             </span>
-            <a
-              href="#verification-evidence-panel"
-              onClick={(event) => {
-                event.preventDefault();
-                const el = document.getElementById("verification-evidence-panel");
-                if (el) {
-                  const reduced = window.matchMedia(
-                    "(prefers-reduced-motion: reduce)",
-                  ).matches;
-                  el.scrollIntoView({
-                    behavior: reduced ? "auto" : "smooth",
-                    block: "start",
-                  });
-                }
-              }}
-              className="font-semibold text-text-primary underline-offset-2 hover:underline"
-            >
-              Jump to Evidence ↓
-            </a>
+            <div className="flex items-center gap-3">
+              <a
+                href="#verification-evidence-panel"
+                onClick={(event) => {
+                  event.preventDefault();
+                  const el = document.getElementById("verification-evidence-panel");
+                  if (el) {
+                    el.scrollIntoView({
+                      behavior: reducedMotion ? "auto" : "smooth",
+                      block: "start",
+                    });
+                  }
+                }}
+                className="rounded-[var(--radius-badge)] font-semibold text-text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                Jump to Evidence ↓
+              </a>
+              <button
+                type="button"
+                onClick={handleClearEvidenceFilter}
+                className="rounded-[var(--radius-badge)] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                Clear
+              </button>
+            </div>
           </div>
         )}
       </header>

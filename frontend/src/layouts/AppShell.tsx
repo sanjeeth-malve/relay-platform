@@ -1,58 +1,112 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Outlet } from "react-router";
-import { Sidebar } from "../components/Sidebar";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { Outlet, useLocation } from "react-router";
+import { CommandPalette } from "../components/CommandPalette";
+import { ContextualBar } from "../components/ContextualBar";
 import { Topbar } from "../components/Topbar";
 
 export function AppShell() {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const toggleButtonRef = useRef<HTMLButtonElement>(null);
-  const wasOpenRef = useRef(false);
+  const { pathname } = useLocation();
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const commandButtonRef = useRef<HTMLButtonElement>(null);
+  const topbarRef = useRef<HTMLElement>(null);
+  const contextBarRef = useRef<HTMLElement>(null);
 
-  const handleClose = useCallback(() => {
-    setIsSidebarOpen(false);
-  }, []);
+  const [topbarHeight, setTopbarHeight] = useState(57);
+  const [contextBarHeight, setContextBarHeight] = useState(45);
+
+  useLayoutEffect(() => {
+    const measureNavHeights = () => {
+      if (topbarRef.current) {
+        const nextTop = Math.round(
+          topbarRef.current.getBoundingClientRect().height,
+        );
+        if (nextTop > 0) setTopbarHeight(nextTop);
+      }
+      if (contextBarRef.current) {
+        const nextContext = Math.round(
+          contextBarRef.current.getBoundingClientRect().height,
+        );
+        setContextBarHeight(nextContext);
+      } else {
+        setContextBarHeight(0);
+      }
+    };
+
+    measureNavHeights();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measureNavHeights);
+      return () => window.removeEventListener("resize", measureNavHeights);
+    }
+
+    const observer = new ResizeObserver(measureNavHeights);
+    if (topbarRef.current) observer.observe(topbarRef.current);
+    if (contextBarRef.current) observer.observe(contextBarRef.current);
+
+    return () => observer.disconnect();
+  }, [pathname]);
 
   useEffect(() => {
-    if (isSidebarOpen) {
-      wasOpenRef.current = true;
-      closeButtonRef.current?.focus();
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        event.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
 
-      const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === "Escape") {
-          handleClose();
-        }
-      };
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, []);
 
-      window.addEventListener("keydown", handleKeyDown);
-      return () => window.removeEventListener("keydown", handleKeyDown);
-    }
-
-    if (wasOpenRef.current) {
-      wasOpenRef.current = false;
-      toggleButtonRef.current?.focus();
-    }
-  }, [isSidebarOpen, handleClose]);
+  const isFixedSplitRoute = pathname === "/approvals";
+  const stickyMetricsStyle = {
+    "--relay-topbar-height": `${topbarHeight}px`,
+    "--relay-contextbar-height": `${contextBarHeight}px`,
+    "--relay-anchor-offset": `${topbarHeight + contextBarHeight + 16}px`,
+  } as CSSProperties;
 
   return (
-    <div className="flex h-screen w-full overflow-x-hidden bg-canvas text-text-primary">
-      <Sidebar
-        isOpen={isSidebarOpen}
-        onClose={handleClose}
-        closeButtonRef={closeButtonRef}
+    <div
+      style={stickyMetricsStyle}
+      className={`flex min-h-screen w-full flex-col overflow-x-clip bg-canvas text-text-primary ${
+        isFixedSplitRoute ? "lg:h-screen lg:overflow-hidden" : ""
+      }`}
+    >
+      <Topbar
+        headerRef={topbarRef}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        commandButtonRef={commandButtonRef}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <Topbar
-          isSidebarOpen={isSidebarOpen}
-          onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-          toggleButtonRef={toggleButtonRef}
-        />
+      <ContextualBar
+        navRef={contextBarRef}
+        stickyTopOffsetPx={topbarHeight}
+        anchorOffsetPx={topbarHeight + contextBarHeight + 16}
+      />
 
-        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 lg:p-6">
-          <Outlet />
-        </main>
-      </div>
+      <main
+        className={`min-w-0 flex-1 overflow-x-clip px-4 py-5 sm:px-6 lg:px-8 lg:py-6 ${
+          isFixedSplitRoute ? "min-h-0 lg:overflow-y-auto" : ""
+        }`}
+      >
+        <Outlet />
+      </main>
+
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        restoreFocusRef={commandButtonRef}
+      />
     </div>
   );
 }

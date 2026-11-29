@@ -22,8 +22,14 @@ export function SettingsPoliciesPanel({
 }: SettingsPoliciesPanelProps) {
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata">
+          Governance Thresholds &amp; Security Invariants
+        </h2>
+      </div>
+
       {/* Scope Notice: Separate from Personal Profile Settings */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-border-default bg-surface-1 px-4 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge
             tone="amber"
@@ -38,7 +44,7 @@ export function SettingsPoliciesPanel({
       </div>
 
       {/* Numeric Policy Threshold Controls */}
-      <div className="divide-y divide-border-default rounded-[6px] border border-border-default bg-surface-1">
+      <div className="divide-y divide-border-default rounded-[var(--radius-control)] border border-border-default bg-surface-1">
         {/* Crawl URL Cap */}
         <div className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
           <div className="min-w-0 space-y-0.5">
@@ -48,7 +54,10 @@ export function SettingsPoliciesPanel({
             >
               Autonomous External URL Cap
             </label>
-            <p className="text-xs text-text-secondary">
+            <p
+              id="settings-crawl-url-cap-hint"
+              className="text-xs text-text-secondary"
+            >
               Web research subtasks exceeding this domain count pause at{" "}
               <span className="font-mono text-text-primary">waiting_approval</span>{" "}
               (valid range: 1–50 domains).
@@ -57,7 +66,7 @@ export function SettingsPoliciesPanel({
               <p
                 id="settings-crawl-url-cap-error"
                 role="alert"
-                className="pt-1 text-xs text-accent-danger"
+                className="pt-1 text-xs text-danger"
               >
                 {errors.crawlUrlCap}
               </p>
@@ -73,11 +82,13 @@ export function SettingsPoliciesPanel({
               onChange={(event) => onChangeField("crawlUrlCap", event.target.value)}
               aria-invalid={Boolean(errors.crawlUrlCap)}
               aria-describedby={
-                errors.crawlUrlCap ? "settings-crawl-url-cap-error" : undefined
-              }
-              className={`h-9 w-20 rounded-[6px] border bg-surface-2 px-3 text-right font-mono text-xs text-text-primary tabular-nums focus:border-accent-cyan focus:outline-none ${
                 errors.crawlUrlCap
-                  ? "border-accent-danger"
+                  ? "settings-crawl-url-cap-hint settings-crawl-url-cap-error"
+                  : "settings-crawl-url-cap-hint"
+              }
+              className={`h-9 w-20 rounded-[var(--radius-control)] border bg-surface-elevated px-3 text-right font-mono text-xs text-text-primary tabular-nums focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
+                errors.crawlUrlCap
+                  ? "border-danger"
                   : "border-border-interactive"
               }`}
             />
@@ -96,7 +107,10 @@ export function SettingsPoliciesPanel({
             >
               Verification Engine Review Floor
             </label>
-            <p className="text-xs text-text-secondary">
+            <p
+              id="settings-verification-threshold-hint"
+              className="text-xs text-text-secondary"
+            >
               Flag unverified claims into Information Gaps when evidence support
               drops below this percentage (valid range: 70–99%).
             </p>
@@ -104,7 +118,7 @@ export function SettingsPoliciesPanel({
               <p
                 id="settings-verification-threshold-error"
                 role="alert"
-                className="pt-1 text-xs text-accent-danger"
+                className="pt-1 text-xs text-danger"
               >
                 {errors.verificationThreshold}
               </p>
@@ -123,12 +137,12 @@ export function SettingsPoliciesPanel({
               aria-invalid={Boolean(errors.verificationThreshold)}
               aria-describedby={
                 errors.verificationThreshold
-                  ? "settings-verification-threshold-error"
-                  : undefined
+                  ? "settings-verification-threshold-hint settings-verification-threshold-error"
+                  : "settings-verification-threshold-hint"
               }
-              className={`h-9 w-20 rounded-[6px] border bg-surface-2 px-3 text-right font-mono text-xs text-text-primary tabular-nums focus:border-accent-cyan focus:outline-none ${
+              className={`h-9 w-20 rounded-[var(--radius-control)] border bg-surface-elevated px-3 text-right font-mono text-xs text-text-primary tabular-nums focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
                 errors.verificationThreshold
-                  ? "border-accent-danger"
+                  ? "border-danger"
                   : "border-border-interactive"
               }`}
             />
@@ -174,22 +188,22 @@ export function SettingsToolsPanel({ tools }: SettingsToolsPanelProps) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
+        <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata">
           Authorized Research Integrations (Organization Scope)
-        </span>
+        </h2>
         <span className="font-mono text-[10px] text-text-metadata">
           No API keys or secrets are stored in the frontend
         </span>
       </div>
 
-      <div className="divide-y divide-border-default rounded-[6px] border border-border-default bg-surface-1">
+      <div className="divide-y divide-border-default rounded-[var(--radius-control)] border border-border-default bg-surface-1">
         {tools.map((tool) => {
           const isExpanded = expandedToolId === tool.id;
           return (
             <div key={tool.id} className="p-4">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-border-default bg-surface-2 font-mono text-[11px] font-semibold text-accent-cyan">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-badge)] border border-border-default bg-surface-2 font-mono text-[11px] font-semibold text-brand-forest">
                     {tool.shortCode}
                   </div>
                   <div className="min-w-0">
@@ -222,7 +236,7 @@ export function SettingsToolsPanel({ tools }: SettingsToolsPanelProps) {
                         prev === tool.id ? null : tool.id,
                       )
                     }
-                    className="rounded-[6px] border border-border-interactive bg-surface-2 px-2.5 py-1 font-mono text-[11px] text-text-primary transition-colors hover:border-accent-cyan focus-visible:outline-2 focus-visible:outline-accent-cyan whitespace-nowrap"
+                    className="inline-flex min-h-[34px] items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-elevated px-3 py-1 font-mono text-[11px] text-text-primary transition-colors hover:border-brand-forest hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring whitespace-nowrap sm:min-h-[30px]"
                   >
                     {isExpanded ? "Hide Scope" : "Inspect Scope"}
                   </button>
@@ -238,7 +252,7 @@ export function SettingsToolsPanel({ tools }: SettingsToolsPanelProps) {
                     {tool.allowedToolNames.map((name) => (
                       <span
                         key={name}
-                        className="rounded-[4px] border border-border-default bg-surface-1 px-1.5 py-0.5 font-mono text-[10px] text-accent-cyan"
+                        className="rounded-[var(--radius-badge)] border border-border-default bg-surface-1 px-1.5 py-0.5 font-mono text-[10px] text-brand-forest"
                       >
                         {name}
                       </span>

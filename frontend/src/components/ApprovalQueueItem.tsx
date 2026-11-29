@@ -1,3 +1,6 @@
+import {
+  getApprovalTaskContext,
+} from "../utils/approvalIntegrity";
 import { StatusBadge, type BadgeTone } from "./StatusBadge";
 import type {
   ApprovalDecisionStatus,
@@ -12,9 +15,9 @@ export interface ApprovalQueueItemProps {
 }
 
 const RISK_CLASSES: Record<ApprovalRiskLevel, string> = {
-  high: "border-accent-danger/35 bg-accent-danger/10 text-accent-danger",
-  medium: "border-accent-amber/35 bg-accent-amber/10 text-accent-amber",
-  low: "border-border-interactive bg-surface-2 text-text-secondary",
+  high: "border-danger/40 bg-section-clay text-danger",
+  medium: "border-warning-border/45 bg-section-ochre/80 text-warning",
+  low: "border-border-interactive/50 bg-surface-2 text-text-secondary",
 };
 
 const STATUS_BADGE_MAP: Record<
@@ -32,6 +35,7 @@ export function ApprovalQueueItem({
   onSelect,
 }: ApprovalQueueItemProps) {
   const statusMeta = STATUS_BADGE_MAP[item.status];
+  const taskCtx = getApprovalTaskContext(item);
 
   return (
     <button
@@ -39,18 +43,23 @@ export function ApprovalQueueItem({
       onClick={() => onSelect(item.id)}
       aria-pressed={selected}
       data-testid={`approval-queue-item-${item.id}`}
-      className={`w-full border-l-2 p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-cyan ${
+      className={`w-full border-l-[3px] p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${
         selected
-          ? "border-accent-cyan bg-surface-2"
-          : "border-transparent bg-canvas hover:bg-surface-1"
+          ? item.status === "pending"
+            ? "border-l-brand-forest bg-section-ochre/35"
+            : "border-l-brand-forest bg-surface-2"
+          : item.status === "pending"
+            ? "border-l-transparent bg-surface-elevated hover:bg-section-ochre/20"
+            : "border-l-transparent bg-canvas hover:bg-surface-1"
       }`}
     >
-      {/* Top Meta Row: Approval ID, Task ID, Category, Timestamp */}
+      {/* Top Meta Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-          <span className="font-semibold text-accent-cyan">{item.id}</span>
-          <span className="text-text-metadata">·</span>
-          <span className="text-text-secondary">{item.taskId}</span>
+          <span className="rounded-[4px] border border-section-clay-border bg-section-clay/55 px-1.5 py-0.5 font-semibold text-text-primary">
+            {item.id}
+          </span>
+          <span className="font-medium text-brand-forest">{item.taskId}</span>
           <span
             className={`rounded-[4px] border px-1.5 py-0 uppercase tracking-wider ${RISK_CLASSES[item.riskLevel]}`}
           >
@@ -64,18 +73,35 @@ export function ApprovalQueueItem({
       </div>
 
       {/* Requested Action Title */}
-      <h2 className="mt-1.5 text-[14px] font-semibold leading-snug text-text-primary">
+      <h2 className="mt-2 text-[13.5px] font-semibold leading-snug text-text-primary">
         {item.requestedAction}
       </h2>
 
-      {/* Task Title & Worker */}
+      {/* Task Title, Worker & Resource Scope */}
       <p className="mt-1 truncate text-xs text-text-secondary">
         {item.taskTitle} · {item.requestingWorker}
       </p>
+      <p className="mt-0.5 truncate font-mono text-[10.5px] text-text-metadata">
+        Scope: {item.proposedScope} · {item.authorizedTool}
+      </p>
+
+      {/* Task State Conflict Indicator (grounded in TASK_EXECUTION_MOCKS) */}
+      {taskCtx.stateConflictKind === "task_failed" && (
+        <div className="mt-2 inline-flex items-center rounded-[4px] border border-danger/35 bg-section-clay/65 px-2 py-0.5 font-mono text-[10px] font-medium text-danger">
+          Linked task {item.taskId} failed
+        </div>
+      )}
+      {taskCtx.stateConflictKind === "task_not_paused" && (
+        <div className="mt-2 inline-flex items-center rounded-[4px] border border-info/35 bg-section-mist px-2 py-0.5 font-mono text-[10px] font-medium text-info">
+          Task {item.taskId} is {taskCtx.linkedTaskStatus}
+        </div>
+      )}
 
       {/* Bottom Risk & Status Row */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-        <span className="text-text-metadata">{item.riskSummary}</span>
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border-default/65 pt-2 font-mono text-[10px]">
+        <span className="font-medium text-text-secondary">
+          {item.riskSummary}
+        </span>
         <StatusBadge
           tone={statusMeta.tone}
           label={statusMeta.label}

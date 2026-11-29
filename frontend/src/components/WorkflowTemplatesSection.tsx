@@ -1,5 +1,8 @@
+import type {
+  WorkflowTemplateId,
+  WorkflowTemplateItem,
+} from "../types/workspace";
 import { StatusBadge } from "./StatusBadge";
-import type { WorkflowTemplateId, WorkflowTemplateItem } from "../types/workspace";
 
 export interface WorkflowTemplatesSectionProps {
   templates: readonly WorkflowTemplateItem[];
@@ -7,19 +10,31 @@ export interface WorkflowTemplatesSectionProps {
   onSelectTemplate: (template: WorkflowTemplateItem) => void;
 }
 
+/**
+ * Workflow Templates Picker (#workflow-templates).
+ * Preserves MVP guard keeping Sales Prospect Research active and Post-MVP templates clearly marked deferred.
+ */
 export function WorkflowTemplatesSection({
   templates,
   selectedTemplateId,
   onSelectTemplate,
 }: WorkflowTemplatesSectionProps) {
   return (
-    <section aria-label="Workflow Templates" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
-          Workflow Templates
-        </h2>
+    <section
+      aria-label="Workflow Templates"
+      className="flex flex-col gap-3 rounded-[8px] border border-border-default bg-surface-1 p-4 shadow-[var(--shadow-control)] sm:p-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-default pb-3">
+        <div>
+          <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-text-metadata">
+            Workflow Catalog
+          </span>
+          <h2 className="font-display text-[20px] font-medium leading-tight text-text-primary">
+            Workflow Templates
+          </h2>
+        </div>
         <span className="font-mono text-[11px] text-text-metadata">
-          Presets configure supervisor graph &amp; tools
+          Presets configure Supervisor graph &amp; allowed tools
         </span>
       </div>
 
@@ -37,25 +52,25 @@ export function WorkflowTemplatesSection({
               onClick={() => {
                 if (isMvpAvailable) onSelectTemplate(template);
               }}
-              className={`flex flex-col justify-between rounded-[6px] border p-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan ${
+              className={`flex flex-col justify-between rounded-[8px] border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
                 isSelected
-                  ? "border-accent-cyan bg-surface-1"
+                  ? "border-brand-forest bg-section-sage/55 shadow-[var(--shadow-control)]"
                   : isMvpAvailable
-                    ? "border-border-default bg-surface-1 hover:border-border-interactive"
-                    : "cursor-not-allowed border-border-default/80 bg-surface-1/60 opacity-75"
+                    ? "border-border-default bg-surface-elevated hover:border-border-interactive"
+                    : "cursor-not-allowed border-border-default/80 bg-surface-2/60 opacity-75"
               }`}
             >
               <div className="flex flex-col gap-2">
                 <div className="flex items-start justify-between gap-2">
-                  <span className="text-[14px] font-semibold leading-snug text-text-primary">
+                  <span className="text-[14.5px] font-semibold leading-snug text-text-primary">
                     {template.title}
                   </span>
                   {isMvpAvailable ? (
-                    <span
-                      aria-hidden="true"
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                        isSelected ? "bg-accent-cyan" : "bg-border-interactive"
-                      }`}
+                    <StatusBadge
+                      tone="emerald"
+                      label={isSelected ? "Active MVP" : "MVP Ready"}
+                      showDot={isSelected}
+                      className="shrink-0 text-[10px]"
                     />
                   ) : (
                     <StatusBadge
@@ -67,14 +82,14 @@ export function WorkflowTemplatesSection({
                   )}
                 </div>
 
-                <p className="text-[13px] leading-relaxed text-text-secondary">
+                <p className="text-xs leading-relaxed text-text-secondary">
                   {template.description}
                 </p>
               </div>
 
               <div
-                className={`mt-3 flex items-center justify-between border-t border-border-default pt-2.5 font-mono text-[11px] ${
-                  isSelected ? "text-accent-cyan" : "text-text-metadata"
+                className={`mt-3.5 flex items-center justify-between border-t border-border-default pt-2.5 font-mono text-[10.5px] ${
+                  isSelected ? "font-medium text-brand-forest" : "text-text-metadata"
                 }`}
               >
                 <span>{template.workerCountLabel}</span>

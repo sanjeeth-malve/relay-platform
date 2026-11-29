@@ -1,12 +1,15 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { ExecutionNodeCard } from "./ExecutionNodeCard";
+import type { TaskStatus } from "./StatusBadge";
 import type { ExecutionNodeItem } from "../types/execution";
 
 export type WorkerFlowNodeData = {
   node: ExecutionNodeItem;
+  taskStatus?: TaskStatus;
   targetPosition?: Position;
   sourcePosition?: Position;
   showSourceHandle?: boolean;
+  disableActivePulse?: boolean;
 };
 
 export type WorkerFlowNode = Node<WorkerFlowNodeData, "worker">;
@@ -27,7 +30,12 @@ export function ExecutionWorkerNode({
         isConnectable={false}
         className="!h-2 !w-2 !border !border-border-interactive !bg-surface-2"
       />
-      <ExecutionNodeCard node={data.node} selected={Boolean(selected)} />
+      <ExecutionNodeCard
+        node={data.node}
+        taskStatus={data.taskStatus}
+        selected={Boolean(selected)}
+        disableActivePulse={Boolean(data.disableActivePulse)}
+      />
       {showSource && (
         <Handle
           type="source"

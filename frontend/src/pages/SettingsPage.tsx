@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link } from "react-router";
 import { Button } from "../components/Button";
 import { SelectDropdown } from "../components/SelectDropdown";
@@ -8,6 +8,7 @@ import {
   SettingsToolsPanel,
 } from "../components/SettingsToolsAndPolicies";
 import { StatusBadge } from "../components/StatusBadge";
+import { useMotionPreference } from "../context/MotionPreferenceContext";
 import {
   AUTHORIZED_TOOLS_MOCK,
   EVIDENCE_ORDER_OPTIONS,
@@ -104,12 +105,21 @@ function areSettingsEqual(
 }
 
 export function SettingsPage() {
+  const { appReducedMotion, osReducedMotion, setAppReducedMotion } =
+    useMotionPreference();
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
+  const tabRefs = useRef<Partial<Record<SettingsTabId, HTMLButtonElement | null>>>({});
   const [savedSettings, setSavedSettings] = useState<EditableSettingsState>(
-    SETTINGS_INITIAL_STATE,
+    () => ({
+      ...SETTINGS_INITIAL_STATE,
+      reduceUiMotion: appReducedMotion,
+    }),
   );
   const [draftSettings, setDraftSettings] = useState<EditableSettingsState>(
-    SETTINGS_INITIAL_STATE,
+    () => ({
+      ...SETTINGS_INITIAL_STATE,
+      reduceUiMotion: appReducedMotion,
+    }),
   );
   const [errors, setErrors] = useState<SettingsValidationErrors>({});
   const [feedback, setFeedback] = useState<{
@@ -121,6 +131,16 @@ export function SettingsPage() {
   const isDirty = useMemo(
     () => !areSettingsEqual(draftSettings, savedSettings),
     [draftSettings, savedSettings],
+  );
+
+  const isDefaultDraft = useMemo(
+    () => areSettingsEqual(draftSettings, SETTINGS_INITIAL_STATE),
+    [draftSettings],
+  );
+
+  const hasGeneralError = Boolean(errors.logBufferLimit);
+  const hasPoliciesError = Boolean(
+    errors.crawlUrlCap || errors.verificationThreshold,
   );
 
   const updateField = <K extends keyof EditableSettingsState>(
@@ -149,6 +169,20 @@ export function SettingsPage() {
       tone: "neutral",
       title: "Changes Reverted",
       message: "Restored settings to your latest local UI prototype state.",
+    });
+  };
+
+  const handleRestoreDefaults = () => {
+    setDraftSettings({
+      ...SETTINGS_INITIAL_STATE,
+      reduceUiMotion: osReducedMotion ? true : SETTINGS_INITIAL_STATE.reduceUiMotion,
+    });
+    setErrors({});
+    setFeedback({
+      tone: "neutral",
+      title: "Defaults Loaded",
+      message:
+        "Restored recommended baseline settings into draft. Click Save Preferences to apply locally.",
     });
   };
 
@@ -190,6 +224,7 @@ export function SettingsPage() {
 
     setSavedSettings(normalized);
     setDraftSettings(normalized);
+    setAppReducedMotion(normalized.reduceUiMotion);
     setErrors({});
     setFeedback({
       tone: "emerald",
@@ -202,6 +237,29 @@ export function SettingsPage() {
   const activeScope =
     SETTINGS_TABS.find((t) => t.id === activeTab)?.scope ?? "Personal";
 
+  const handleSettingsTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number,
+  ) => {
+    let nextIndex = currentIndex;
+    if (event.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % SETTINGS_TABS.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = SETTINGS_TABS.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const targetId = SETTINGS_TABS[nextIndex]?.id;
+    if (!targetId) return;
+    setActiveTab(targetId);
+    tabRefs.current[targetId]?.focus();
+  };
+
   return (
     <form
       onSubmit={handleSubmit}
@@ -209,10 +267,13 @@ export function SettingsPage() {
       className="mx-auto flex w-full max-w-[820px] min-w-0 flex-col gap-6 pb-4"
     >
       {/* Page Header Row */}
-      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div className="min-w-0 space-y-1">
+      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div className="min-w-0 space-y-1.5">
+          <span className="block font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-metadata">
+            Workspace &amp; Personal Configuration
+          </span>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold tracking-tight text-text-primary sm:text-[24px]">
+            <h1 className="font-display text-[26px] font-medium leading-tight tracking-[-0.02em] text-text-primary sm:text-[30px]">
               Settings
             </h1>
             {isDirty ? (
@@ -227,7 +288,7 @@ export function SettingsPage() {
                 tone="neutral"
                 label="Mock Settings · PATCH /api/v1/settings pending"
                 showDot={false}
-                className="text-[10px]"
+                className="max-w-full !whitespace-normal text-left text-[10px] sm:!whitespace-nowrap"
               />
             )}
           </div>
@@ -259,18 +320,27 @@ export function SettingsPage() {
         aria-label="Settings categories"
         className="relay-subtle-scroll flex items-center gap-5 overflow-x-auto border-b border-border-default sm:gap-6"
       >
-        {SETTINGS_TABS.map((tab) => {
+        {SETTINGS_TABS.map((tab, index) => {
           const isSelected = activeTab === tab.id;
+          const tabHasError =
+            (tab.id === "general" && hasGeneralError) ||
+            (tab.id === "policies" && hasPoliciesError);
+
           return (
             <button
               key={tab.id}
+              ref={(el) => {
+                tabRefs.current[tab.id] = el;
+              }}
               id={`settings-tab-${tab.id}`}
               type="button"
               role="tab"
               aria-selected={isSelected}
               aria-controls={`settings-panel-${tab.id}`}
+              tabIndex={isSelected ? 0 : -1}
               onClick={() => setActiveTab(tab.id)}
-              className={`relative flex h-10 shrink-0 items-center gap-1.5 text-[13px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-cyan ${
+              onKeyDown={(e) => handleSettingsTabKeyDown(e, index)}
+              className={`relative flex h-11 shrink-0 items-center gap-1.5 text-[13px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring sm:h-10 ${
                 isSelected
                   ? "text-text-primary"
                   : "text-text-secondary hover:text-text-primary"
@@ -280,16 +350,23 @@ export function SettingsPage() {
               <span
                 className={`rounded-[3px] border px-1 py-0 font-mono text-[9px] uppercase ${
                   tab.scope === "Org Admin"
-                    ? "border-accent-amber/25 bg-accent-amber/10 text-accent-amber"
+                    ? "border-warning-border/35 bg-section-ochre/70 text-warning"
                     : "border-border-default bg-surface-1 text-text-metadata"
                 }`}
               >
                 {tab.scope === "Org Admin" ? "Org" : "User"}
               </span>
+              {tabHasError && (
+                <span
+                  role="img"
+                  aria-label="Contains validation error"
+                  className="h-1.5 w-1.5 rounded-full bg-danger"
+                />
+              )}
               {isSelected && (
                 <span
                   aria-hidden="true"
-                  className="absolute right-0 bottom-0 left-0 h-[2px] bg-accent-cyan"
+                  className="absolute right-0 bottom-0 left-0 h-[2px] bg-brand-forest"
                 />
               )}
             </button>
@@ -302,7 +379,13 @@ export function SettingsPage() {
         <div
           role={feedback.tone === "danger" ? "alert" : "status"}
           aria-live="polite"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-border-interactive bg-surface-2 px-3.5 py-2.5 text-xs"
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border px-3.5 py-2.5 text-xs ${
+            feedback.tone === "danger"
+              ? "border-danger/40 bg-section-clay/65"
+              : feedback.tone === "emerald"
+                ? "border-section-sage-border bg-section-sage/45"
+                : "border-border-interactive bg-surface-1"
+          }`}
         >
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge
@@ -315,7 +398,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="font-mono text-[11px] text-text-metadata hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan"
+            className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] px-2 font-mono text-[11px] text-text-metadata transition-colors hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
           >
             Dismiss
           </button>
@@ -331,20 +414,26 @@ export function SettingsPage() {
           className="space-y-6"
         >
           {/* Execution & Interface Switches */}
-          <section className="space-y-2.5">
+          <section
+            aria-labelledby="settings-execution-heading"
+            className="space-y-2.5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-[11px] uppercase tracking-wider text-text-metadata">
+              <h2
+                id="settings-execution-heading"
+                className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata"
+              >
                 Execution &amp; Interface Preferences
-              </span>
+              </h2>
               <Link
                 to="/profile"
-                className="font-mono text-[10px] text-accent-cyan hover:underline focus-visible:outline-2 focus-visible:outline-accent-cyan"
+                className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] px-1.5 font-mono text-[10px] text-brand-forest hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
               >
                 Personal Identity &amp; Timezone → Profile
               </Link>
             </div>
 
-            <div className="divide-y divide-border-default overflow-hidden rounded-[6px] border border-border-default bg-surface-1">
+            <div className="divide-y divide-border-default overflow-hidden rounded-[var(--radius-control)] border border-border-default bg-surface-1">
               <SettingsSwitchRow
                 id="toggle-auto-scroll-logs"
                 label="Auto-scroll Live SSE Logs"
@@ -366,8 +455,13 @@ export function SettingsPage() {
               <SettingsSwitchRow
                 id="toggle-reduce-motion"
                 label="Prefer Reduced Motion"
-                description="Minimize decorative transitions and subtle pulse indicators alongside OS prefers-reduced-motion."
-                checked={draftSettings.reduceUiMotion}
+                description={
+                  osReducedMotion
+                    ? "Active via OS reduced-motion preference (cannot be overridden by app setting)."
+                    : "Minimize UI overlay transitions, smooth scrolling, and subtle pulse indicators alongside OS prefers-reduced-motion."
+                }
+                checked={osReducedMotion || draftSettings.reduceUiMotion}
+                disabled={osReducedMotion}
                 onToggle={(val) => updateField("reduceUiMotion", val)}
                 scopeBadge="Accessibility"
               />
@@ -381,7 +475,10 @@ export function SettingsPage() {
                   >
                     Live Log Inspector Buffer Limit
                   </label>
-                  <p className="text-xs text-text-secondary">
+                  <p
+                    id="settings-log-buffer-limit-hint"
+                    className="text-xs text-text-secondary"
+                  >
                     Maximum retained SSE events buffered in client memory per
                     task view (valid range: 100–1000 lines).
                   </p>
@@ -389,7 +486,7 @@ export function SettingsPage() {
                     <p
                       id="settings-log-buffer-limit-error"
                       role="alert"
-                      className="pt-1 text-xs text-accent-danger"
+                      className="pt-1 text-xs text-danger"
                     >
                       {errors.logBufferLimit}
                     </p>
@@ -408,12 +505,12 @@ export function SettingsPage() {
                     aria-invalid={Boolean(errors.logBufferLimit)}
                     aria-describedby={
                       errors.logBufferLimit
-                        ? "settings-log-buffer-limit-error"
-                        : undefined
+                        ? "settings-log-buffer-limit-hint settings-log-buffer-limit-error"
+                        : "settings-log-buffer-limit-hint"
                     }
-                    className={`h-9 w-24 rounded-[6px] border bg-surface-2 px-3 text-right font-mono text-xs text-text-primary tabular-nums focus:border-accent-cyan focus:outline-none ${
+                    className={`h-9 w-24 rounded-[var(--radius-control)] border bg-surface-elevated px-3 text-right font-mono text-xs text-text-primary tabular-nums focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
                       errors.logBufferLimit
-                        ? "border-accent-danger"
+                        ? "border-danger"
                         : "border-border-interactive"
                     }`}
                   />
@@ -426,16 +523,25 @@ export function SettingsPage() {
           </section>
 
           {/* Report & Research Output Preferences */}
-          <section className="space-y-2.5">
-            <span className="block font-mono text-[11px] uppercase tracking-wider text-text-metadata">
+          <section
+            aria-labelledby="settings-report-prefs-heading"
+            className="space-y-2.5"
+          >
+            <h2
+              id="settings-report-prefs-heading"
+              className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata"
+            >
               Report &amp; Evidence Preferences
-            </span>
+            </h2>
 
-            <div className="grid grid-cols-1 gap-4 rounded-[6px] border border-border-default bg-surface-1 p-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-4 sm:grid-cols-2">
               <div className="flex flex-col">
-                <span className="mb-1.5 text-xs font-medium text-text-secondary">
+                <label
+                  htmlFor="settings-export-format-trigger"
+                  className="mb-1.5 text-xs font-medium text-text-secondary"
+                >
                   Default Report Export Format
-                </span>
+                </label>
                 <SelectDropdown<ExportFormatPreference>
                   id="settings-export-format"
                   label="Default report export format"
@@ -448,9 +554,12 @@ export function SettingsPage() {
               </div>
 
               <div className="flex flex-col">
-                <span className="mb-1.5 text-xs font-medium text-text-secondary">
+                <label
+                  htmlFor="settings-evidence-order-trigger"
+                  className="mb-1.5 text-xs font-medium text-text-secondary"
+                >
                   Verification Evidence Ordering
-                </span>
+                </label>
                 <SelectDropdown<EvidenceOrderPreference>
                   id="settings-evidence-order"
                   label="Verification evidence ordering"
@@ -498,9 +607,13 @@ export function SettingsPage() {
           id="settings-panel-notifications"
           role="tabpanel"
           aria-labelledby="settings-tab-notifications"
-          className="space-y-4"
+          className="space-y-3"
         >
-          <div className="divide-y divide-border-default overflow-hidden rounded-[6px] border border-border-default bg-surface-1">
+          <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata">
+            Notification Triggers &amp; Delivery Cadence
+          </h2>
+
+          <div className="divide-y divide-border-default overflow-hidden rounded-[var(--radius-control)] border border-border-default bg-surface-1">
             <SettingsSwitchRow
               id="toggle-notify-approval"
               label="Human-in-the-Loop Approval Alerts"
@@ -530,9 +643,12 @@ export function SettingsPage() {
 
             <div className="flex flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-center">
               <div className="min-w-0 space-y-0.5">
-                <span className="block text-[13px] font-medium text-text-primary">
+                <label
+                  htmlFor="settings-notification-digest-trigger"
+                  className="block text-[13px] font-medium text-text-primary"
+                >
                   Notification Delivery Cadence
-                </span>
+                </label>
                 <p className="text-xs text-text-secondary">
                   Controls how workspace completion notices are grouped once
                   backend notifications are enabled.
@@ -553,8 +669,8 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* Honest System & Prototype Telemetry Strip (Replaces fake 42ms / US-EAST-1 stitch claim) */}
-      <footer className="flex flex-col justify-between gap-2.5 rounded-[6px] border border-border-default bg-surface-1 px-4 py-3 sm:flex-row sm:items-center">
+      {/* Honest System & Prototype Telemetry Strip */}
+      <footer className="flex flex-col justify-between gap-2.5 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-4 py-3 sm:flex-row sm:items-center">
         <div className="flex min-w-0 items-center gap-2.5 text-xs text-text-secondary">
           <svg
             aria-hidden="true"
@@ -577,9 +693,20 @@ export function SettingsPage() {
           </span>
         </div>
 
-        <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-text-metadata">
-          MODE: LOCAL PROTOTYPE
-        </span>
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          {!isDefaultDraft && (
+            <button
+              type="button"
+              onClick={handleRestoreDefaults}
+              className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] border border-border-interactive bg-surface-elevated px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-text-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              Restore Defaults
+            </button>
+          )}
+          <span className="font-mono text-[10px] uppercase tracking-wider text-text-metadata">
+            MODE: LOCAL PROTOTYPE
+          </span>
+        </div>
       </footer>
     </form>
   );

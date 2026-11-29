@@ -54,19 +54,22 @@ export function ProfileIdentitySection({
 
   return (
     <section
-      aria-label="Identity and organization scope"
+      aria-labelledby="profile-identity-heading"
       className="space-y-5 border-b border-border-default py-6"
     >
-      <span className="block font-mono text-[11px] uppercase tracking-wider text-text-metadata">
+      <h2
+        id="profile-identity-heading"
+        className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata"
+      >
         Identity &amp; Organization Role
-      </span>
+      </h2>
 
       {/* Top Avatar & Authority Summary Row */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex min-w-0 items-center gap-3.5">
           <div
             aria-hidden="true"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[6px] border border-border-interactive bg-surface-2 font-mono text-[15px] font-semibold text-text-primary select-none"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-2 font-mono text-[15px] font-semibold text-text-primary select-none"
           >
             {initials}
           </div>
@@ -89,11 +92,8 @@ export function ProfileIdentitySection({
           </div>
         </div>
 
-        <span
-          title="Avatar upload awaits Supabase Storage integration"
-          className="inline-flex shrink-0 items-center rounded-[4px] border border-border-default bg-surface-1 px-2.5 py-1 font-mono text-[10px] text-text-metadata self-start sm:self-auto"
-        >
-          Initials Avatar · Upload Pending Storage
+        <span className="inline-flex shrink-0 items-center rounded-[var(--radius-badge)] border border-border-default bg-surface-1 px-2.5 py-1 font-mono text-[10px] text-text-metadata self-start sm:self-auto">
+          Initials Avatar · Upload pending Supabase Storage
         </span>
       </div>
 
@@ -114,9 +114,9 @@ export function ProfileIdentitySection({
             onChange={(event) => onFieldChange("fullName", event.target.value)}
             aria-invalid={Boolean(errors.fullName)}
             aria-describedby={errors.fullName ? "profile-full-name-error" : undefined}
-            className={`h-9 w-full rounded-[6px] border bg-surface-2 px-3 text-[13px] text-text-primary transition-colors focus:border-accent-cyan focus:outline-none ${
+            className={`h-9 w-full rounded-[var(--radius-control)] border bg-surface-elevated px-3 text-[13px] text-text-primary transition-colors focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
               errors.fullName
-                ? "border-accent-danger"
+                ? "border-danger"
                 : "border-border-interactive"
             }`}
           />
@@ -124,7 +124,7 @@ export function ProfileIdentitySection({
             <p
               id="profile-full-name-error"
               role="alert"
-              className="mt-1.5 text-xs text-accent-danger"
+              className="mt-1.5 text-xs text-danger"
             >
               {errors.fullName}
             </p>
@@ -141,15 +141,22 @@ export function ProfileIdentitySection({
           </span>
           <div
             aria-labelledby="profile-work-email-label"
-            className="flex h-9 w-full items-center justify-between gap-2 rounded-[6px] border border-border-default bg-surface-1 px-3"
+            aria-describedby="profile-work-email-hint"
+            className="flex h-9 w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-3"
           >
             <span className="min-w-0 truncate font-mono text-xs text-text-secondary">
               {workEmail}
             </span>
-            <span className="shrink-0 rounded-[4px] border border-border-interactive bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] tracking-tight text-text-metadata">
+            <span className="shrink-0 rounded-[var(--radius-badge)] border border-border-interactive bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] tracking-tight text-text-metadata">
               READ-ONLY
             </span>
           </div>
+          <p
+            id="profile-work-email-hint"
+            className="mt-1 text-[11px] text-text-metadata"
+          >
+            Managed via enterprise SSO once Supabase Auth is connected.
+          </p>
         </div>
 
         {/* Editable: Job Title / Role */}
@@ -167,9 +174,9 @@ export function ProfileIdentitySection({
             onChange={(event) => onFieldChange("jobTitle", event.target.value)}
             aria-invalid={Boolean(errors.jobTitle)}
             aria-describedby={errors.jobTitle ? "profile-job-title-error" : undefined}
-            className={`h-9 w-full rounded-[6px] border bg-surface-2 px-3 text-[13px] text-text-primary transition-colors focus:border-accent-cyan focus:outline-none ${
+            className={`h-9 w-full rounded-[var(--radius-control)] border bg-surface-elevated px-3 text-[13px] text-text-primary transition-colors focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
               errors.jobTitle
-                ? "border-accent-danger"
+                ? "border-danger"
                 : "border-border-interactive"
             }`}
           />
@@ -177,7 +184,7 @@ export function ProfileIdentitySection({
             <p
               id="profile-job-title-error"
               role="alert"
-              className="mt-1.5 text-xs text-accent-danger"
+              className="mt-1.5 text-xs text-danger"
             >
               {errors.jobTitle}
             </p>
@@ -186,9 +193,12 @@ export function ProfileIdentitySection({
 
         {/* Editable: Timezone */}
         <div className="flex flex-col">
-          <span className="mb-1.5 text-xs font-medium text-text-secondary">
+          <label
+            htmlFor="profile-timezone-trigger"
+            className="mb-1.5 text-xs font-medium text-text-secondary"
+          >
             Timezone
-          </span>
+          </label>
           <SelectDropdown<ProfileTimezone>
             id="profile-timezone"
             label="Timezone"
@@ -202,14 +212,17 @@ export function ProfileIdentitySection({
       </div>
 
       {/* Organization Membership & Access Tier Card */}
-      <div className="space-y-3 rounded-[6px] border border-border-default bg-surface-1 p-4">
+      <div className="space-y-3 rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-4">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13px] font-medium text-text-primary">
+              <label
+                htmlFor="profile-active-org-trigger"
+                className="text-[13px] font-medium text-text-primary"
+              >
                 Active Organization
-              </span>
-              <span className="rounded-[4px] border border-accent-cyan/25 bg-accent-cyan/10 px-1.5 py-0.5 font-mono text-[10px] text-accent-cyan">
+              </label>
+              <span className="rounded-[var(--radius-badge)] border border-brand-forest/25 bg-brand-forest/10 px-1.5 py-0.5 font-mono text-[10px] text-brand-forest">
                 {activeOrganization.rbacTierBadge}
               </span>
               <span className="font-mono text-[11px] text-text-secondary">
@@ -239,7 +252,7 @@ export function ProfileIdentitySection({
             <li key={cap} className="flex items-start gap-2">
               <span
                 aria-hidden="true"
-                className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-accent-cyan"
+                className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-brand-forest"
               />
               <span>{cap}</span>
             </li>

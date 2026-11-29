@@ -11,13 +11,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent-cyan text-canvas border border-accent-cyan hover:brightness-110 font-medium",
+    "bg-accent-sage text-on-accent border border-accent-sage hover:bg-accent-sage-hover hover:border-accent-sage-hover shadow-[var(--shadow-control)] font-medium",
   secondary:
-    "bg-surface-2 text-text-primary border border-border-interactive hover:border-text-metadata",
+    "bg-surface-elevated text-text-primary border border-border-interactive hover:bg-surface-hover hover:border-border-strong shadow-[var(--shadow-control)] font-medium",
   ghost:
-    "bg-transparent text-text-secondary border border-transparent hover:bg-surface-2 hover:text-text-primary",
+    "bg-transparent text-text-secondary border border-transparent hover:bg-surface-hover hover:text-text-primary",
   danger:
-    "bg-accent-danger/15 text-accent-danger border border-accent-danger/40 hover:bg-accent-danger/25",
+    "bg-danger/10 text-danger border border-danger/35 hover:bg-danger/18",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -36,7 +36,7 @@ export function Button({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-[6px] whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan disabled:cursor-not-allowed disabled:opacity-50 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-control)] whitespace-nowrap transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:border-border-default disabled:bg-surface-disabled disabled:text-text-disabled disabled:shadow-none ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
       {...props}
     >
       {children}

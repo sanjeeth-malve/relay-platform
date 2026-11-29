@@ -35,21 +35,21 @@ function SectionHeading({
     tag === "verified_fact"
       ? { tone: "emerald" as const, label: "Verified Facts" }
       : tag === "ai_assessment"
-        ? { tone: "cyan" as const, label: "AI Assessment" }
+        ? { tone: "info" as const, label: "AI Assessment" }
         : tag === "gap"
           ? { tone: "amber" as const, label: "Open Gaps" }
           : { tone: "neutral" as const, label: "Facts & Assessment" };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-default pb-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="font-mono text-[11px] font-semibold text-accent-cyan tabular-nums">
+        <span className="font-mono text-[11px] font-semibold text-brand-forest tabular-nums">
           {number}
         </span>
         <h2
           id={id}
           tabIndex={-1}
-          className="text-[16px] font-semibold tracking-tight text-text-primary focus:outline-none"
+          className="font-display text-[19px] font-medium leading-snug tracking-[-0.01em] text-text-primary focus:outline-none"
         >
           {title}
         </h2>
@@ -97,12 +97,12 @@ function CitationChipList({
             onClick={() => onSelectCitation(citation.id)}
             aria-pressed={isSelected}
             aria-label={`Inspect citation ${citation.code}: ${citation.sourceName}`}
-            className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+            className={`inline-flex items-center gap-1 rounded-[var(--radius-badge)] border px-1.5 py-0.5 font-mono text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
               isSelected
-                ? "border-accent-cyan bg-accent-cyan/15 text-accent-cyan"
+                ? "border-brand-forest bg-brand-forest/15 text-brand-forest"
                 : isVerified
                   ? "border-border-default bg-surface-2 text-text-secondary hover:border-border-interactive hover:text-text-primary"
-                  : "border-accent-amber/40 bg-accent-amber/10 text-accent-amber hover:border-accent-amber"
+                  : "border-warning-border/45 bg-warning/10 text-warning hover:border-warning-border"
             }`}
           >
             <span>[{citation.code}]</span>
@@ -140,7 +140,7 @@ export function ReportEditorialBody({
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div className="rounded-[6px] border border-border-default bg-surface-1 p-4">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-emerald">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-success">
                 Verified Facts Baseline
               </span>
               <StatusBadge
@@ -157,11 +157,11 @@ export function ReportEditorialBody({
 
           <div className="rounded-[6px] border border-border-default bg-surface-1 p-4">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-cyan">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-brand-forest">
                 Supervisor Strategic Synthesis
               </span>
               <StatusBadge
-                tone="cyan"
+                tone="info"
                 label="AI Assessment"
                 showDot={false}
                 className="text-[10px]"
@@ -189,7 +189,7 @@ export function ReportEditorialBody({
                     {rec.title}
                   </span>
                   <StatusBadge
-                    tone={rec.category === "verified_fact" ? "emerald" : "cyan"}
+                    tone={rec.category === "verified_fact" ? "emerald" : "info"}
                     label={
                       rec.category === "verified_fact"
                         ? "Verified Fact"
@@ -234,7 +234,7 @@ export function ReportEditorialBody({
                 key={company.id}
                 className={`rounded-[6px] border p-4 transition-colors ${
                   isSelected
-                    ? "border-accent-cyan bg-surface-2/60"
+                    ? "border-brand-forest bg-surface-2/60"
                     : "border-border-default bg-surface-1"
                 }`}
               >
@@ -270,7 +270,7 @@ export function ReportEditorialBody({
                     <dt className="font-mono text-[10px] uppercase tracking-wider text-text-metadata">
                       Key Signal
                     </dt>
-                    <dd className="mt-0.5 font-mono text-[11px] text-accent-cyan">
+                    <dd className="mt-0.5 font-mono text-[11px] text-brand-forest">
                       {company.keySignal}
                     </dd>
                   </div>
@@ -283,6 +283,18 @@ export function ReportEditorialBody({
                     selectedCitationId={selectedCitationId}
                     onSelectCitation={onSelectCitation}
                   />
+                  <button
+                    type="button"
+                    onClick={() => onSelectCompany(company.id)}
+                    aria-pressed={isSelected}
+                    className={`inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] border px-2 py-0.5 font-mono text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
+                      isSelected
+                        ? "border-brand-forest bg-brand-forest/15 font-medium text-brand-forest"
+                        : "border-border-default bg-surface-elevated text-text-secondary hover:border-border-interactive hover:text-text-primary"
+                    }`}
+                  >
+                    {isSelected ? "Evidence Filtered ✓" : "Filter Evidence"}
+                  </button>
                 </div>
               </article>
             );
@@ -337,7 +349,7 @@ export function ReportEditorialBody({
                     <td className="px-2.5 py-2.5 font-mono text-[11px] text-text-secondary whitespace-nowrap">
                       {company.fundingTotal}
                     </td>
-                    <td className="px-2.5 py-2.5 font-mono text-[11px] text-accent-emerald tabular-nums whitespace-nowrap">
+                    <td className="px-2.5 py-2.5 font-mono text-[11px] text-success tabular-nums whitespace-nowrap">
                       {company.hiringGrowth}
                     </td>
                     <td className="px-2.5 py-2.5">
@@ -361,7 +373,7 @@ export function ReportEditorialBody({
                   <span className="font-semibold text-text-primary">
                     {company.name}
                   </span>
-                  <span className="font-mono text-accent-emerald tabular-nums">
+                  <span className="font-mono text-success tabular-nums">
                     {company.hiringGrowth}
                   </span>
                 </div>
@@ -440,14 +452,14 @@ export function ReportEditorialBody({
                   <span className="text-xs font-semibold text-text-primary">
                     {item.criterion}
                   </span>
-                  <span className="font-mono text-[11px] font-semibold text-accent-cyan tabular-nums">
+                  <span className="font-mono text-[11px] font-semibold text-brand-forest tabular-nums">
                     {item.weightPct}%
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-text-secondary">
                   {item.measurementBasis}
                 </p>
-                <p className="mt-1.5 font-mono text-[10px] text-accent-emerald">
+                <p className="mt-1.5 font-mono text-[10px] text-success">
                   Top benchmark: {item.topLeaderScore}
                 </p>
               </div>
@@ -461,7 +473,7 @@ export function ReportEditorialBody({
                   <span className="text-xs font-semibold text-text-primary">
                     {company.name}
                   </span>
-                  <span className="font-mono text-xs font-semibold text-accent-cyan tabular-nums">
+                  <span className="font-mono text-xs font-semibold text-brand-forest tabular-nums">
                     {company.fitScore}/100
                   </span>
                 </div>
@@ -521,7 +533,7 @@ export function ReportEditorialBody({
                       onClick={() => onSelectCompany(company.id)}
                       className={`cursor-pointer border-l-2 transition-colors ${
                         isSelected
-                          ? "border-accent-cyan bg-surface-2"
+                          ? "border-brand-forest bg-surface-2"
                           : "border-transparent hover:bg-surface-2/60"
                       }`}
                     >
@@ -533,12 +545,12 @@ export function ReportEditorialBody({
                             onSelectCompany(company.id);
                           }}
                           aria-pressed={isSelected}
-                          className="inline-flex items-center gap-1.5 rounded-[4px] font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-accent-cyan"
+                          className="inline-flex items-center gap-1.5 rounded-[4px] font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                         >
                           <span
                             aria-hidden="true"
                             className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                              isSelected ? "bg-accent-cyan" : "bg-transparent"
+                              isSelected ? "bg-brand-forest" : "bg-transparent"
                             }`}
                           />
                           <span>{company.name}</span>
@@ -550,10 +562,10 @@ export function ReportEditorialBody({
                       <td className="px-2.5 py-2.5 font-mono text-[11px] text-text-secondary tabular-nums whitespace-nowrap">
                         {company.estimatedArr}
                       </td>
-                      <td className="px-2.5 py-2.5 font-mono text-[11px] text-accent-emerald tabular-nums whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 font-mono text-[11px] text-success tabular-nums whitespace-nowrap">
                         {company.hiringGrowth}
                       </td>
-                      <td className="px-2 py-2.5 font-mono text-[11px] text-accent-cyan tabular-nums whitespace-nowrap">
+                      <td className="px-2 py-2.5 font-mono text-[11px] text-brand-forest tabular-nums whitespace-nowrap">
                         {company.fitScore}
                       </td>
                       <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
@@ -583,9 +595,9 @@ export function ReportEditorialBody({
                     type="button"
                     onClick={() => onSelectCompany(company.id)}
                     aria-pressed={isSelected}
-                    className={`w-full space-y-2 border-l-2 p-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+                    className={`w-full space-y-2 border-l-2 p-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
                       isSelected
-                        ? "border-accent-cyan bg-surface-2"
+                        ? "border-brand-forest bg-surface-2"
                         : "border-transparent hover:bg-surface-2/60"
                     }`}
                   >
@@ -603,7 +615,7 @@ export function ReportEditorialBody({
                     <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-text-secondary">
                       <span>{company.fundingTotal}</span>
                       <span>ARR: {company.estimatedArr}</span>
-                      <span className="text-accent-emerald">
+                      <span className="text-success">
                         {company.hiringGrowth}
                       </span>
                     </div>
@@ -639,13 +651,13 @@ export function ReportEditorialBody({
                 key={citation.id}
                 className={`flex flex-col gap-2 rounded-[6px] border p-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                   isSelected
-                    ? "border-accent-cyan bg-surface-2"
+                    ? "border-brand-forest bg-surface-2"
                     : "border-border-default bg-surface-1"
                 }`}
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-[11px] font-semibold text-accent-cyan">
+                    <span className="font-mono text-[11px] font-semibold text-brand-forest">
                       [{citation.code}]
                     </span>
                     <span className="text-xs font-semibold text-text-primary">
@@ -669,7 +681,7 @@ export function ReportEditorialBody({
                       href={safeUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="rounded-[4px] border border-border-default bg-canvas px-2 py-1 font-mono text-[10px] text-text-secondary hover:border-border-interactive hover:text-accent-cyan focus-visible:outline-2 focus-visible:outline-accent-cyan"
+                      className="inline-flex min-h-[30px] items-center rounded-[var(--radius-badge)] border border-border-default bg-canvas px-2.5 py-1 font-mono text-[10px] text-text-secondary transition-colors hover:border-border-interactive hover:text-brand-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                     >
                       Source ↗
                     </a>
@@ -678,10 +690,10 @@ export function ReportEditorialBody({
                     type="button"
                     onClick={() => onSelectCitation(citation.id)}
                     aria-pressed={isSelected}
-                    className={`rounded-[4px] border px-2.5 py-1 font-mono text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-accent-cyan ${
+                    className={`inline-flex min-h-[30px] items-center rounded-[var(--radius-badge)] border px-2.5 py-1 font-mono text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
                       isSelected
-                        ? "border-accent-cyan bg-accent-cyan/15 text-accent-cyan"
-                        : "border-border-interactive bg-surface-2 text-text-primary hover:border-accent-cyan"
+                        ? "border-brand-forest bg-brand-forest/15 text-brand-forest"
+                        : "border-border-interactive bg-surface-2 text-text-primary hover:border-brand-forest"
                     }`}
                   >
                     {isSelected ? "Inspecting" : "Inspect"}
@@ -706,43 +718,50 @@ export function ReportEditorialBody({
           aside="Disclosed missing or unverified evidence"
         />
 
-        <div className="space-y-2.5">
-          {report.informationGaps.map((gap) => (
-            <article
-              key={gap.id}
-              className="rounded-[6px] border border-accent-amber/35 bg-accent-amber/5 p-4 space-y-2"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-text-primary">
-                  {gap.topic}
-                </h3>
-                <div className="flex items-center gap-2">
-                  <StatusBadge
-                    tone="amber"
-                    label="Unverified Gap"
-                    showDot
-                    className="text-[10px]"
-                  />
-                  {gap.relatedCitationId && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectCitation(gap.relatedCitationId!)}
-                      className="rounded-[4px] border border-accent-amber/40 bg-surface-1 px-2 py-0.5 font-mono text-[10px] text-accent-amber hover:border-accent-amber focus-visible:outline-2 focus-visible:outline-accent-cyan"
-                    >
-                      Inspect [{gap.relatedCitationId}]
-                    </button>
-                  )}
+        {report.informationGaps.length === 0 ? (
+          <div className="rounded-[var(--radius-control)] border border-section-sage-border bg-section-sage/45 p-4 text-xs text-text-secondary">
+            No open information gaps flagged by the Verification Engine for this
+            deliverable.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {report.informationGaps.map((gap) => (
+              <article
+                key={gap.id}
+                className="rounded-[var(--radius-control)] border border-warning-border/45 bg-warning/5 p-4 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-text-primary">
+                    {gap.topic}
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge
+                      tone="amber"
+                      label="Unverified Gap"
+                      showDot
+                      className="text-[10px]"
+                    />
+                    {gap.relatedCitationId && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectCitation(gap.relatedCitationId!)}
+                        className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] border border-warning-border/45 bg-surface-1 px-2 py-0.5 font-mono text-[10px] text-warning hover:border-warning-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                      >
+                        Inspect [{gap.relatedCitationId}]
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <p className="text-xs leading-relaxed text-text-secondary">
-                {gap.reason}
-              </p>
-              <p className="font-mono text-[11px] text-text-metadata">
-                Qualification guidance: {gap.impact}
-              </p>
-            </article>
-          ))}
-        </div>
+                <p className="text-xs leading-relaxed text-text-secondary">
+                  {gap.reason}
+                </p>
+                <p className="font-mono text-[11px] text-text-metadata">
+                  Qualification guidance: {gap.impact}
+                </p>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 09. Final Analysis */}
