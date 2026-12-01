@@ -13,6 +13,8 @@ export type SurfaceCardTone =
 export interface SurfaceCardProps {
   title?: string;
   subtitle?: string;
+  /** Optional icon or mark rendered before the card title. */
+  headerIcon?: ReactNode;
   /** Optional compact badge/tag displayed adjacent to the card title. */
   titleAddon?: ReactNode;
   action?: ReactNode;
@@ -50,6 +52,7 @@ const HEADER_BORDER_CLASSES: Record<SurfaceCardTone, string> = {
 export function SurfaceCard({
   title,
   subtitle,
+  headerIcon,
   titleAddon,
   action,
   surface = 1,
@@ -63,11 +66,21 @@ export function SurfaceCard({
     <section
       className={`rounded-[var(--radius-panel)] border ${SURFACE_TONE_CLASSES[surface]} ${className}`}
     >
-      {(title || subtitle || titleAddon || action) && (
+      {(title || subtitle || headerIcon || titleAddon || action) && (
         <header
           className={`flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 ${HEADER_BORDER_CLASSES[surface]}`}
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {headerIcon && (
+              <span
+                aria-hidden="true"
+                className={`shrink-0 ${
+                  isDeep ? "text-on-deep-muted" : "text-brand-forest"
+                }`}
+              >
+                {headerIcon}
+              </span>
+            )}
             {title && (
               <h2
                 className={`text-[14px] font-semibold leading-5 ${

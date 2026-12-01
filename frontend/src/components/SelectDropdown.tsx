@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -13,6 +14,13 @@ import {
   useMotionPreference,
 } from "../context/MotionPreferenceContext";
 
+export interface SelectDropdownOptionMeta {
+  /** Optional non-interactive group label rendered above this option inside the menu. */
+  groupLabelBefore?: string;
+  /** Optional subtle horizontal divider rendered above this option or its group label. */
+  dividerBefore?: boolean;
+}
+
 export interface SelectDropdownProps<T extends string> {
   id?: string;
   label: string;
@@ -20,6 +28,8 @@ export interface SelectDropdownProps<T extends string> {
   inlineLabel?: string;
   value: T;
   options: readonly T[];
+  /** Optional visual grouping / divider metadata keyed by option string. */
+  optionMeta?: Partial<Record<T, SelectDropdownOptionMeta>>;
   onChange: (value: T) => void;
   className?: string;
   menuClassName?: string;
@@ -35,6 +45,7 @@ export function SelectDropdown<T extends string>({
   inlineLabel,
   value,
   options,
+  optionMeta,
   onChange,
   className = "",
   menuClassName = "",
@@ -243,41 +254,59 @@ export function SelectDropdown<T extends string>({
             {options.map((opt, idx) => {
               const isSelected = opt === value;
               const isHighlighted = idx === activeIndex;
+              const meta = optionMeta?.[opt];
 
               return (
-                <li
-                  key={opt}
-                  id={`${baseId}-option-${idx}`}
-                  role="option"
-                  aria-selected={isSelected}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onMouseDown={(event) => {
-                    // Prevent blur before selection commits cleanly
-                    event.preventDefault();
-                  }}
-                  onClick={() => selectOption(opt)}
-                  className={`flex cursor-pointer items-center justify-between gap-2.5 rounded-[var(--radius-badge)] px-2.5 py-1.5 transition-colors whitespace-nowrap ${
-                    isSelected
-                      ? "bg-accent-sage/10 font-medium text-accent-sage"
-                      : isHighlighted
-                        ? "bg-surface-hover text-text-primary"
-                        : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-                  }`}
-                >
-                  <span className="truncate">{opt}</span>
-                  {isSelected && (
-                    <svg
+                <Fragment key={opt}>
+                  {meta?.dividerBefore && (
+                    <li
+                      role="presentation"
                       aria-hidden="true"
-                      className="h-3 w-3 shrink-0 text-accent-sage"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="M3.5 8.5l3 3 6-6.5" />
-                    </svg>
+                      className="my-1 border-t border-border-default"
+                    />
                   )}
-                </li>
+                  {meta?.groupLabelBefore && (
+                    <li
+                      role="presentation"
+                      aria-hidden="true"
+                      className="px-2.5 pt-1.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-text-metadata select-none"
+                    >
+                      {meta.groupLabelBefore}
+                    </li>
+                  )}
+                  <li
+                    id={`${baseId}-option-${idx}`}
+                    role="option"
+                    aria-selected={isSelected}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onMouseDown={(event) => {
+                      // Prevent blur before selection commits cleanly
+                      event.preventDefault();
+                    }}
+                    onClick={() => selectOption(opt)}
+                    className={`flex cursor-pointer items-center justify-between gap-2.5 rounded-[var(--radius-badge)] px-2.5 py-1.5 transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? "bg-accent-sage/10 font-medium text-accent-sage"
+                        : isHighlighted
+                          ? "bg-surface-hover text-text-primary"
+                          : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                    }`}
+                  >
+                    <span className="truncate">{opt}</span>
+                    {isSelected && (
+                      <svg
+                        aria-hidden="true"
+                        className="h-3 w-3 shrink-0 text-accent-sage"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      >
+                        <path d="M3.5 8.5l3 3 6-6.5" />
+                      </svg>
+                    )}
+                  </li>
+                </Fragment>
               );
             })}
           </motion.ul>

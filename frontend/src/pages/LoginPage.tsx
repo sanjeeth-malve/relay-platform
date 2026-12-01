@@ -261,7 +261,7 @@ export function LoginPage() {
                 }
                 className="rl-type-eyebrow mb-2"
               >
-                Enterprise Workspace
+                RELAY Business Portal
               </motion.p>
 
               <h1
@@ -286,7 +286,7 @@ export function LoginPage() {
                           }
                     }
                   >
-                    Welcome back.
+                    Your Business Workspace
                   </motion.span>
                 </span>
               </h1>
@@ -308,7 +308,7 @@ export function LoginPage() {
                   textShadow: "0 0 14px rgba(245, 242, 234, 0.72)",
                 }}
               >
-                Your intelligent workforce is ready when you are.
+                Your business operations, in one place.
               </motion.p>
             </div>
 
@@ -541,7 +541,7 @@ export function LoginPage() {
 
         {/* Quiet Editorial Footer */}
         <footer className="flex flex-wrap items-center justify-between gap-3 pt-4">
-          <p className="rl-type-mono">Authorized enterprise access only.</p>
+          <p className="rl-type-mono">Secure access to your RELAY workspace.</p>
           <Link to="/" className="rl-text-link pointer-events-auto text-xs">
             Return to RELAY
           </Link>

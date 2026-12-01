@@ -152,9 +152,9 @@ export function CommandPalette({
     }
   };
 
-  const workspaceItems = filteredItems.filter((i) => i.group === "Workspace");
-  const governanceItems = filteredItems.filter(
-    (i) => i.group === "Governance & Account",
+  const operationsItems = filteredItems.filter((i) => i.group === "Operations");
+  const accountItems = filteredItems.filter(
+    (i) => i.group === "Account & Audit",
   );
 
   const renderGroup = (
@@ -195,8 +195,8 @@ export function CommandPalette({
                     <div className="flex items-center gap-2">
                       <span
                         className={`text-[13px] font-medium ${
-                          item.path === "/workspace"
-                            ? "text-accent-sage font-semibold"
+                          item.path === "/documents"
+                            ? "font-semibold text-accent-sage"
                             : "text-text-primary"
                         }`}
                       >
@@ -276,7 +276,7 @@ export function CommandPalette({
               setActiveIndex(0);
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder="Navigate to Overview, Workforce, Activity, Reports, Approvals..."
+            placeholder="Jump to Overview, Documents, Bookkeeping, Review Queue, Reports..."
             className="min-w-0 flex-1 bg-transparent text-sm text-text-primary placeholder:text-text-metadata focus:outline-none"
           />
           <button
@@ -304,8 +304,8 @@ export function CommandPalette({
             </div>
           ) : (
             <>
-              {renderGroup("Workspace", workspaceItems)}
-              {renderGroup("Governance & Account", governanceItems)}
+              {renderGroup("Operations", operationsItems)}
+              {renderGroup("Account & Audit", accountItems)}
             </>
           )}
         </div>

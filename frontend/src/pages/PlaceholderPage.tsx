@@ -1,4 +1,5 @@
 import { Link, useLocation, useParams } from "react-router";
+import { PageHeader } from "../components/PageHeader";
 import { StatusBadge } from "../components/StatusBadge";
 import { SurfaceCard } from "../components/SurfaceCard";
 
@@ -7,6 +8,7 @@ export interface PlaceholderPageProps {
   description: string;
   routePath: string;
   includeParamId?: boolean;
+  ownerNote?: string;
 }
 
 const APP_PREFIX_SUGGESTIONS: ReadonlyArray<{
@@ -16,12 +18,11 @@ const APP_PREFIX_SUGGESTIONS: ReadonlyArray<{
 }> = [
   { prefix: "/app/profile", targetPath: "/profile", label: "Open Profile (/profile)" },
   { prefix: "/app/settings", targetPath: "/settings", label: "Open Settings (/settings)" },
-  { prefix: "/app/approvals", targetPath: "/approvals", label: "Open Approvals (/approvals)" },
+  { prefix: "/app/approvals", targetPath: "/reviews", label: "Open Review Queue (/reviews)" },
   { prefix: "/app/reports", targetPath: "/reports", label: "Open Reports (/reports)" },
-  { prefix: "/app/tasks", targetPath: "/tasks", label: "Open Task Activity (/tasks)" },
-  { prefix: "/app/team", targetPath: "/team", label: "Open Workforce (/team)" },
-  { prefix: "/workforce", targetPath: "/team", label: "Open Workforce (/team)" },
-  { prefix: "/app/workspace", targetPath: "/workspace", label: "Open AI Workspace (/workspace)" },
+  { prefix: "/app/tasks", targetPath: "/activity", label: "Open Activity & Audit (/activity)" },
+  { prefix: "/app/documents", targetPath: "/documents", label: "Open Documents (/documents)" },
+  { prefix: "/app/bookkeeping", targetPath: "/bookkeeping", label: "Open Bookkeeping (/bookkeeping)" },
 ];
 
 export function PlaceholderPage({
@@ -29,6 +30,7 @@ export function PlaceholderPage({
   description,
   routePath,
   includeParamId = false,
+  ownerNote,
 }: PlaceholderPageProps) {
   const { id } = useParams<{ id: string }>();
   const { pathname } = useLocation();
@@ -38,39 +40,29 @@ export function PlaceholderPage({
     : undefined;
 
   return (
-    <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border-default pb-4">
-        <div className="min-w-0 space-y-1.5">
-          <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-metadata">
-            {isCatchAllFallback
-              ? "Route Recovery · Unmapped Workspace URL"
-              : "Workspace Module · Prototype Shell"}
-          </span>
-          <h1 className="font-display text-[28px] font-medium leading-tight tracking-[-0.02em] text-text-primary sm:text-[32px]">
-            {title}
-            {includeParamId && id ? (
-              <span className="ml-2 font-mono text-sm font-normal text-brand-forest">
-                {id}
-              </span>
-            ) : null}
-          </h1>
-          <p className="max-w-2xl text-[13.5px] leading-relaxed text-text-secondary">
-            {description}
-          </p>
-        </div>
-
-        <StatusBadge
-          label={isCatchAllFallback ? "Route Not Found" : "Shell Placeholder"}
-          tone={isCatchAllFallback ? "amber" : "info"}
-        />
-      </header>
+    <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-5 pb-10">
+      <PageHeader
+        eyebrow={
+          isCatchAllFallback
+            ? "Route Recovery · Unmapped Path"
+            : "RELAY Workspace · Stage 2 Module"
+        }
+        title={includeParamId && id ? `${title} · ${id}` : title}
+        description={description}
+        badge={
+          <StatusBadge
+            label={isCatchAllFallback ? "Route Not Found" : "Shell Placeholder"}
+            tone={isCatchAllFallback ? "warning" : "info"}
+          />
+        }
+      />
 
       <SurfaceCard
-        title={isCatchAllFallback ? "Unmatched Workspace Path" : "Screen Placeholder"}
+        title={isCatchAllFallback ? "Unmatched Workspace Path" : "Stage Boundary Status"}
         subtitle={
           isCatchAllFallback
-            ? "This address does not match an active frontend route. Use the verified workspace destinations below."
-            : "Routing and AppShell layout are active; full module wiring is scheduled in upcoming tasks."
+            ? "This address does not match a registered RELAY route. Choose an active workspace destination below."
+            : "The navigation shell, business identity context, and accounting period switcher are active. Full interactive screens are reserved for Stage 2 and domain phases."
         }
       >
         <div className="space-y-4">
@@ -85,14 +77,14 @@ export function PlaceholderPage({
             </div>
             <div className="min-w-0 rounded-[var(--radius-control)] border border-border-default bg-surface-elevated p-3">
               <div className="font-mono text-[10.5px] uppercase tracking-wider text-text-metadata">
-                Workspace Status
+                Module Status
               </div>
               <div className="mt-1 truncate font-mono text-xs text-text-primary">
                 {matchedAlias
                   ? `Active route available at ${matchedAlias.targetPath}`
                   : isCatchAllFallback
                     ? "No matching view registered in router"
-                    : "Pending backend /api/v1 wiring"}
+                    : ownerNote ?? "Scheduled for Stage 2 / API & fixture wiring"}
               </div>
             </div>
           </div>
@@ -120,13 +112,13 @@ export function PlaceholderPage({
               to="/reports"
               className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-elevated px-3.5 font-mono text-xs font-medium text-text-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             >
-              Browse Reports
+              Monthly Reports
             </Link>
             <Link
-              to="/tasks"
+              to="/activity"
               className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-elevated px-3.5 font-mono text-xs font-medium text-text-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             >
-              Task Activity
+              Activity &amp; Audit
             </Link>
           </div>
         </div>

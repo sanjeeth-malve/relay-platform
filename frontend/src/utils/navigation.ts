@@ -1,4 +1,9 @@
-export type PrimaryNavId = "overview" | "workforce" | "activity" | "reports";
+export type PrimaryNavId =
+  | "overview"
+  | "documents"
+  | "bookkeeping"
+  | "reviews"
+  | "reports";
 
 export interface PrimaryNavItem {
   id: PrimaryNavId;
@@ -13,7 +18,7 @@ export interface CommandDestinationItem {
   label: string;
   description: string;
   path: string;
-  group: "Workspace" | "Governance & Account";
+  group: "Operations" | "Account & Audit";
   keywords: readonly string[];
   shortcutHint?: string;
 }
@@ -28,16 +33,22 @@ export interface AccountMenuItem {
 export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
   { id: "overview", label: "Overview", path: "/app", exact: true },
   {
-    id: "workforce",
-    label: "Workforce",
-    path: "/team",
-    matchPrefixes: ["/team"],
+    id: "documents",
+    label: "Documents",
+    path: "/documents",
+    matchPrefixes: ["/documents"],
   },
   {
-    id: "activity",
-    label: "Activity",
-    path: "/tasks",
-    matchPrefixes: ["/tasks", "/approvals"],
+    id: "bookkeeping",
+    label: "Bookkeeping",
+    path: "/bookkeeping",
+    matchPrefixes: ["/bookkeeping"],
+  },
+  {
+    id: "reviews",
+    label: "Review Queue",
+    path: "/reviews",
+    matchPrefixes: ["/reviews", "/approvals"],
   },
   {
     id: "reports",
@@ -48,17 +59,28 @@ export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
 ];
 
 export const ACCOUNT_MENU_ITEMS: readonly AccountMenuItem[] = [
-  { id: "profile", label: "Profile", path: "/profile" },
-  { id: "settings", label: "Settings", path: "/settings" },
   {
-    id: "team-admin",
-    label: "Team administration",
-    path: "/team",
+    id: "profile",
+    label: "Profile",
+    description: "User role and session details",
+    path: "/profile",
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    description: "Business profile & interface preferences",
+    path: "/settings",
+  },
+  {
+    id: "activity",
+    label: "Activity & Audit",
+    description: "Monthly close log & simulated actions",
+    path: "/activity",
   },
   {
     id: "login",
-    label: "Login",
-    description: "Sign-in screen (auth not connected)",
+    label: "Sign in screen",
+    description: "Auth not connected yet · Preview shell",
     path: "/login",
   },
 ];
@@ -67,75 +89,75 @@ export const COMMAND_PALETTE_ITEMS: readonly CommandDestinationItem[] = [
   {
     id: "cmd-overview",
     label: "Overview",
-    description: "Workspace KPI summary, live activity, and quick reviews",
+    description: "Financial summary, Monthly Close progress, and items needing review",
     path: "/app",
-    group: "Workspace",
-    keywords: ["dashboard", "home", "overview", "metrics", "kpi"],
+    group: "Operations",
+    keywords: ["dashboard", "overview", "home", "profit", "revenue", "monthly close"],
   },
   {
-    id: "cmd-delegate",
-    label: "+ Delegate task",
-    description: "Open AI Workspace to submit a new research delegation brief",
-    path: "/workspace",
-    group: "Workspace",
-    keywords: ["delegate", "new task", "ai workspace", "brief", "prompt", "create"],
+    id: "cmd-upload",
+    label: "+ Upload Bills",
+    description: "Add purchase bills, sales invoices, or bank statements (Stage 2)",
+    path: "/documents",
+    group: "Operations",
+    keywords: ["upload", "bills", "invoices", "bank statement", "documents", "pdf"],
     shortcutHint: "Primary CTA",
   },
   {
-    id: "cmd-workforce",
-    label: "Workforce",
-    description: "Organization members, RBAC authority, and AI workforce units",
-    path: "/team",
-    group: "Workspace",
-    keywords: ["workforce", "team", "members", "agents", "workers", "roles"],
+    id: "cmd-bookkeeping",
+    label: "Bookkeeping",
+    description: "Validated invoices, double-entry ledger, and bank matching (Stage 2)",
+    path: "/bookkeeping",
+    group: "Operations",
+    keywords: ["bookkeeping", "ledger", "transactions", "reconciliation", "gst"],
   },
   {
-    id: "cmd-activity",
-    label: "Activity",
-    description: "Monitor active runs, execution history, and task status",
-    path: "/tasks",
-    group: "Workspace",
-    keywords: ["activity", "tasks", "my tasks", "runs", "queue", "history"],
+    id: "cmd-reviews",
+    label: "Review Queue",
+    description: "Confirm flagged bills, unmatched debits, and categorization calls",
+    path: "/reviews",
+    group: "Operations",
+    keywords: ["review", "approvals", "pending", "flagged", "decisions"],
   },
   {
     id: "cmd-reports",
     label: "Reports",
-    description: "Verified deliverables, facts vs assessments, and citations",
+    description: "Monthly Profit & Loss statement and close summaries (Stage 2)",
     path: "/reports",
-    group: "Workspace",
-    keywords: ["reports", "deliverables", "evidence", "research"],
+    group: "Operations",
+    keywords: ["reports", "profit and loss", "p&l", "financial", "statement"],
   },
   {
-    id: "cmd-approvals",
-    label: "Approvals",
-    description: "Human-in-the-loop checkpoints and policy authorization queue",
-    path: "/approvals",
-    group: "Governance & Account",
-    keywords: ["approvals", "pending", "review", "governance", "checkpoint"],
+    id: "cmd-activity",
+    label: "Activity & Audit",
+    description: "Chronological Monthly Close history and audit log",
+    path: "/activity",
+    group: "Account & Audit",
+    keywords: ["activity", "audit", "history", "tasks", "timeline", "simulated"],
   },
   {
     id: "cmd-profile",
     label: "Profile",
-    description: "Personal display details, organization scope, and defaults",
+    description: "Account identity, role status, and active organization scope",
     path: "/profile",
-    group: "Governance & Account",
-    keywords: ["profile", "account", "organization", "identity"],
+    group: "Account & Audit",
+    keywords: ["profile", "account", "user", "role"],
   },
   {
     id: "cmd-settings",
     label: "Settings",
-    description: "Interface preferences, authorized tools, and policies",
+    description: "Business details, review thresholds, and accessibility",
     path: "/settings",
-    group: "Governance & Account",
-    keywords: ["settings", "preferences", "motion", "tools", "policies"],
+    group: "Account & Audit",
+    keywords: ["settings", "preferences", "gstin", "motion", "thresholds"],
   },
   {
     id: "cmd-login",
-    label: "Login",
-    description: "Navigate to RELAY sign-in screen",
+    label: "Sign in",
+    description: "Open RELAY authentication screen",
     path: "/login",
-    group: "Governance & Account",
-    keywords: ["login", "sign in", "auth", "sso"],
+    group: "Account & Audit",
+    keywords: ["login", "sign in", "auth"],
   },
 ];
 
@@ -157,36 +179,37 @@ export function isPrimaryNavActive(
 }
 
 /**
- * Resolves `aria-current="page"` for mobile drawer workspace links, avoiding
- * duplicate `aria-current` between `Activity` and the sibling `Approvals` link
- * when on `/approvals`.
+ * Ensures `aria-current="page"` applies to at most one link inside the mobile
+ * navigation drawer (where Activity sits alongside PRIMARY_NAV_ITEMS).
  */
 export function isMobilePrimaryNavCurrent(
   item: PrimaryNavItem,
   pathname: string,
 ): boolean {
-  if (item.id === "activity" && pathname === "/approvals") {
-    return false;
-  }
   return isPrimaryNavActive(item, pathname);
 }
 
 export function getBreadcrumbs(pathname: string): string[] {
   if (pathname === "/app") return ["Overview"];
-  if (pathname === "/workspace") return ["AI Delegation"];
-  if (pathname === "/tasks") return ["Activity", "My Tasks"];
-  if (pathname.startsWith("/tasks/")) {
-    const id = pathname.slice("/tasks/".length);
-    return ["Activity", id || "Task Execution"];
+  if (pathname === "/documents") return ["Documents", "Bills & Statements"];
+  if (pathname === "/bookkeeping") return ["Bookkeeping", "Ledger & Matching"];
+  if (pathname.startsWith("/bookkeeping/")) return ["Bookkeeping", "Detail"];
+  if (pathname === "/reviews" || pathname === "/approvals") {
+    return ["Review Queue"];
   }
-  if (pathname === "/approvals") return ["Activity", "Approvals"];
-  if (pathname === "/reports") return ["Reports", "Deliverables"];
+  if (pathname === "/reports") return ["Reports", "Monthly P&L"];
   if (pathname.startsWith("/reports/")) {
     const id = pathname.slice("/reports/".length);
-    return ["Reports", id || "Report Detail"];
+    return ["Reports", id || "Statement"];
   }
-  if (pathname === "/team") return ["Workforce", "Team & AI Units"];
+  if (pathname === "/activity" || pathname === "/tasks") {
+    return ["Activity & Audit"];
+  }
+  if (pathname.startsWith("/activity/") || pathname.startsWith("/tasks/")) {
+    const id = pathname.split("/")[2] ?? "Close Run";
+    return ["Activity & Audit", id];
+  }
   if (pathname === "/profile") return ["Account", "Profile"];
   if (pathname === "/settings") return ["Account", "Settings"];
-  return ["RELAY", "Not Found"];
+  return ["RELAY", "Workspace"];
 }

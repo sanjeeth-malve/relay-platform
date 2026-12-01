@@ -9,28 +9,26 @@ import {
 import { LANDING_MOTION } from "../styles/landingTokens";
 import { getLandingEntryDestination } from "../utils/authSession";
 
-const HEADLINE_SECOND_LINE_WORDS = ["Intelligence", "works", "together."] as const;
+const HEADLINE_SECOND_LINE_WORDS = ["Powered", "by", "intelligence."] as const;
 
 /**
- * Public RELAY Landing Page (`/`) — Landing Page Redesign V1.0.
+ * Public RELAY Landing Page (`/`).
  *
- * Full-screen immersive Canvas 2D silk composition on Warm Ivory (`#F5F2EA`),
- * coordinated ~5s entrance choreography, minimal top navigation with secondary
- * Sign in pill control, centered Newsreader editorial display headline, and
- * bottom-center interactive "Discover RELAY" CTA.
+ * Preserves the serene Warm Ivory (`#F5F2EA`) + interactive Canvas 2D silk composition
+ * with a clean, centered editorial hero and direct entry actions.
  */
 export function LandingPage() {
   const motionPreference = useOptionalMotionPreference();
   const reducedMotion = motionPreference?.reducedMotion ?? false;
-  const discoverDestination = getLandingEntryDestination();
+  const startDestination = getLandingEntryDestination();
   const timeline = LANDING_MOTION.entranceSec;
 
   return (
     <main
       data-relay-surface="landing"
-      className="relay-landing relative isolate h-dvh min-h-[540px] w-full overflow-hidden"
+      className="relay-landing relative isolate min-h-dvh w-full overflow-x-hidden"
     >
-      {/* 0.2s: Full-viewport interactive Canvas 2D silk backdrop fades over warm ivory */}
+      {/* 0.2s: Full-viewport interactive Canvas 2D silk backdrop over warm ivory */}
       <motion.div
         aria-hidden="true"
         className="absolute inset-0 z-0"
@@ -53,8 +51,8 @@ export function LandingPage() {
         />
       </motion.div>
 
-      {/* Non-blocking foreground composition stacked above silk */}
-      <div className="pointer-events-none relative z-10 mx-auto flex h-full w-full max-w-[var(--rl-max-w-wide)] flex-col justify-between px-[var(--rl-gutter-x)] pb-[clamp(2rem,6vh,4.5rem)]">
+      {/* Foreground composition stacked cleanly above silk canvas */}
+      <div className="pointer-events-none relative z-10 mx-auto flex min-h-dvh w-full max-w-[var(--rl-max-w-wide)] flex-col px-[var(--rl-gutter-x)]">
         {/* Minimal Public Header */}
         <header className="flex h-[var(--rl-nav-height-mobile)] shrink-0 items-center justify-between md:h-[var(--rl-nav-height)]">
           {/* 0.8s: RELAY Logo & Wordmark */}
@@ -156,16 +154,36 @@ export function LandingPage() {
           </motion.nav>
         </header>
 
-        {/* Centered Editorial Headline */}
+        {/* Centered Editorial Business Operations Hero */}
         <section
           aria-labelledby="landing-hero-heading"
-          className="my-auto flex flex-col items-center justify-center py-6 text-center"
+          className="flex flex-1 flex-col items-center justify-center pb-14 pt-6 text-center md:pb-16 md:pt-8"
         >
+          <motion.p
+            initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reducedMotion
+                ? { duration: 0 }
+                : {
+                    duration: timeline.logoDuration,
+                    delay: timeline.signInDelay + 0.15,
+                    ease: ARCHITECTURAL_EASE,
+                  }
+            }
+            className="rl-type-eyebrow mb-4"
+            style={{
+              textShadow: "0 0 16px rgba(245, 242, 234, 0.8)",
+            }}
+          >
+            AI-Run Business Services · Starting with Bookkeeping
+          </motion.p>
+
           <h1
             id="landing-hero-heading"
-            className="rl-type-display max-w-[18ch] text-balance"
+            className="rl-type-display max-w-[19ch] text-balance"
             style={{
-              textShadow: "0 0 18px rgba(245, 242, 234, 0.68)",
+              textShadow: "0 0 18px rgba(245, 242, 234, 0.72)",
             }}
           >
             {/* 1.7s: Line 1 clip-mask reveal */}
@@ -184,7 +202,7 @@ export function LandingPage() {
                       }
                 }
               >
-                Work moves forward.
+                Your business. Better organized.
               </motion.span>
             </span>
 
@@ -219,29 +237,50 @@ export function LandingPage() {
               ))}
             </span>
           </h1>
-        </section>
 
-        {/* 4.0s: Bottom-Center Primary CTA */}
-        <motion.div
-          initial={reducedMotion ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={
-            reducedMotion
-              ? { duration: 0 }
-              : {
-                  duration: timeline.ctaDuration,
-                  delay: timeline.ctaDelay,
-                  ease: ARCHITECTURAL_EASE,
-                }
-          }
-          className="flex shrink-0 justify-center pt-4"
-        >
-          <DiscoverRelayCta
-            to={discoverDestination}
-            label="Discover RELAY"
-            reducedMotion={reducedMotion}
-          />
-        </motion.div>
+          <motion.p
+            initial={reducedMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reducedMotion
+                ? { duration: 0 }
+                : {
+                    duration: 0.7,
+                    delay: timeline.headlineLine2Delay + 0.45,
+                    ease: ARCHITECTURAL_EASE,
+                  }
+            }
+            className="rl-type-body-lg mt-5 max-w-[54ch] text-balance"
+            style={{
+              textShadow: "0 0 18px rgba(245, 242, 234, 0.85)",
+            }}
+          >
+            From bookkeeping and GST preparation to everyday business operations,
+            RELAY helps keep your business moving.
+          </motion.p>
+
+          {/* 4.0s: Primary Centered Get Started CTA */}
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reducedMotion
+                ? { duration: 0 }
+                : {
+                    duration: timeline.ctaDuration,
+                    delay: timeline.ctaDelay,
+                    ease: ARCHITECTURAL_EASE,
+                  }
+            }
+            className="pointer-events-auto mt-8 flex items-center justify-center sm:mt-9"
+          >
+            <DiscoverRelayCta
+              to={startDestination}
+              label="Get started"
+              reducedMotion={reducedMotion}
+            />
+          </motion.div>
+        </section>
       </div>
     </main>
   );

@@ -43,10 +43,14 @@ test("internal navigation routes Overview to /app without hijacking public /", (
   assert.equal(overviewCmd.path, "/app");
 
   assert.deepEqual(getBreadcrumbs("/app"), ["Overview"]);
-  assert.deepEqual(getBreadcrumbs("/workspace"), ["AI Delegation"]);
+  assert.deepEqual(getBreadcrumbs("/documents"), ["Documents", "Bills & Statements"]);
+  assert.deepEqual(getBreadcrumbs("/bookkeeping"), ["Bookkeeping", "Ledger & Matching"]);
+  assert.deepEqual(getBreadcrumbs("/reviews"), ["Review Queue"]);
+  assert.deepEqual(getBreadcrumbs("/reports"), ["Reports", "Monthly P&L"]);
+  assert.deepEqual(getBreadcrumbs("/activity"), ["Activity & Audit"]);
 });
 
-test("App.tsx exposes public /, /login, temporary /silk-preview, and authenticated /app + workspace routes", async () => {
+test("App.tsx exposes public /, /login, temporary /silk-preview, and Stage 1 authenticated routes", async () => {
   const appSource = await readFile(path.join(SRC_DIR, "App.tsx"), "utf8");
 
   const publicLandingIdx = appSource.indexOf(
@@ -82,13 +86,15 @@ test("App.tsx exposes public /, /login, temporary /silk-preview, and authenticat
   );
 
   for (const routePath of [
-    'path="/workspace"',
+    'path="/documents"',
+    'path="/bookkeeping"',
+    'path="/reviews"',
+    'path="/reports"',
+    'path="/activity"',
     'path="/tasks"',
     'path="/tasks/:taskId"',
-    'path="/reports"',
     'path="/reports/:reportId"',
     'path="/approvals"',
-    'path="/team"',
     'path="/profile"',
     'path="/settings"',
     'path="*"',
@@ -124,23 +130,43 @@ test("LandingPage.tsx composes SilkHeroCanvas, approved copy, minimal header, an
     "LandingPage must keep SilkHeroCanvas interactive",
   );
   assert.ok(
-    landingSource.includes("Work moves forward."),
+    landingSource.includes("Your business. Better organized."),
     "LandingPage must include approved first headline line",
   );
   assert.ok(
-    landingSource.includes('["Intelligence", "works", "together."]'),
+    landingSource.includes('["Powered", "by", "intelligence."]'),
     "LandingPage must include approved second headline words for staggered reveal",
   );
   assert.ok(
-    landingSource.includes("Discover RELAY") &&
+    landingSource.includes("From bookkeeping and GST preparation to everyday business operations"),
+    "LandingPage must describe RELAY's business services scope",
+  );
+  assert.ok(
+    landingSource.includes("Starting with Bookkeeping"),
+    "LandingPage must keep bookkeeping eyebrow framing",
+  );
+  assert.equal(
+    landingSource.includes("bookkeeping-service-heading") ||
+      landingSource.includes("Deterministic Checks & Matching") ||
+      landingSource.includes("Human Review & Monthly Close"),
+    false,
+    "LandingPage must not render the removed lower service explanation section",
+  );
+  assert.ok(
+    landingSource.includes('label="Get started"') &&
       landingSource.includes("<DiscoverRelayCta"),
-    "LandingPage must render DiscoverRelayCta with approved primary CTA copy",
+    "LandingPage must render DiscoverRelayCta with Get started CTA",
+  );
+  assert.equal(
+    landingSource.includes("rl-btn--secondary"),
+    false,
+    "LandingPage hero must not duplicate Sign in with a secondary hero button",
   );
   assert.ok(
     landingSource.includes('to="/login"') &&
       landingSource.includes("Sign in") &&
       landingSource.includes("rl-nav-pill"),
-    "LandingPage minimal header must render Sign in as a secondary pill linking to /login",
+    "LandingPage minimal header must preserve Sign in as a top-right pill linking to /login",
   );
   assert.ok(
     landingSource.includes("getLandingEntryDestination()"),
@@ -256,7 +282,7 @@ test("DiscoverRelayCta and landing.css implement bounded pointer interaction, Si
   }
 });
 
-test("Topbar and ContextualBar respect /app as Overview route and stay silent on / and /app", async () => {
+test("Topbar routes Overview to /app and ContextualBar renders business/period bar only inside authenticated routes", async () => {
   const topbarSource = await readFile(
     path.join(SRC_DIR, "components/Topbar.tsx"),
     "utf8",
@@ -267,12 +293,14 @@ test("Topbar and ContextualBar respect /app as Overview route and stay silent on
   );
 
   assert.ok(
-    topbarSource.includes('<Link\n              to="/app"') ||
+    topbarSource.includes('<Link\n                to="/app"') ||
       topbarSource.includes('to="/app"'),
     "Topbar brand link must navigate to /app",
   );
   assert.ok(
-    contextualBarSource.includes('pathname === "/" || pathname === "/app"'),
-    "ContextualBar must return null on both / and /app",
+    contextualBarSource.includes('pathname === "/"') &&
+      contextualBarSource.includes('pathname === "/login"') &&
+      contextualBarSource.includes('pathname === "/silk-preview"'),
+    "ContextualBar must stay hidden on public /, /login, and /silk-preview while showing business & period context on /app",
   );
 });

@@ -2,7 +2,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -14,7 +13,7 @@ import {
   OVERLAY_DURATION_SEC,
   useMotionPreference,
 } from "../context/MotionPreferenceContext";
-import { APPROVALS_INITIAL_MOCK } from "../data/approvalsMock";
+import { useWorkspaceShell } from "../context/WorkspaceShellContext";
 import { useFocusTrapDialog } from "../hooks/useFocusTrapDialog";
 import {
   ACCOUNT_MENU_ITEMS,
@@ -22,6 +21,8 @@ import {
   isMobilePrimaryNavCurrent,
   isPrimaryNavActive,
 } from "../utils/navigation";
+import { BusinessIdentityBadge } from "./BusinessIdentityBadge";
+import { NavLinkItem } from "./NavLinkItem";
 import { RelayMark } from "./RelayMark";
 
 export interface TopbarProps {
@@ -36,15 +37,16 @@ export function Topbar({
   headerRef,
 }: TopbarProps) {
   const { reducedMotion } = useMotionPreference();
+  const { businessProfile, snapshot } = useWorkspaceShell();
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isActivityOpen, setIsActivityOpen] = useState(false);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
 
-  const notificationsRef = useRef<HTMLDivElement>(null);
-  const notificationsButtonRef = useRef<HTMLButtonElement>(null);
+  const activityRef = useRef<HTMLDivElement>(null);
+  const activityButtonRef = useRef<HTMLButtonElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
   const accountMenuItemsRef = useRef<(HTMLAnchorElement | null)[]>([]);
@@ -56,23 +58,23 @@ export function Topbar({
   const menuDuration = reducedMotion ? 0 : MENU_DURATION_SEC;
   const drawerDuration = reducedMotion ? 0 : OVERLAY_DURATION_SEC;
 
-  const pendingApprovals = useMemo(
-    () => APPROVALS_INITIAL_MOCK.filter((item) => item.status === "pending"),
-    [],
-  );
+  const pendingReviewsCount = snapshot.pendingReviewCount;
+  const recentActivity = snapshot.recentActivity;
+  const isUploadActive = pathname === "/documents";
+  const isActivityRoute =
+    pathname === "/activity" || pathname.startsWith("/activity/");
 
-  // Close menus on route navigation without stealing focus back to hamburger button
   useEffect(() => {
     suppressMobileRestoreRef.current = true;
     setIsMobileNavOpen(false);
-    setIsNotificationsOpen(false);
+    setIsActivityOpen(false);
     setIsAccountOpen(false);
   }, [pathname]);
 
-  const closeNotifications = useCallback((restoreFocus = false) => {
-    setIsNotificationsOpen(false);
+  const closeActivity = useCallback((restoreFocus = false) => {
+    setIsActivityOpen(false);
     if (restoreFocus) {
-      notificationsButtonRef.current?.focus();
+      activityButtonRef.current?.focus();
     }
   }, []);
 
@@ -96,18 +98,17 @@ export function Topbar({
     suppressRestoreFocusRef: suppressMobileRestoreRef,
   });
 
-  // Outside click and Escape handling for anchored popovers
   useEffect(() => {
-    if (!isNotificationsOpen && !isAccountOpen) return;
+    if (!isActivityOpen && !isAccountOpen) return;
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
-        isNotificationsOpen &&
-        notificationsRef.current &&
-        !notificationsRef.current.contains(target)
+        isActivityOpen &&
+        activityRef.current &&
+        !activityRef.current.contains(target)
       ) {
-        closeNotifications(false);
+        closeActivity(false);
       }
       if (
         isAccountOpen &&
@@ -120,9 +121,9 @@ export function Topbar({
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (isNotificationsOpen) {
+      if (isActivityOpen) {
         event.preventDefault();
-        closeNotifications(true);
+        closeActivity(true);
       } else if (isAccountOpen) {
         event.preventDefault();
         closeAccount(true);
@@ -135,7 +136,7 @@ export function Topbar({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isNotificationsOpen, isAccountOpen, closeNotifications, closeAccount]);
+  }, [isActivityOpen, isAccountOpen, closeActivity, closeAccount]);
 
   useEffect(() => {
     if (isAccountOpen) {
@@ -168,23 +169,21 @@ export function Topbar({
     }
   };
 
-  const isDelegateActive = pathname === "/workspace";
-
   return (
     <>
       <header
         ref={headerRef}
         className="sticky top-0 z-40 shrink-0 border-b border-border-default bg-surface-elevated shadow-[var(--shadow-control)]"
       >
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          {/* Left: Mobile Menu Button + Editorial Brand + Primary Navigation */}
-          <div className="flex min-w-0 items-center gap-4 lg:gap-7">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          {/* Left: Mobile Drawer Toggle + RELAY Logo + Primary Business Navigation */}
+          <div className="flex min-w-0 items-center gap-3 lg:gap-6">
             <div className="flex items-center gap-2.5">
               <button
                 ref={mobileNavButtonRef}
                 type="button"
                 onClick={() => {
-                  setIsNotificationsOpen(false);
+                  setIsActivityOpen(false);
                   setIsAccountOpen(false);
                   suppressMobileRestoreRef.current = false;
                   setIsMobileNavOpen((prev) => !prev);
@@ -192,7 +191,7 @@ export function Topbar({
                 aria-label="Toggle workspace navigation menu"
                 aria-expanded={isMobileNavOpen}
                 aria-controls="mobile-workspace-nav"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border-default bg-surface-1 text-text-secondary shadow-[var(--shadow-control)] transition-colors hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:hidden"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border-default bg-surface-1 text-text-secondary shadow-[var(--shadow-control)] transition-colors hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring lg:hidden"
               >
                 <svg
                   aria-hidden="true"
@@ -215,47 +214,39 @@ export function Topbar({
               </Link>
             </div>
 
-            {/* Desktop & Tablet Horizontal Primary Navigation */}
+            {/* Desktop Primary Navigation (>= 1024px) */}
             <nav
               aria-label="Primary Navigation"
-              className="hidden h-14 items-stretch gap-1 md:flex lg:gap-2"
+              className="hidden h-14 items-stretch gap-0.5 lg:flex xl:gap-1"
             >
               {PRIMARY_NAV_ITEMS.map((item) => {
                 const isActive = isPrimaryNavActive(item, pathname);
                 return (
-                  <Link
+                  <NavLinkItem
                     key={item.id}
                     to={item.path}
-                    aria-current={isActive ? "page" : undefined}
-                    className={`relative inline-flex items-center px-2.5 text-[13px] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring lg:px-3 ${
-                      isActive
-                        ? "font-medium text-text-primary"
-                        : "font-normal text-text-secondary hover:text-text-primary"
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute right-2.5 bottom-0 left-2.5 h-[2px] bg-accent-sage lg:right-3 lg:left-3"
-                      />
-                    )}
-                  </Link>
+                    label={item.label}
+                    isActive={isActive}
+                    badgeCount={
+                      item.id === "reviews" ? pendingReviewsCount : undefined
+                    }
+                    variant="topbar"
+                  />
                 );
               })}
             </nav>
           </div>
 
-          {/* Right: Global Search, Notifications, Delegate CTA & Account Menu */}
+          {/* Right: Search, Activity & Audit Popover, Primary Upload CTA, Account Menu */}
           <div className="flex shrink-0 items-center gap-2">
             {/* Command Palette Trigger */}
             <button
               ref={commandButtonRef}
               type="button"
               onClick={onOpenCommandPalette}
-              aria-label="Open command palette"
+              aria-label="Search workspace pages"
               aria-keyshortcuts="Control+k Meta+k"
-              className="inline-flex h-8 items-center gap-2 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2 text-xs text-text-secondary shadow-[var(--shadow-control)] transition-colors whitespace-nowrap hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring lg:px-2.5"
+              className="inline-flex h-9 items-center gap-2 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-secondary shadow-[var(--shadow-control)] transition-colors whitespace-nowrap hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:h-8"
             >
               <svg
                 aria-hidden="true"
@@ -269,27 +260,27 @@ export function Topbar({
                 <path d="M10.5 10.5L14 14" />
               </svg>
               <span className="hidden xl:inline">Search</span>
-              <kbd className="hidden rounded-[var(--radius-badge)] border border-border-default bg-surface-elevated px-1 py-0.5 font-mono text-[10px] leading-none text-text-metadata lg:inline">
+              <kbd className="hidden rounded-[var(--radius-badge)] border border-border-default bg-surface-elevated px-1 py-0.5 font-mono text-[10px] leading-none text-text-metadata xl:inline">
                 Ctrl+K
               </kbd>
             </button>
 
-            {/* Notifications Popover */}
-            <div ref={notificationsRef} className="relative">
+            {/* Activity & Audit Access */}
+            <div ref={activityRef} className="relative">
               <button
-                ref={notificationsButtonRef}
+                ref={activityButtonRef}
                 type="button"
-                aria-label={`Notifications (${pendingApprovals.length} pending approvals)`}
+                aria-label={`Activity and audit updates (${pendingReviewsCount} pending review items)`}
                 aria-haspopup="dialog"
-                aria-expanded={isNotificationsOpen}
+                aria-expanded={isActivityOpen}
                 onClick={() => {
                   setIsAccountOpen(false);
                   setIsMobileNavOpen(false);
-                  setIsNotificationsOpen((prev) => !prev);
+                  setIsActivityOpen((prev) => !prev);
                 }}
-                className={`relative inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border px-2 text-xs shadow-[var(--shadow-control)] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
-                  isNotificationsOpen
-                    ? "border-border-interactive bg-surface-hover text-text-primary"
+                className={`relative inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs shadow-[var(--shadow-control)] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:h-8 ${
+                  isActivityOpen || isActivityRoute
+                    ? "border-border-interactive bg-surface-hover font-medium text-text-primary"
                     : "border-border-default bg-surface-1 text-text-secondary hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary"
                 }`}
               >
@@ -301,22 +292,24 @@ export function Topbar({
                   stroke="currentColor"
                   strokeWidth="1.5"
                 >
-                  <path d="M4.2 6.5a3.8 3.8 0 017.6 0c0 3 1.2 4.2 1.7 4.7H2.5c.5-.5 1.7-1.7 1.7-4.7z" />
-                  <path d="M6.5 13a1.6 1.6 0 003 0" />
+                  <circle cx="8" cy="8" r="5.5" />
+                  <path d="M8 5v3.2l2.1 1.3" />
                 </svg>
-                {pendingApprovals.length > 0 && (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-[3px] border border-warning-border/40 bg-warning/10 px-1 font-mono text-[10px] font-medium text-warning tabular-nums">
-                    {pendingApprovals.length}
-                  </span>
+                <span className="hidden sm:inline">Activity</span>
+                {pendingReviewsCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-warning"
+                  />
                 )}
               </button>
 
               <AnimatePresence>
-                {isNotificationsOpen && (
+                {isActivityOpen && (
                   <motion.div
-                    key="notifications-popover"
+                    key="activity-popover"
                     role="dialog"
-                    aria-label="Prototype notifications"
+                    aria-label="Recent close activity and audit"
                     initial={
                       reducedMotion
                         ? false
@@ -337,108 +330,113 @@ export function Topbar({
                       duration: menuDuration,
                       ease: ARCHITECTURAL_EASE,
                     }}
-                    className="fixed top-[60px] right-4 left-4 z-50 origin-top-right rounded-[var(--radius-panel)] border border-border-interactive bg-surface-overlay text-text-primary shadow-[var(--shadow-overlay)] sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[340px]"
+                    className="fixed top-[60px] right-4 left-4 z-50 origin-top-right rounded-[var(--radius-panel)] border border-border-interactive bg-surface-overlay text-text-primary shadow-[var(--shadow-overlay)] sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[356px]"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-border-default px-3.5 py-2.5">
                       <span className="text-xs font-semibold text-text-primary">
-                        Notifications
+                        Activity &amp; Audit · {snapshot.periodDisplayName}
                       </span>
-                      <span className="rounded-[4px] border border-warning-border/40 bg-warning/10 px-1.5 py-0.5 font-mono text-[10px] text-warning">
-                        Prototype · Mock Approvals
+                      <span className="rounded-[var(--radius-badge)] border border-border-default bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-text-metadata">
+                        Demo Log
                       </span>
                     </div>
 
-                    {pendingApprovals.length === 0 ? (
+                    {recentActivity.length === 0 ? (
                       <div className="p-4 text-xs text-text-secondary">
-                        No pending approvals in the local mock queue.
+                        No recorded close activity for {snapshot.periodDisplayName}.
                       </div>
                     ) : (
                       <ul className="divide-y divide-border-default">
-                        {pendingApprovals.map((approval) => (
-                          <li key={approval.id}>
+                        {recentActivity.slice(0, 3).map((event) => (
+                          <li key={event.id}>
                             <button
                               type="button"
                               onClick={() => {
-                                closeNotifications(false);
-                                navigate("/approvals");
+                                closeActivity(false);
+                                navigate("/activity");
                               }}
                               className="flex w-full flex-col gap-1 px-3.5 py-2.5 text-left transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
                             >
                               <div className="flex w-full items-center justify-between gap-2 font-mono text-[10px]">
-                                <span className="font-semibold text-accent-sage">
-                                  {approval.id} · {approval.taskId}
+                                <span className="font-semibold text-brand-forest">
+                                  {event.categoryLabel}
                                 </span>
                                 <span className="text-text-metadata">
-                                  {approval.submittedAtLabel}
+                                  {event.timestampLabel}
                                 </span>
                               </div>
-                              <p className="text-xs font-medium leading-snug text-text-primary">
-                                {approval.requestedAction}
+                              <p className="text-xs leading-snug text-text-primary">
+                                {event.description}
                               </p>
-                              <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-text-metadata">
-                                <span>{approval.categoryLabel}</span>
-                                <span className="text-warning">
-                                  {approval.riskSummary}
-                                </span>
-                              </div>
                             </button>
                           </li>
                         ))}
                       </ul>
                     )}
 
-                    <div className="border-t border-border-default bg-surface-2/60 px-3.5 py-2">
+                    <div className="flex items-center justify-between gap-2 border-t border-border-default bg-surface-2/60 px-3.5 py-2">
                       <Link
-                        to="/approvals"
-                        onClick={() => closeNotifications(false)}
-                        className="inline-flex min-h-[28px] items-center gap-1 rounded-[var(--radius-badge)] font-mono text-[11px] font-medium text-accent-sage hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                        to="/activity"
+                        onClick={() => closeActivity(false)}
+                        className="inline-flex min-h-[28px] items-center gap-1 rounded-[var(--radius-badge)] font-mono text-[11px] font-medium text-brand-forest hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                       >
-                        <span>Open Approvals Queue</span>
+                        <span>Full Activity &amp; Audit</span>
                         <span aria-hidden="true">→</span>
                       </Link>
+                      {pendingReviewsCount > 0 && (
+                        <Link
+                          to="/reviews"
+                          onClick={() => closeActivity(false)}
+                          className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] font-mono text-[11px] font-medium text-warning hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                        >
+                          {pendingReviewsCount} to review
+                        </Link>
+                      )}
                     </div>
                   </motion.div>
                 )}
               </AnimatePresence>
             </div>
 
-            {/* Prominent Global Action: + Delegate task */}
+            {/* Primary Global Action: Upload Bills */}
             <Link
-              to="/workspace"
-              aria-current={isDelegateActive ? "page" : undefined}
-              className={`hidden h-8 items-center gap-1.5 rounded-[6px] border px-3 text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:inline-flex ${
-                isDelegateActive
+              to="/documents"
+              aria-current={isUploadActive ? "page" : undefined}
+              className={`hidden h-8 items-center gap-1.5 rounded-[var(--radius-control)] border px-3 text-xs font-medium shadow-[var(--shadow-control)] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:inline-flex ${
+                isUploadActive
                   ? "border-accent-sage-hover bg-accent-sage-hover text-on-accent"
-                  : "border-accent-sage bg-accent-sage text-on-accent hover:bg-accent-sage-hover"
+                  : "border-accent-sage bg-accent-sage text-on-accent hover:border-accent-sage-hover hover:bg-accent-sage-hover"
               }`}
             >
               <svg
                 aria-hidden="true"
-                className="h-3 w-3 shrink-0"
+                className="h-3.5 w-3.5 shrink-0"
                 viewBox="0 0 16 16"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.75"
               >
-                <path d="M8 3v10M3 8h10" />
+                <path d="M8 10.5V3" />
+                <path d="M5 5.8L8 2.8l3 3" />
+                <path d="M2.5 11.5v1.2A1.3 1.3 0 003.8 14h8.4a1.3 1.3 0 001.3-1.3v-1.2" />
               </svg>
-              <span>Delegate task</span>
+              <span>Upload Bills</span>
             </Link>
 
-            {/* Account Menu (Honest Pre-Auth State) */}
+            {/* User Profile & Settings Menu */}
             <div ref={accountRef} className="relative">
               <button
                 ref={accountButtonRef}
                 type="button"
-                aria-label="Account menu — Session Pending"
+                aria-label="Account, business profile, and settings menu"
                 aria-haspopup="menu"
                 aria-expanded={isAccountOpen}
                 onClick={() => {
-                  setIsNotificationsOpen(false);
+                  setIsActivityOpen(false);
                   setIsMobileNavOpen(false);
                   setIsAccountOpen((prev) => !prev);
                 }}
-                className={`inline-flex h-8 items-center gap-2 rounded-[var(--radius-control)] border px-2 text-xs shadow-[var(--shadow-control)] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring ${
+                className={`inline-flex h-9 items-center gap-2 rounded-[var(--radius-control)] border px-2 text-xs shadow-[var(--shadow-control)] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:h-8 ${
                   isAccountOpen
                     ? "border-border-interactive bg-surface-hover text-text-primary"
                     : "border-border-default bg-surface-1 text-text-secondary hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary"
@@ -446,12 +444,12 @@ export function Topbar({
               >
                 <span
                   aria-hidden="true"
-                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border-interactive bg-surface-elevated font-mono text-[10px] text-text-secondary"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-section-sage-border bg-section-sage font-mono text-[10px] font-semibold text-brand-forest"
                 >
-                  --
+                  AS
                 </span>
-                <span className="hidden text-xs font-medium text-text-primary lg:inline">
-                  Session Pending
+                <span className="hidden max-w-[120px] truncate text-xs font-medium text-text-primary md:inline">
+                  Demo Owner
                 </span>
                 <svg
                   aria-hidden="true"
@@ -491,14 +489,14 @@ export function Topbar({
                       duration: menuDuration,
                       ease: ARCHITECTURAL_EASE,
                     }}
-                    className="absolute top-full right-0 z-50 mt-2 w-60 origin-top-right rounded-[var(--radius-panel)] border border-border-interactive bg-surface-overlay py-1 text-text-primary shadow-[var(--shadow-overlay)]"
+                    className="absolute top-full right-0 z-50 mt-2 w-64 origin-top-right rounded-[var(--radius-panel)] border border-border-interactive bg-surface-overlay py-1 text-text-primary shadow-[var(--shadow-overlay)]"
                   >
                     <div className="border-b border-border-default px-3.5 py-2.5">
-                      <p className="text-xs font-semibold text-text-primary">
-                        Session Pending
+                      <p className="truncate text-xs font-semibold text-text-primary">
+                        {businessProfile.organizationName}
                       </p>
                       <p className="mt-0.5 font-mono text-[10px] text-text-metadata">
-                        Auth not connected · Supabase pending
+                        Demo Shell · Auth not connected yet
                       </p>
                     </div>
 
@@ -540,7 +538,7 @@ export function Topbar({
         </div>
       </header>
 
-      {/* Mobile Navigation Drawer / Popover (< 768px) */}
+      {/* Mobile & Tablet Navigation Drawer (< 1024px) */}
       <AnimatePresence>
         {isMobileNavOpen && (
           <motion.div
@@ -549,7 +547,7 @@ export function Topbar({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: drawerDuration, ease: ARCHITECTURAL_EASE }}
-            className="fixed inset-0 z-50 md:hidden"
+            className="fixed inset-0 z-50 lg:hidden"
           >
             <motion.div
               aria-hidden="true"
@@ -582,128 +580,118 @@ export function Topbar({
                 duration: drawerDuration,
                 ease: ARCHITECTURAL_EASE,
               }}
-              className="relative z-10 flex max-h-[85vh] flex-col border-b border-border-interactive bg-surface-overlay text-text-primary shadow-[var(--shadow-overlay)] focus:outline-none"
+              className="relative z-10 flex max-h-[88vh] flex-col border-b border-border-interactive bg-surface-overlay text-text-primary shadow-[var(--shadow-overlay)] focus:outline-none"
             >
-            <div className="flex h-14 items-center justify-between border-b border-border-default px-4">
-              <Link
-                to="/app"
-                onClick={() => closeMobileNav(false)}
-                aria-label="RELAY Overview"
-                className="inline-flex items-center rounded-[4px] py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-              >
-                <RelayMark />
-              </Link>
-              <button
-                ref={mobileNavCloseRef}
-                type="button"
-                onClick={() => closeMobileNav(true)}
-                aria-label="Close workspace navigation menu"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] border border-border-default bg-surface-2 text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-              >
-                <svg
-                  aria-hidden="true"
-                  className="h-4 w-4"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
+              <div className="flex h-14 items-center justify-between border-b border-border-default px-4">
+                <Link
+                  to="/app"
+                  onClick={() => closeMobileNav(false)}
+                  aria-label="RELAY Overview"
+                  className="inline-flex items-center rounded-[4px] py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                 >
-                  <path d="M4 4l8 8M12 4l-8 8" />
-                </svg>
-              </button>
-            </div>
-
-            <div className="relay-subtle-scroll space-y-4 overflow-y-auto p-4">
-              <Link
-                to="/workspace"
-                aria-current={isDelegateActive ? "page" : undefined}
-                onClick={() => closeMobileNav(false)}
-                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-accent-sage bg-accent-sage text-sm font-medium text-on-accent hover:bg-accent-sage-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-on-accent"
-              >
-                <svg
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
+                  <RelayMark />
+                </Link>
+                <button
+                  ref={mobileNavCloseRef}
+                  type="button"
+                  onClick={() => closeMobileNav(true)}
+                  aria-label="Close workspace navigation menu"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--radius-control)] border border-border-default bg-surface-2 text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                 >
-                  <path d="M8 3v10M3 8h10" />
-                </svg>
-                <span>Delegate task</span>
-              </Link>
+                  <svg
+                    aria-hidden="true"
+                    className="h-4 w-4"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  >
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </div>
 
-              <div className="space-y-1">
-                <p className="px-2 pb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-text-metadata">
-                  Workspace
-                </p>
-                {PRIMARY_NAV_ITEMS.map((item) => {
-                  const isActive = isPrimaryNavActive(item, pathname);
-                  const isCurrentPage = isMobilePrimaryNavCurrent(
-                    item,
-                    pathname,
-                  );
-                  return (
+              <div className="relay-subtle-scroll space-y-4 overflow-y-auto p-4">
+                <BusinessIdentityBadge
+                  profile={businessProfile}
+                  variant="detailed"
+                />
+
+                <Link
+                  to="/documents"
+                  aria-current={isUploadActive ? "page" : undefined}
+                  onClick={() => closeMobileNav(false)}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-[var(--radius-control)] border border-accent-sage bg-accent-sage text-sm font-medium text-on-accent hover:bg-accent-sage-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                >
+                  <svg
+                    aria-hidden="true"
+                    className="h-4 w-4 shrink-0"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                  >
+                    <path d="M8 10.5V3" />
+                    <path d="M5 5.8L8 2.8l3 3" />
+                    <path d="M2.5 11.5v1.2A1.3 1.3 0 003.8 14h8.4a1.3 1.3 0 001.3-1.3v-1.2" />
+                  </svg>
+                  <span>Upload Bills</span>
+                </Link>
+
+                <div className="space-y-1">
+                  <p className="px-2 pb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-text-metadata">
+                    Firm Workspace
+                  </p>
+                  {PRIMARY_NAV_ITEMS.map((item) => {
+                    const isActive = isPrimaryNavActive(item, pathname);
+                    const isCurrentPage = isMobilePrimaryNavCurrent(
+                      item,
+                      pathname,
+                    );
+                    return (
+                      <NavLinkItem
+                        key={item.id}
+                        to={item.path}
+                        label={item.label}
+                        isActive={isActive}
+                        isCurrentPage={isCurrentPage}
+                        badgeCount={
+                          item.id === "reviews" ? pendingReviewsCount : undefined
+                        }
+                        variant="drawer"
+                        onClick={() => closeMobileNav(false)}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1 border-t border-border-default pt-3">
+                  <div className="flex items-center justify-between px-2 pb-1">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-text-metadata">
+                      Account &amp; Audit
+                    </span>
+                    <span className="font-mono text-[10px] text-text-metadata">
+                      Auth Pending
+                    </span>
+                  </div>
+                  {ACCOUNT_MENU_ITEMS.map((item) => (
                     <Link
                       key={item.id}
                       to={item.path}
-                      aria-current={isCurrentPage ? "page" : undefined}
+                      aria-current={pathname === item.path ? "page" : undefined}
                       onClick={() => closeMobileNav(false)}
-                      className={`flex min-h-[40px] items-center justify-between rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${
-                        isActive
-                          ? "border-accent-sage/35 bg-surface-2 font-medium text-accent-sage"
-                          : "border-transparent text-text-secondary hover:bg-surface-2 hover:text-text-primary"
-                      }`}
+                      className="flex min-h-[44px] items-center justify-between rounded-[var(--radius-control)] px-3 py-2 text-sm text-text-secondary hover:bg-surface-2 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
                     >
                       <span>{item.label}</span>
-                      {isActive && (
-                        <span className="font-mono text-[10px] uppercase text-accent-sage">
+                      {pathname === item.path && (
+                        <span className="font-mono text-[10px] uppercase text-brand-forest">
                           Active
                         </span>
                       )}
                     </Link>
-                  );
-                })}
-
-                <Link
-                  to="/approvals"
-                  aria-current={pathname === "/approvals" ? "page" : undefined}
-                  onClick={() => closeMobileNav(false)}
-                  className={`flex min-h-[40px] items-center justify-between rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${
-                    pathname === "/approvals"
-                      ? "border-accent-sage/35 bg-surface-2 font-medium text-accent-sage"
-                      : "border-transparent text-text-secondary hover:bg-surface-2 hover:text-text-primary"
-                  }`}
-                >
-                  <span>Approvals</span>
-                  <span className="rounded-[4px] border border-warning-border/40 bg-warning/10 px-1.5 py-0 font-mono text-[10px] text-warning tabular-nums">
-                    {pendingApprovals.length} pending
-                  </span>
-                </Link>
-              </div>
-
-              <div className="space-y-1 border-t border-border-default pt-3">
-                <div className="flex items-center justify-between px-2 pb-1">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-text-metadata">
-                    Account · Session Pending
-                  </span>
-                  <span className="font-mono text-[10px] text-text-metadata">
-                    Auth not connected
-                  </span>
+                  ))}
                 </div>
-                {ACCOUNT_MENU_ITEMS.map((item) => (
-                  <Link
-                    key={item.id}
-                    to={item.path}
-                    aria-current={pathname === item.path ? "page" : undefined}
-                    onClick={() => closeMobileNav(false)}
-                    className="flex min-h-[40px] items-center rounded-[var(--radius-control)] px-3 py-2 text-sm text-text-secondary hover:bg-surface-2 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
               </div>
-            </div>
             </motion.nav>
           </motion.div>
         )}

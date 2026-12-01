@@ -1,13 +1,14 @@
 import { Suspense, lazy } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router";
+import { SkeletonRows } from "./components/LoadingSkeleton";
 import { MotionPreferenceProvider } from "./context/MotionPreferenceContext";
 import { AppShell } from "./layouts/AppShell";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
-import { WorkspacePage } from "./pages/WorkspacePage";
+import { getAutoDiscoveredFeatureRoutes } from "./utils/featureRoutes";
 
 const TaskExecutionPage = lazy(() =>
   import("./pages/TaskExecutionPage").then((module) => ({
@@ -15,15 +16,15 @@ const TaskExecutionPage = lazy(() =>
   })),
 );
 
-const MyTasksPage = lazy(() =>
-  import("./pages/MyTasksPage").then((module) => ({
-    default: module.MyTasksPage,
+const DocumentsPage = lazy(() =>
+  import("./pages/DocumentsPage").then((module) => ({
+    default: module.DocumentsPage,
   })),
 );
 
-const ReportsPage = lazy(() =>
-  import("./pages/ReportsPage").then((module) => ({
-    default: module.ReportsPage,
+const MyTasksPage = lazy(() =>
+  import("./pages/MyTasksPage").then((module) => ({
+    default: module.MyTasksPage,
   })),
 );
 
@@ -36,12 +37,6 @@ const ReportDetailPage = lazy(() =>
 const ApprovalsPage = lazy(() =>
   import("./pages/ApprovalsPage").then((module) => ({
     default: module.ApprovalsPage,
-  })),
-);
-
-const TeamPage = lazy(() =>
-  import("./pages/TeamPage").then((module) => ({
-    default: module.TeamPage,
   })),
 );
 
@@ -72,12 +67,15 @@ const queryClient = new QueryClient({
   },
 });
 
+const autoDiscoveredFeatureRoutes = getAutoDiscoveredFeatureRoutes();
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <MotionPreferenceProvider>
         <BrowserRouter>
           <Routes>
+            {/* Public Marketing & Authentication Surfaces */}
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route
@@ -100,114 +98,87 @@ export function App() {
               }
             />
 
+            {/* Authenticated Business Operations Application Shell */}
             <Route element={<AppShell />}>
               <Route path="/app" element={<DashboardPage />} />
-              <Route path="/workspace" element={<WorkspacePage />} />
+
+              {/* Merge-safe feature routes (e.g., features/bookkeeping/) */}
+              {autoDiscoveredFeatureRoutes.map((featureRoute) => (
+                <Route
+                  key={featureRoute.path}
+                  path={featureRoute.path}
+                  element={featureRoute.element}
+                />
+              ))}
+
+              {/* Document Upload & Stage 2 Module Placeholders */}
               <Route
-                path="/tasks"
+                path="/documents"
                 element={
                   <Suspense
                     fallback={
-                      <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading task queue...
-                        </div>
+                      <div className="mx-auto w-full max-w-[1280px]">
+                        <SkeletonRows rows={4} label="Loading documents" />
                       </div>
                     }
                   >
-                    <MyTasksPage />
+                    <DocumentsPage />
                   </Suspense>
                 }
               />
               <Route
-                path="/tasks/:taskId"
+                path="/bookkeeping"
                 element={
-                  <Suspense
-                    fallback={
-                      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading execution workspace...
-                        </div>
-                      </div>
-                    }
-                  >
-                    <TaskExecutionPage />
-                  </Suspense>
+                  <PlaceholderPage
+                    title="Bookkeeping & Bank Reconciliation"
+                    description="Validated supplier/sales invoices, double-entry journal ledger, and bank transaction matching for Monthly Close."
+                    routePath="/bookkeeping"
+                    ownerNote="Phase 2 · Lead Feature Module (features/bookkeeping/)"
+                  />
+                }
+              />
+              <Route
+                path="/reviews"
+                element={
+                  <PlaceholderPage
+                    title="Review Queue"
+                    description="Human-in-the-loop confirmation queue for low-confidence bills, duplicate alerts, and unmatched debits >= ₹5,000."
+                    routePath="/reviews"
+                    ownerNote="Stage 2 · HITL Decision Flow"
+                  />
                 }
               />
               <Route
                 path="/reports"
                 element={
-                  <Suspense
-                    fallback={
-                      <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading reports registry...
-                        </div>
-                      </div>
-                    }
-                  >
-                    <ReportsPage />
-                  </Suspense>
+                  <PlaceholderPage
+                    title="Monthly Financial Reports"
+                    description="Monthly Profit & Loss statements and close summaries built from verified ledger entries."
+                    routePath="/reports"
+                    ownerNote="Stage 2 · P&L & Close Summary"
+                  />
                 }
               />
               <Route
-                path="/reports/:reportId"
+                path="/activity"
                 element={
-                  <Suspense
-                    fallback={
-                      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading research report...
-                        </div>
-                      </div>
-                    }
-                  >
-                    <ReportDetailPage />
-                  </Suspense>
+                  <PlaceholderPage
+                    title="Activity & Audit Trail"
+                    description="Live Monthly Close progress timeline (authenticated fetch SSE), immutable audit events, and simulated action records."
+                    routePath="/activity"
+                    ownerNote="Stage 2 · SSE Timeline & Audit Log"
+                  />
                 }
               />
-              <Route
-                path="/approvals"
-                element={
-                  <Suspense
-                    fallback={
-                      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading governance approvals queue...
-                        </div>
-                      </div>
-                    }
-                  >
-                    <ApprovalsPage />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/team"
-                element={
-                  <Suspense
-                    fallback={
-                      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading organization directory...
-                        </div>
-                      </div>
-                    }
-                  >
-                    <TeamPage />
-                  </Suspense>
-                }
-              />
+
+              {/* Account & Settings */}
               <Route
                 path="/profile"
                 element={
                   <Suspense
                     fallback={
-                      <div className="mx-auto flex w-full max-w-[820px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading personal profile...
-                        </div>
+                      <div className="mx-auto w-full max-w-[820px]">
+                        <SkeletonRows rows={3} label="Loading profile" />
                       </div>
                     }
                   >
@@ -220,10 +191,8 @@ export function App() {
                 element={
                   <Suspense
                     fallback={
-                      <div className="mx-auto flex w-full max-w-[820px] flex-col gap-3.5">
-                        <div className="h-24 rounded-[6px] border border-border-default bg-surface-1 p-4 font-mono text-xs text-text-metadata">
-                          Loading workspace settings...
-                        </div>
+                      <div className="mx-auto w-full max-w-[820px]">
+                        <SkeletonRows rows={3} label="Loading business settings" />
                       </div>
                     }
                   >
@@ -231,6 +200,65 @@ export function App() {
                   </Suspense>
                 }
               />
+
+              {/* Preserved Existing Sub-Routes */}
+              <Route
+                path="/tasks"
+                element={
+                  <Suspense
+                    fallback={
+                      <div className="mx-auto w-full max-w-[1280px]">
+                        <SkeletonRows rows={4} label="Loading activity list" />
+                      </div>
+                    }
+                  >
+                    <MyTasksPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/tasks/:taskId"
+                element={
+                  <Suspense
+                    fallback={
+                      <div className="mx-auto w-full max-w-[1440px]">
+                        <SkeletonRows rows={4} label="Loading task detail" />
+                      </div>
+                    }
+                  >
+                    <TaskExecutionPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/reports/:reportId"
+                element={
+                  <Suspense
+                    fallback={
+                      <div className="mx-auto w-full max-w-[1440px]">
+                        <SkeletonRows rows={4} label="Loading report detail" />
+                      </div>
+                    }
+                  >
+                    <ReportDetailPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/approvals"
+                element={
+                  <Suspense
+                    fallback={
+                      <div className="mx-auto w-full max-w-[1440px]">
+                        <SkeletonRows rows={4} label="Loading approvals queue" />
+                      </div>
+                    }
+                  >
+                    <ApprovalsPage />
+                  </Suspense>
+                }
+              />
+
               <Route
                 path="*"
                 element={

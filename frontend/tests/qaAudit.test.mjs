@@ -153,8 +153,10 @@ test("All App.tsx routes render cleanly without runtime errors and preserve sema
     "/app",
     React.createElement(DashboardPage),
   );
-  assert.match(dashboardHtml, /What should we get moving\?/);
-  assert.match(dashboardHtml, /for="command-brief-input"/);
+  assert.match(dashboardHtml, /November 2026 Financial Overview/);
+  assert.match(dashboardHtml, /Monthly Close Status/);
+  assert.match(dashboardHtml, /₹14,82,500\.00/);
+  assert.match(dashboardHtml, /Demonstration Fixture/);
 
   const workspaceHtml = renderRoute(
     "/workspace",
@@ -181,8 +183,8 @@ test("All App.tsx routes render cleanly without runtime errors and preserve sema
   assert.match(teamHtml, /<h1[^>]*>Workforce<\/h1>/);
   assert.match(teamHtml, /focus:ring-focus-ring\/15/);
 
-  const workforceFallbackHtml = renderRoute(
-    "/workforce",
+  const documentsFallbackHtml = renderRoute(
+    "/app/documents",
     "*",
     React.createElement(PlaceholderPage, {
       title: "Page Not Found",
@@ -190,9 +192,9 @@ test("All App.tsx routes render cleanly without runtime errors and preserve sema
       routePath: "*",
     }),
   );
-  assert.match(workforceFallbackHtml, /\/workforce/);
-  assert.match(workforceFallbackHtml, /href="\/team"/);
-  assert.match(workforceFallbackHtml, /Open Workforce \(\/team\)/);
+  assert.match(documentsFallbackHtml, /\/app\/documents/);
+  assert.match(documentsFallbackHtml, /href="\/documents"/);
+  assert.match(documentsFallbackHtml, /Open Documents \(\/documents\)/);
 });
 
 test("MyTasksPage formats active filter summaries honestly and avoids 'All Workflows' empty-state fallback", () => {
@@ -246,13 +248,12 @@ test("Topbar mobile triggers, Team invite form a11y, and shared focus-trap dialo
       ),
     ),
   );
-  assert.match(topbarHtml, /aria-label="Toggle workspace navigation menu"[^>]*h-9 w-9/);
+  assert.match(topbarHtml, /aria-label="Toggle workspace navigation menu"[^>]*h-10 w-10/);
 
   const topbarSource = fs.readFileSync(
     path.join(SRC_DIR, "components/Topbar.tsx"),
     "utf8",
   );
-  assert.match(topbarSource, /flex min-h-\[40px\] items-center justify-between/);
   assert.match(topbarSource, /focus-visible:outline-offset-\[-2px\]/);
 
   const teamSource = fs.readFileSync(

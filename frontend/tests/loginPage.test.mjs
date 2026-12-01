@@ -106,9 +106,17 @@ test("LoginPage.tsx uses Warm Ivory + Silk backdrop, editorial copy, real valida
     "LoginPage must reuse SilkHeroCanvas with backdrop variant behind foreground",
   );
   assert.ok(
-    loginSource.includes("Welcome back.") &&
-      loginSource.includes("Your intelligent workforce is ready when you are."),
-    "LoginPage must include approved editorial heading and supporting copy",
+    loginSource.includes("Your Business Workspace") &&
+      loginSource.includes("Your business operations, in one place.") &&
+      loginSource.includes("Secure access to your RELAY workspace."),
+    "LoginPage must include approved SMB workspace heading, supporting copy, and footer",
+  );
+  assert.equal(
+    /Enterprise Workspace|intelligent workforce|Authorized enterprise access only/i.test(
+      loginSource,
+    ),
+    false,
+    "LoginPage must not retain removed legacy workforce or enterprise copy",
   );
   assert.ok(
     loginSource.includes('to="/"') &&

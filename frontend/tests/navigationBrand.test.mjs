@@ -159,7 +159,7 @@ test("Topbar renders unified RelayMark linking to /app (never /) and marks only 
   assert.ok(overviewNavAnchor, "Expected Overview primary nav anchor");
   assert.match(overviewNavAnchor, /aria-current="page"/);
 
-  for (const inactiveHref of ["/team", "/tasks", "/reports"]) {
+  for (const inactiveHref of ["/documents", "/bookkeeping", "/reviews", "/reports"]) {
     const anchor = findAnchor(overviewHtml, inactiveHref);
     assert.ok(anchor, `Expected nav anchor for ${inactiveHref}`);
     assert.doesNotMatch(
@@ -192,31 +192,39 @@ test("Topbar mobile drawer includes unified RelayMark and exclusive aria-current
     "Topbar must reuse RelayMark in both desktop header and mobile drawer without duplicating SVG markup",
   );
 
-  // Mobile links bind aria-current explicitly and conditionally
+  // Mobile links reuse NavLinkItem with explicit aria-current binding
   assert.ok(
-    mobileDrawerSource.includes(
-      'isMobilePrimaryNavCurrent(\n                    item,\n                    pathname,',
-    ) || mobileDrawerSource.includes("isMobilePrimaryNavCurrent("),
+    mobileDrawerSource.includes("isMobilePrimaryNavCurrent("),
   );
   assert.ok(
-    mobileDrawerSource.includes("aria-current={isCurrentPage ? \"page\" : undefined}"),
-    "Mobile PRIMARY_NAV_ITEMS links must expose aria-current='page' when active",
+    mobileDrawerSource.includes("<NavLinkItem") &&
+      mobileDrawerSource.includes('variant="drawer"') &&
+      mobileDrawerSource.includes("isCurrentPage={isCurrentPage}"),
+    "Mobile PRIMARY_NAV_ITEMS links must reuse NavLinkItem with isCurrentPage",
+  );
+  assert.ok(
+    mobileDrawerSource.includes('to="/documents"') &&
+      mobileDrawerSource.includes("Upload Bills"),
+    "Mobile drawer must include Upload Bills primary CTA",
   );
   assert.ok(
     mobileDrawerSource.includes(
-      'to="/approvals"\n                  aria-current={pathname === "/approvals" ? "page" : undefined}',
-    ),
-    "Mobile Approvals link must expose aria-current='page' on /approvals",
-  );
-  assert.ok(
-    mobileDrawerSource.includes(
-      'to={item.path}\n                    aria-current={pathname === item.path ? "page" : undefined}',
+      'aria-current={pathname === item.path ? "page" : undefined}',
     ),
     "Mobile ACCOUNT_MENU_ITEMS links must expose aria-current='page' on active route",
   );
 
-  // Predicate truth table across all routes: exactly one matching active state, inactive = false
-  for (const pathname of ["/app", "/team", "/tasks", "/tasks/RLY-104", "/reports", "/reports/RLY-104", "/approvals"]) {
+  // Predicate truth table across Stage 1 routes: exactly one matching active state, inactive = false
+  for (const pathname of [
+    "/app",
+    "/documents",
+    "/bookkeeping",
+    "/reviews",
+    "/approvals",
+    "/reports",
+    "/reports/2026-11",
+    "/activity",
+  ]) {
     const activeDesktop = PRIMARY_NAV_ITEMS.filter((item) =>
       isPrimaryNavActive(item, pathname),
     ).map((i) => i.id);
@@ -227,17 +235,20 @@ test("Topbar mobile drawer includes unified RelayMark and exclusive aria-current
     if (pathname === "/app") {
       assert.deepEqual(activeDesktop, ["overview"]);
       assert.deepEqual(activeMobileCurrent, ["overview"]);
-    } else if (pathname === "/team") {
-      assert.deepEqual(activeDesktop, ["workforce"]);
-      assert.deepEqual(activeMobileCurrent, ["workforce"]);
-    } else if (pathname.startsWith("/tasks")) {
-      assert.deepEqual(activeDesktop, ["activity"]);
-      assert.deepEqual(activeMobileCurrent, ["activity"]);
+    } else if (pathname === "/documents") {
+      assert.deepEqual(activeDesktop, ["documents"]);
+      assert.deepEqual(activeMobileCurrent, ["documents"]);
+    } else if (pathname === "/bookkeeping") {
+      assert.deepEqual(activeDesktop, ["bookkeeping"]);
+      assert.deepEqual(activeMobileCurrent, ["bookkeeping"]);
+    } else if (pathname === "/reviews" || pathname === "/approvals") {
+      assert.deepEqual(activeDesktop, ["reviews"]);
+      assert.deepEqual(activeMobileCurrent, ["reviews"]);
     } else if (pathname.startsWith("/reports")) {
       assert.deepEqual(activeDesktop, ["reports"]);
       assert.deepEqual(activeMobileCurrent, ["reports"]);
-    } else if (pathname === "/approvals") {
-      assert.deepEqual(activeDesktop, ["activity"]);
+    } else if (pathname === "/activity") {
+      assert.deepEqual(activeDesktop, []);
       assert.deepEqual(activeMobileCurrent, []);
     }
   }
@@ -249,28 +260,26 @@ test("Topbar mobile drawer includes unified RelayMark and exclusive aria-current
   );
 });
 
-test("ContextualBar adds aria-current='page' strictly to active Profile/Settings links", () => {
-  const profileHtml = renderWithAppProviders(
-    "/profile",
+test("ContextualBar renders business identity, accounting period selector, and Audit Log link on authenticated routes only", () => {
+  const appBarHtml = renderWithAppProviders(
+    "/app",
     React.createElement(ContextualBar),
   );
-  const profileOnProfile = findAnchor(profileHtml, "/profile");
-  const settingsOnProfile = findAnchor(profileHtml, "/settings");
-  const teamOnProfile = findAnchor(profileHtml, "/team");
-  assert.ok(profileOnProfile && settingsOnProfile && teamOnProfile);
-  assert.match(profileOnProfile, /aria-current="page"/);
-  assert.doesNotMatch(settingsOnProfile, /aria-current="page"/);
-  assert.doesNotMatch(teamOnProfile, /aria-current="page"/);
+  assert.match(appBarHtml, /Aarav Industrial Supplies Pvt\. Ltd\./);
+  assert.match(appBarHtml, /GSTIN 29AABCA4812D1Z9/);
+  assert.match(appBarHtml, /id="shell-accounting-period-trigger"/);
+  assert.match(appBarHtml, /Nov 2026 \(2026-11\)/);
+  assert.ok(findAnchor(appBarHtml, "/activity"));
 
-  const settingsHtml = renderWithAppProviders(
-    "/settings",
+  const publicLandingBar = renderWithAppProviders(
+    "/",
     React.createElement(ContextualBar),
   );
-  const profileOnSettings = findAnchor(settingsHtml, "/profile");
-  const settingsOnSettings = findAnchor(settingsHtml, "/settings");
-  const teamOnSettings = findAnchor(settingsHtml, "/team");
-  assert.ok(profileOnSettings && settingsOnSettings && teamOnSettings);
-  assert.match(settingsOnSettings, /aria-current="page"/);
-  assert.doesNotMatch(profileOnSettings, /aria-current="page"/);
-  assert.doesNotMatch(teamOnSettings, /aria-current="page"/);
+  assert.equal(publicLandingBar, "");
+
+  const loginBar = renderWithAppProviders(
+    "/login",
+    React.createElement(ContextualBar),
+  );
+  assert.equal(loginBar, "");
 });

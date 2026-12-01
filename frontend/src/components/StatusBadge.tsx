@@ -13,7 +13,9 @@ export type BadgeTone =
   | "neutral"
   | "info"
   | "cyan"
+  | "success"
   | "emerald"
+  | "warning"
   | "amber"
   | "danger"
   | "forest"
@@ -48,7 +50,9 @@ const toneClasses: Record<BadgeTone, string> = {
   cyan: "bg-info/10 text-info border-info/40",
   forest: "bg-section-sage/85 text-brand-forest border-section-sage-border",
   input: "bg-section-ochre/85 text-text-primary border-info/45",
+  success: "bg-success/10 text-success border-success/40",
   emerald: "bg-success/10 text-success border-success/40",
+  warning: "bg-section-clay/75 text-warning border-warning-border/50",
   amber: "bg-section-clay/75 text-warning border-warning-border/50",
   danger: "bg-danger/10 text-danger border-danger/45",
   cancelled:
@@ -62,7 +66,9 @@ const dotClasses: Record<BadgeTone, string> = {
   cyan: "bg-info",
   forest: "bg-brand-forest",
   input: "bg-info",
+  success: "bg-success",
   emerald: "bg-success",
+  warning: "bg-warning",
   amber: "bg-warning",
   danger: "bg-danger",
   cancelled: "bg-text-disabled",

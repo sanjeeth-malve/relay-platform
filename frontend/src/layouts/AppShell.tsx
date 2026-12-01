@@ -9,6 +9,7 @@ import { Outlet, useLocation } from "react-router";
 import { CommandPalette } from "../components/CommandPalette";
 import { ContextualBar } from "../components/ContextualBar";
 import { Topbar } from "../components/Topbar";
+import { WorkspaceShellProvider } from "../context/WorkspaceShellContext";
 
 export function AppShell() {
   const { pathname } = useLocation();
@@ -68,7 +69,8 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, []);
 
-  const isFixedSplitRoute = pathname === "/approvals";
+  const isFixedSplitRoute =
+    pathname === "/approvals" || pathname === "/reviews";
   const stickyMetricsStyle = {
     "--relay-topbar-height": `${topbarHeight}px`,
     "--relay-contextbar-height": `${contextBarHeight}px`,
@@ -76,37 +78,39 @@ export function AppShell() {
   } as CSSProperties;
 
   return (
-    <div
-      style={stickyMetricsStyle}
-      className={`flex min-h-screen w-full flex-col overflow-x-clip bg-canvas text-text-primary ${
-        isFixedSplitRoute ? "lg:h-screen lg:overflow-hidden" : ""
-      }`}
-    >
-      <Topbar
-        headerRef={topbarRef}
-        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-        commandButtonRef={commandButtonRef}
-      />
-
-      <ContextualBar
-        navRef={contextBarRef}
-        stickyTopOffsetPx={topbarHeight}
-        anchorOffsetPx={topbarHeight + contextBarHeight + 16}
-      />
-
-      <main
-        className={`min-w-0 flex-1 overflow-x-clip px-4 py-5 sm:px-6 lg:px-8 lg:py-6 ${
-          isFixedSplitRoute ? "min-h-0 lg:overflow-y-auto" : ""
+    <WorkspaceShellProvider>
+      <div
+        style={stickyMetricsStyle}
+        className={`flex min-h-screen w-full flex-col overflow-x-clip bg-canvas text-text-primary ${
+          isFixedSplitRoute ? "lg:h-screen lg:overflow-hidden" : ""
         }`}
       >
-        <Outlet />
-      </main>
+        <Topbar
+          headerRef={topbarRef}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          commandButtonRef={commandButtonRef}
+        />
 
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        restoreFocusRef={commandButtonRef}
-      />
-    </div>
+        <ContextualBar
+          navRef={contextBarRef}
+          stickyTopOffsetPx={topbarHeight}
+          anchorOffsetPx={topbarHeight + contextBarHeight + 16}
+        />
+
+        <main
+          className={`min-w-0 flex-1 overflow-x-clip px-4 py-5 sm:px-6 lg:px-8 lg:py-6 ${
+            isFixedSplitRoute ? "min-h-0 lg:overflow-y-auto" : ""
+          }`}
+        >
+          <Outlet />
+        </main>
+
+        <CommandPalette
+          isOpen={isCommandPaletteOpen}
+          onClose={() => setIsCommandPaletteOpen(false)}
+          restoreFocusRef={commandButtonRef}
+        />
+      </div>
+    </WorkspaceShellProvider>
   );
 }
