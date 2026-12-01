@@ -121,8 +121,7 @@ async def execute_task(
     task_type: TaskType,
     message: str | None,
     document_ids: list[UUID],
-) -> None:
-    ...
+) -> None: ...
 ```
 
 ### 2. Shared Agent Runner (Supervisor -> Shared Agent Runtime)
@@ -131,8 +130,7 @@ async def run_agent(
     agent_spec: AgentSpec,
     task_input: dict[str, Any],
     execution_context: ExecutionContext,
-) -> AgentResult:
-    ...
+) -> AgentResult: ...
 ```
 
 ### 3. Centralized Tool Execution (Agent Runtime -> Tool Executor)
@@ -141,8 +139,7 @@ async def execute_tool(
     tool_name: str,
     arguments: dict[str, Any],
     execution_context: ExecutionContext,
-) -> ToolResult:
-    ...
+) -> ToolResult: ...
 ```
 
 **Trusted `execution_context`:** Backend-constructed metadata containing `organization_id`, `user_id`, `role`, `task_id`, `agent_name`, and `allowed_tools`. Agents cannot forge `execution_context`, invoke tools outside `allowed_tools`, or bypass `consequential` approval gates.

@@ -5,7 +5,7 @@
 
 **RELAY** is an AI-run firm for small Indian businesses. Instead of selling yet another tool to accountants, lawyers, or recruiters, RELAY operates as the service firm itself: customers upload photos of invoices/bills and bank statements, autonomous agents execute the end-to-end work across bookkeeping, GST tax preparation, compliance tracking, insurance claims, hiring, and customer support, and humans step in only for judgment calls and consequential approvals through a unified review queue. Every step is audited.
 
-> **Repository Status:** Docs and skeleton only; no application code, database migrations, package dependencies, or CI workflows exist yet. Code directories currently contain `.gitkeep` placeholders.
+> **Repository Status:** Phase 0B backend scaffold complete (config, Pydantic schemas, auto-discovered typed stub routes, OpenAPI export, CLI tooling, and CI). No real database queries, agent runtime, LLM calls, SQL migrations, or frontend app code exist yet.
 
 ---
 
@@ -130,14 +130,47 @@ All nine agents run on a single shared agent runtime loop (Gemini function calli
 
 ---
 
-## Planned Local Setup (Placeholders)
+## Local Setup
 
-> **Current Status:** No runnable application code exists yet. Once Phase 1 scaffolding lands:
-
-1. **Prerequisites:** Python 3.11+, Node.js (LTS), Git, local Postgres or a personal Supabase project (each developer uses their own `DATABASE_URL`), and a verified Google GenAI API key.
-2. **Environment:** Copy `.env.example` to `.env` (never commit `.env`). For offline/local test development, set `AUTH_MODE=dev` and `LLM_MODE=fake`.
-3. **Backend & Worker (planned):** Create virtualenv, install dependencies, apply `supabase/migrations/*.sql` to your own dev DB, start FastAPI (`uvicorn backend.main:app`) and the task worker process.
-4. **Frontend (planned):** `cd frontend && npm install && npm run dev`, generating API types from `docs/contracts/openapi.json`.
+1. **Prerequisites:** Python 3.11+, Node.js (LTS, for later frontend setup), Git, a personal Postgres/Supabase DB (`DATABASE_URL`), and a Google GenAI API key.
+2. **Create virtual environment & install backend dependencies:**
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install --upgrade pip
+   pip install -e .
+   ```
+3. **Configure environment variables:**
+   ```bash
+   cp .env.example .env
+   ```
+   Edit `.env` locally (never commit `.env`). For offline development and tests, set `AUTH_MODE=dev` and `LLM_MODE=fake`.
+4. **Run the FastAPI server:**
+   ```bash
+   uvicorn backend.main:app --reload
+   ```
+5. **Run lint, formatting check, and tests (offline, no DB or real APIs):**
+   ```bash
+   ruff check .
+   ruff format --check .
+   pytest -q
+   ```
+6. **Export OpenAPI schema (`docs/contracts/openapi.json`):**
+   ```bash
+   python scripts/export_openapi.py
+   ```
+7. **Apply SQL migrations (when `supabase/migrations/*.sql` files exist):**
+   ```bash
+   python scripts/migrate.py --list
+   python scripts/migrate.py --dry-run
+   python scripts/migrate.py
+   ```
+8. **Create private Supabase Storage bucket & smoke-test Gemini:**
+   ```bash
+   python scripts/setup_storage.py
+   python scripts/check_gemini.py --list
+   python scripts/check_gemini.py
+   ```
 
 ---
 
