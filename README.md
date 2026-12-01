@@ -1,189 +1,152 @@
-# RELAY — Enterprise AI Workforce Platform
+# RELAY — *the full-stack AI firm*
 
-> **"Work moves. Results happen."**
+> **"Work moves. Results happen."**  
+> **Hackathon:** Homingo (Track: `agents` | Deadline: 6 days)
 
-RELAY is an Enterprise AI Workforce Platform where employees delegate structured business tasks through a unified, governed workspace. Rather than stopping at conversational replies, RELAY authenticates employees, resolves organization and role permissions, plans multi-step work, dispatches specialized AI workers through authorized tools, verifies evidence, and delivers completed business outputs with full execution history.
+**RELAY** is an AI-run firm for small Indian businesses. Instead of selling yet another tool to accountants, lawyers, or recruiters, RELAY operates as the service firm itself: customers upload photos of invoices/bills and bank statements, autonomous agents execute the end-to-end work across bookkeeping, GST tax preparation, compliance tracking, insurance claims, hiring, and customer support, and humans step in only for judgment calls and consequential approvals through a unified review queue. Every step is audited.
 
-> **Repository Status:** Planning & Initial Skeleton Stage.  
-> This repository currently contains the initial directory structure and shared architecture documentation. Application source code, database migrations, and package dependencies have not yet been initialized or installed.
-
----
-
-## Table of Contents
-
-- [Product Overview](#product-overview)
-- [Problem Statement](#problem-statement)
-- [Proposed Solution](#proposed-solution)
-- [Core Product Capabilities](#core-product-capabilities)
-- [Sales-First MVP: Sales Prospect Research](#sales-first-mvp-sales-prospect-research)
-- [Technology Stack](#technology-stack)
-- [High-Level Architecture](#high-level-architecture)
-- [Project Directory Structure](#project-directory-structure)
-- [Four-Member Team Overview](#four-member-team-overview)
-- [Development Workflow](#development-workflow)
-- [Local Setup Status & Instructions](#local-setup-status--instructions)
-- [Architecture Documentation](#architecture-documentation)
+> **Repository Status:** Docs and skeleton only; no application code, database migrations, package dependencies, or CI workflows exist yet. Code directories currently contain `.gitkeep` placeholders.
 
 ---
-
-## Product Overview
-
-**RELAY** (*From AI conversations to AI-powered business execution*) is designed as a multi-tenant enterprise platform that coordinates specialized AI workers to complete real business workflows under strict organizational governance. Employees submit high-level business requests in natural language, monitor live execution progress, review human-in-the-loop approvals where required, and receive structured, evidence-backed deliverables.
 
 ## Problem Statement
 
-Modern organizations increasingly experiment with AI chat interfaces, yet enterprise adoption stalls when teams try to turn ad-hoc prompts into repeatable business operations:
+> *"The full-stack AI firm. The obvious move is to sell AI tools to accountants, lawyers and recruiters. The bigger move is to become the firm. An agent-run company can deliver the service itself: bookkeeping, tax filing, compliance, insurance claims, hiring, customer support, with people only on the decisions that need judgment. These firms can price lower, deliver faster and serve customers no traditional firm would take. We want agents that do the whole job a service firm is paid for, not a step of it."*
 
-1. **Unstructured outputs:** Conversational responses often lack consistent formatting, verifiable citations, or clear separation between observed facts and AI-generated assessments.
-2. **Governance & security gaps:** Consumer chat tools do not natively enforce organization boundaries, role-based access control (RBAC), centralized tool authorization, or audit trails.
-3. **Fragmented execution:** Researching prospects, enriching company records, and synthesizing comparison reports still requires manual switching across multiple SaaS tools and spreadsheets.
-4. **Lack of operational visibility:** Teams cannot easily track task state, inspect intermediate worker steps, or resume interrupted workflows reliably.
+Small Indian businesses struggle with fragmented CA/compliance workflows, manual bill entry, GST reconciliation errors, missed statutory deadlines, slow claim handling, and costly hiring/support overhead. RELAY combines multimodal AI understanding with deterministic Indian accounting/tax rules and human-in-the-loop governance to deliver the complete firm service.
 
-## Proposed Solution
+---
 
-RELAY provides a single governed execution layer for enterprise AI workflows:
+## Core Design Principle (The Golden Rule)
 
-- **Authenticated Multi-Tenant Workspace:** Every request is tied to a verified user, organization membership, and role resolved by the backend.
-- **Supervisor-Orchestrated Multi-Agent Execution:** A central Supervisor and Planner decompose requests into a structured execution graph, dispatching task-scoped workers with least-privilege tool access.
-- **Centralized Tool Execution:** All external data fetches (e.g., company intelligence and web research) pass through a single backend-enforced Tool Executor.
-- **Evidence & Verification:** A dedicated Verification Engine validates outputs against collected evidence and separates verified facts from analytical assessments before final delivery.
-- **Live Observability:** Real-time Server-Sent Events (SSE) stream task progress to an interactive execution graph in the frontend.
+> **AI reads, understands, and writes; deterministic code does anything with an exact answer (tax math, validation, matching rules); humans decide judgment calls and approve consequential actions.**
 
-## Core Product Capabilities *(Planned)*
+---
 
-- **AI Workspace:** Conversational task submission paired with structured task tracking.
-- **Live Task Execution Graph:** Visual representation of planning, parallel/sequential worker execution, tool calls, and verification steps.
-- **Evidence-Backed Reports:** Structured deliverables with linked source evidence, documented scoring rubrics, and explicit information gaps.
-- **Human-in-the-Loop Approvals:** Governance queue for actions or checkpoints requiring manager or admin review.
-- **Multi-Tenant Access Control:** Organization isolation via Supabase Auth, backend RBAC, and PostgreSQL Row Level Security (RLS).
-- **Durable Execution & Checkpointing:** Persistent task state and PostgreSQL-backed LangGraph checkpointing.
+## Flagship & Supported Workflows
 
-## Sales-First MVP: Sales Prospect Research
+### Flagship Workflow: Monthly Close
+For one client business and a `"YYYY-MM"` period:
+1. Upload invoice/bill photos and bank statement (`documents` + Supabase Storage).
+2. **Intake** classifies documents and routes the task.
+3. **Bookkeeping** reads/extracts line items (Gemini Vision), validates GSTIN/totals, categorizes accounts, reconciles bank transactions, and posts balanced double-entry `ledger_entries` (pausing for human review on low confidence, duplicates, or unmatched debits >= INR 5,000).
+4. **Verifier** performs an independent second check on ledger and source evidence.
+5. **Tax** reads verified data via `LedgerReader`, computes deterministic GST output tax, ITC eligibility, blocked credits, and prepares `GstReturnDraft`.
+6. Human reviewer approves the return package in the Review Queue before simulated GST filing (`simulated_actions`).
+7. **Compliance** updates the statutory obligation calendar and flags upcoming/overdue filings.
+8. Plain-language monthly summary is delivered to the client.
 
-To validate the platform end-to-end with high business value and bounded risk, RELAY's MVP focuses on a single flagship workflow: **Sales Prospect Research**.
+### Additional Firm Workflows
+- **Insurance Claim:** Policy + bill/incident intake -> coverage check -> claim package -> human approval before simulated insurer submission.
+- **Hiring Shortlist:** Role requirements + resumes -> structured evaluation -> ranked shortlist (automatic) -> human approval before any offer.
+- **Support Chat:** Customer inquiry -> grounded response from client records -> automatic escalation to human review for refunds, disputes, complaints, negative sentiment, or ungrounded answers.
 
-**Example Request:**
-> *"Find five promising software companies in India that could be potential customers for our enterprise software product. Research them and prepare a comparison report."*
+---
 
-**End-to-End MVP Flow:**
-1. Employee submits the request in the AI Workspace.
-2. Request Understanding Engine extracts target criteria, constraints, and deliverable expectations.
-3. Supervisor plans the workflow and creates subtasks.
-4. **Company Discovery Worker** queries Crustdata for candidate companies.
-5. **Company Enrichment Worker** enriches candidate profiles via Crustdata.
-6. **Web Research Worker** gathers recent news, product signals, and public context via Olostep.
-7. **Comparison Analyst** evaluates candidates using a documented prospect-fit rubric.
-8. **Verification Engine** validates claims against collected evidence and flags information gaps.
-9. **Report Generator** compiles the final structured report.
-10. Employee views, inspects evidence for, and exports the completed report.
+## The Nine Agents (One Shared Runtime)
 
-## Technology Stack *(Established / Proposed)*
+All nine agents run on a single shared agent runtime loop (Gemini function calling) inside a LangGraph `StateGraph` with Postgres checkpointing. Agents collaborate through the shared database case file and the Supervisor—never by chatting directly with one another.
 
-| Layer | Technologies | Status |
-| :--- | :--- | :--- |
-| **Frontend** | React, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query, Framer Motion, Spline, React Flow | Established (not yet initialized) |
-| **Backend** | Python, FastAPI, Pydantic, LangChain, LangGraph, Gemini API *(intended: Gemini 4 Hydrogen, pending API model ID & access verification)* | Established (not yet initialized) |
-| **Database & Auth** | Supabase PostgreSQL, Supabase Auth, PostgreSQL Row Level Security (RLS), PostgreSQL-backed LangGraph checkpointing | Established (schema proposed) |
-| **External Integrations** | Crustdata (company/people intelligence), Olostep (web search & scraping) | Established (contracts pending provider verification) |
-| **Observability** | LangSmith | Established |
-| **Hosting Targets** | Vercel (Frontend), Render (Backend), Supabase (DB/Auth/Storage) | Proposed |
+| Agent | Role |
+| :--- | :--- |
+| **Supervisor** | Plans work, routes subtasks, tracks case state, handles escalations |
+| **Intake** | Classifies uploaded documents, validates task context, routes to domain agents |
+| **Bookkeeping** | Uses tools for extraction, validation, categorization, reconciliation, and ledger posting |
+| **Tax** | Computes GST returns via `LedgerReader` and deterministic `backend/rules/gst/` |
+| **Compliance** | Tracks Indian statutory obligations, deadlines, alerts, and notice drafts |
+| **Insurance Claims** | Parses policies/claims, assembles claim packets, gates submissions for approval |
+| **Hiring** | Screens resumes, scores against criteria, produces shortlists, gates offers |
+| **Support** | Answers grounded client queries and escalates disputes/refunds/ungrounded cases |
+| **Verifier** | Independent second check of other agents' outputs against collected evidence |
+
+*Note: Extraction, categorization, and reconciliation are tools of the Bookkeeping agent, not separate agents. All tool calls pass through the single centralized Tool Executor.*
+
+---
 
 ## High-Level Architecture
 
 ```text
-+-------------------------------------------------------------------+
-|                        Frontend (React/Vite)                      |
-|   Login | Dashboard | AI Workspace | Task Execution (React Flow)  |
-|   My Tasks | Reports | Approvals | Team | Profile & Settings      |
-+---------------------------------+---------------------------------+
-                                  | HTTPS (REST /api/v1 + Auth SSE)
-                                  v
-+-------------------------------------------------------------------+
-|                   Backend Modular Monolith (FastAPI)              |
-|  API -> Auth & RBAC -> Task/Approval Services -> Tool Executor    |
-|                                  |                                |
-|          LangGraph Supervisor & Worker Runtime (Gemini)           |
-+----------------+---------------------------------+----------------+
-                 |                                 |
-                 v                                 v
-+---------------------------------+ +-------------------------------+
-|    Supabase (Postgres + RLS)    | |     External Integrations     |
-|  App Tables | Auth | Checkpoints| |  Crustdata API | Olostep API  |
-+---------------------------------+ +-------------------------------+
++-------------------------------------------------------------------------+
+|                   Frontend (React / TypeScript / Vite)                  |
+|   Client Upload & Portal | Live Task Timeline (SSE) | Review Queue      |
+|   Domain Workspaces (Bookkeeping, Tax, Compliance, Claims, Hiring,      |
+|   Support) | Simulated Actions Log                                      |
++------------------------------------+------------------------------------+
+                                     | HTTPS (/api/v1 REST + fetch SSE)
+                                     v
++-------------------------------------------------------------------------+
+|                Backend Modular Monolith (FastAPI + Worker)              |
+|   API Routes -> Supabase JWT Auth (or AUTH_MODE=dev) -> Task Queue      |
+|   Polling Worker (FOR UPDATE SKIP LOCKED) -> LangGraph StateGraph       |
+|   Shared Agent Runtime (Gemini SDK) <-> Centralized Tool Executor       |
+|   Deterministic Rules (backend/rules/) | LedgerReader Interface         |
++------------------+-----------------------------------+------------------+
+                   |                                   |
+                   v                                   v
++----------------------------------+ +------------------------------------+
+|       PostgreSQL (per dev)       | |      External / Simulated          |
+|  Shared Tables + Domain Tables   | |  Gemini API (GEMINI_MODEL*)        |
+|  LangGraph Checkpoints (separate)| |  Supabase Storage (documents)      |
+|  RLS on main client tables       | |  simulated_actions (no live filing)|
++----------------------------------+ +------------------------------------+
+                                       *Optional late: Crustdata, Olostep
 ```
 
-## Project Directory Structure
+---
 
-```text
-relay-platform/
-├── README.md
-├── AGENTS.md                       # Reserved for future AI coding agent instructions
-├── .gitignore
-├── .env.example
-├── docs/
-│   ├── MASTER_DEVELOPMENT_BLUEPRINT.md
-│   ├── API_INTEGRATION_CONTRACTS.md
-│   └── TEAM_TASKBOOK.md
-├── frontend/
-│   ├── public/
-│   └── src/
-│       ├── assets/
-│       ├── components/
-│       ├── context/
-│       ├── hooks/
-│       ├── layouts/
-│       ├── pages/
-│       ├── services/
-│       ├── types/
-│       └── utils/
-├── backend/
-│   ├── api/
-│   ├── auth/
-│   ├── core/
-│   ├── db/
-│   ├── agents/
-│   ├── workflows/
-│   ├── integrations/
-│   ├── schemas/
-│   ├── tools/
-│   └── main.py
-├── supabase/
-│   └── migrations/
-└── tests/
-    ├── evaluation/
-    ├── integrations/
-    ├── security/
-    └── workflows/
-```
+## Technology Stack
 
-## Four-Member Team Overview
-
-| Role | Branch | Primary Ownership |
+| Layer | Technologies | Status |
 | :--- | :--- | :--- |
-| **Member 1 — Frontend** | `feature/frontend` | React UI, design system, 9 primary screens, Spline 3D scenes, React Flow task graph, API/SSE consumption, frontend tests |
-| **Member 2 — Backend, DB & Security** | `feature/backend` | FastAPI modular monolith, Supabase schema & RLS migrations, JWT/RBAC, API endpoints, persistence, centralized Tool Executor, security tests |
-| **Member 3 — AI & Orchestration** | `feature/agents` | Gemini integration, LangChain/LangGraph `StateGraph`, Supervisor, Planner, Worker Factory, 5 Sales worker templates, Verification Engine, evaluation |
-| **Member 4 — Integrations & Testing** | `feature/integrations` | Olostep & Crustdata adapters, Pydantic tool schemas (with Member 3), credential handling (with Member 2), usage tracking, integration & evaluation tests |
+| **Frontend** | React, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query; OpenAPI-generated TS types (React Flow optional later upgrade; Spline out) | Planned |
+| **Backend** | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.x (`asyncpg`), LangGraph, `pytest`, `ruff` | Planned |
+| **LLM** | Official Google GenAI Python SDK (`GEMINI_MODEL` pending verification: must support image input and function calling); `LLM_MODE=fake\|real` | Pending verification |
+| **Database & Auth** | PostgreSQL (plain SQL in `supabase/migrations/`, no Alembic), Supabase Auth JWT + `AUTH_MODE=dev`, Supabase Storage, separate LangGraph checkpoints | Planned |
+| **Optional / Late** | LangSmith (observability), Crustdata, Olostep, n8n, Keploy | Optional / Late |
 
-## Development Workflow
+---
 
-- **Protected Branches:** `main` (stable releases) and `develop` (integration branch). Direct pushes to `main` or `develop` are prohibited.
-- **Feature Branches:** `feature/frontend`, `feature/backend`, `feature/agents`, `feature/integrations` submit Pull Requests into `develop`.
-- **Coordination:** Daily 15-minute syncs, GitHub Issues & Projects for task tracking, Discord for day-to-day communication, and strict adherence to shared architecture docs.
+## Team, Branch Model & 6-Day Plan
 
-## Local Setup Status & Instructions
+### Two-Person Team
+| Owner | Base Phase Scope | Domain Phase Scope |
+| :--- | :--- | :--- |
+| **Lead** | Docs, backend spine, shared contracts, Intake, Supervisor, Verifier | Bookkeeping (backend + domain UI) |
+| **Sanjeet** | Frontend shell, auth/layout, shared SSE timeline & review UI | Tax & Compliance (backend + frontend) |
+| *Unassigned until split checkpoint* | — | Insurance Claims, Hiring, Support |
 
-> **Current Status:** This repository is in its **initial structure and documentation phase**. No dependencies are installed, no virtual environments or `node_modules` exist, and neither `frontend/` nor `backend/` has been initialized yet.
+### Git Branching Model
+- **`main`** is protected (reviewed PRs only; no `develop` branch).
+- Short-lived task branches named `<owner>/<task>` (e.g., `lead/bookkeeping-extraction`, `sanjeet/tax-gst-engine`).
+- Remote legacy branches (`origin/develop`, `origin/feature/*`) will be retired after the Phase 0 docs PR is merged.
 
-Once framework initialization begins in subsequent tasks:
-1. **Prerequisites (planned):** Node.js (LTS), Python 3.11+, Git, a Supabase project, and API credentials for Gemini, Crustdata, Olostep, and LangSmith.
-2. **Environment Variables:** Copy `.env.example` to `.env` (once populated) and configure secrets outside source control.
-3. **Frontend & Backend Setup:** Initialization commands (`npm install`, Python virtual environment setup, Supabase migrations) will be added here as each module is scaffolded.
+### 6-Day Vertical-Slice Plan
+1. **Phase 0 (Setup & Pivot):** Align docs, rules, `.env.example`, verify `GEMINI_MODEL` access.
+2. **Phase 1 (Base Spine + Golden Slice):** Auth, Storage, DB spine, worker loop, Tool Executor, SSE, OpenAPI export, stub routes, frontend shell, and a working "hello" vertical slice. *(Split checkpoint follows.)*
+3. **Phase 2 (Bookkeeping Deep):** Invoice/bank ingestion, deterministic validation/matching, balanced ledger, Verifier check.
+4. **Phase 3 (Tax & Compliance):** `LedgerReader`-backed GST computation, approval-gated return package, compliance calendar.
+5. **Phase 4–6 (Claims, Hiring, Support):** Lighter vertical slices for remaining firm services.
+6. **Phase 7 (Integration & Demo):** End-to-end monthly close + multi-service local demo hardening.
 
-## Architecture Documentation
+---
 
-All technical decisions, contracts, and team responsibilities live in `docs/`:
+## Planned Local Setup (Placeholders)
 
-- [**Master Development Blueprint**](docs/MASTER_DEVELOPMENT_BLUEPRINT.md) — Product vision, MVP scope, user roles, tech stack, frontend/backend/database/agent/API architectures, security, task lifecycle, and deferred features.
-- [**API & Integration Contracts**](docs/API_INTEGRATION_CONTRACTS.md) — REST conventions, auth flow, task creation & SSE event contracts, internal agent interfaces, external tool contracts, error formats, and ownership boundaries.
-- [**Team Taskbook**](docs/TEAM_TASKBOOK.md) — Role assignments, ownership boundaries, Git workflow, collaboration practices, and phased development plan.
+> **Current Status:** No runnable application code exists yet. Once Phase 1 scaffolding lands:
+
+1. **Prerequisites:** Python 3.11+, Node.js (LTS), Git, local Postgres or a personal Supabase project (each developer uses their own `DATABASE_URL`), and a verified Google GenAI API key.
+2. **Environment:** Copy `.env.example` to `.env` (never commit `.env`). For offline/local test development, set `AUTH_MODE=dev` and `LLM_MODE=fake`.
+3. **Backend & Worker (planned):** Create virtualenv, install dependencies, apply `supabase/migrations/*.sql` to your own dev DB, start FastAPI (`uvicorn backend.main:app`) and the task worker process.
+4. **Frontend (planned):** `cd frontend && npm install && npm run dev`, generating API types from `docs/contracts/openapi.json`.
+
+---
+
+## Documentation Map
+
+- [**AGENTS.md**](AGENTS.md) — Mandatory coding rules, Golden Rule, merge-safety layout, auto-discovery, and workflow.
+- [**Decisions Log**](docs/DECISIONS.md) — Numbered technical decisions, tenancy, default approval thresholds, and open decisions.
+- [**Master Development Blueprint**](docs/MASTER_DEVELOPMENT_BLUEPRINT.md) — Full product, agent, database, frontend, security, and lifecycle spec.
+- [**API & Integration Contracts**](docs/API_INTEGRATION_CONTRACTS.md) — `/api/v1` REST conventions, task/SSE contracts, internal interfaces, and OpenAPI CI rules.
+- [**Data Contracts**](docs/DATA_CONTRACTS.md) — Shared Pydantic/DB data models (`Decimal`, INR, ISO dates, `"YYYY-MM"` periods) and `LedgerReader`.
+- [**Team Taskbook**](docs/TEAM_TASKBOOK.md) — Two-person ownership, 6-day phased plan, base-done criteria, and Git workflow.
+- [**Domain Contracts Index**](docs/contracts/README.md) — Per-domain API/data appendices and [`CHANGE_REQUESTS.md`](docs/contracts/CHANGE_REQUESTS.md).

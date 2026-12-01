@@ -45,3 +45,7 @@ htmlcov/
 *.lcov
 playwright-report/
 test-results/
+
+# Logs and local Supabase CLI state
+*.log
+.supabase/

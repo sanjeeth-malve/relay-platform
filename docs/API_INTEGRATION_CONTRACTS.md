@@ -1,174 +1,179 @@
 # RELAY — API & Integration Contracts
 
-> **Product:** RELAY — Enterprise AI Workforce Platform  
-> **Status:** Shared Technical Contract (Pre-Implementation). Endpoints, schemas, and tool names are **Proposed** and awaiting implementation validation unless marked **Established**.
+> **Product:** RELAY — *the full-stack AI firm*  
+> **Status:** Shared Technical Contract
 
-This document is the single source of truth for interfaces between the **Frontend**, **Backend**, **AI Agents**, and **External Integrations**.
+This document defines the shared HTTP/SSE conventions, core endpoints, internal agent/tool interfaces, and contract-change workflow across Frontend, Backend, and Agents. Domain-specific endpoints live in [`docs/contracts/<domain>.md`](contracts/README.md).
 
 ---
 
 ## A. API Conventions
 
 - **Base Prefix:** `/api/v1`
-- **Protocol & Format:** HTTP/REST with `application/json` request and response bodies (plus `text/event-stream` for SSE).
-- **HTTP Methods:**
-  - `GET` — Read resources (idempotent, no side effects)
-  - `POST` — Create resources or trigger state-changing actions
-  - `PATCH` — Partial resource updates
-- **Authentication Header:** `Authorization: Bearer <supabase_access_token>` on all protected endpoints.
-- **Validation:** All request and response payloads are validated using **Pydantic v2** schemas in FastAPI.
-- **Pagination:** *(Pending Validation)* Exact cursor/offset query parameters (`limit`, `offset`, or `cursor`) and envelope metadata will be finalized during backend API scaffolding.
-- **Idempotency:** `POST /api/v1/tasks` accepts an `idempotency_key` string to prevent duplicate task creation on network retries.
-- **Error Format:** All `4xx`/`5xx` errors return the standardized JSON error envelope defined in [Section G](#g-error-contract).
+- **Protocol & Format:** HTTP/REST with `application/json` (plus `text/event-stream` for SSE and `multipart/form-data` for document upload).
+- **HTTP Methods:** `GET` (idempotent reads), `POST` (create / state transitions), `PATCH` (partial updates).
+- **Authentication Header:** `Authorization: Bearer <supabase_access_token>` on all protected routes (in local `AUTH_MODE=dev`, backend injects the fixed dev profile when configured).
+- **Validation:** All payloads validated with **Pydantic v2**; frontend types generated from `docs/contracts/openapi.json`.
+- **Pagination:** Standard `limit` (default `50`, max `100`) and `offset` (default `0`) query parameters on list endpoints.
+- **Idempotency:** `POST /api/v1/tasks` accepts `idempotency_key` to prevent duplicate task creation on retries.
+- **Error Format:** All `4xx`/`5xx` errors return the JSON envelope in [Section G](#g-error-contract).
 
 ---
 
-## B. Authentication Contract
+## B. Authentication & Tenancy Contract
 
-1. **Client Sign-In:** The frontend authenticates users via **Supabase Auth** and obtains a short-lived Supabase JWT (`access_token`).
-2. **API Requests:** The frontend attaches `Authorization: Bearer <access_token>` to every `/api/v1/*` request.
-3. **Backend Verification:** The FastAPI `auth/` module verifies the JWT signature, expiration, and claims.
-4. **Identity & Organization Resolution:** The backend resolves `user_id`, active `organization_id`, and effective `roles`/`permissions` from `user_profiles`, `organization_memberships`, and RBAC tables.
-5. **Security Invariant:** Client-supplied `user_id` or `organization_id` values in request bodies or query parameters are **never trusted** for authorization or tenant scoping.
+1. **Client Sign-In:** Frontend authenticates via Supabase Auth (or local dev profile when `AUTH_MODE=dev`) and obtains a Bearer JWT.
+2. **Backend Verification:** FastAPI `auth/` verifies the JWT signature and claims.
+3. **Identity & Role Resolution:** Backend resolves `user_id`, `organization_id`, and `role` (`client | reviewer | admin`) from `user_profiles`.
+4. **Security Invariant:** Client-supplied `user_id` or `organization_id` in request bodies/query params is **never trusted** for authorization. `client` users are strictly scoped to their `organization_id`; `reviewer` and `admin` are firm staff with cross-organization access enforced in the backend.
 
 ---
 
-## C. Task Creation Contract *(Proposed)*
+## C. Shared Endpoints
 
-### `POST /api/v1/tasks`
+> **Stub-First Rule:** All shared endpoints below are implemented on Day 1 as typed FastAPI stubs returning fixture data (`data/fixtures/`) so the frontend is immediately unblocked, then backed by real DB queries incrementally.
 
+### Auth
+- `GET /api/v1/auth/me` — Returns `{ user_id, organization_id, role, client }`.
+
+### Documents
+- `POST /api/v1/documents` — Upload file(s) (`kind`: `invoice | bank_statement | policy | resume | other`) to Supabase Storage and persist `documents` row (`201 Created`).
+- `GET /api/v1/documents` — List documents (`limit`, `offset`, optional `kind`, `status`).
+- `GET /api/v1/documents/{id}` — Get document metadata and signed download URL.
+
+### Tasks
+- `POST /api/v1/tasks` — Create a firm task (`202 Accepted`).
+- `GET /api/v1/tasks` — List tasks (`limit`, `offset`, optional `type`, `status`).
+- `GET /api/v1/tasks/{id}` — Get task details, current status, and summary output.
+- `GET /api/v1/tasks/{id}/events` — Authenticated SSE stream of `task_events`.
+- `POST /api/v1/tasks/{id}/cancel` — Request cancellation (`409` if already terminal).
+
+#### `POST /api/v1/tasks` Contract
 **Request Body:**
 ```json
 {
-  "conversation_id": "conversation-uuid",
-  "message": "Find five promising software companies in India and prepare a prospect report.",
-  "attachments": [],
+  "type": "monthly_close",
+  "message": "Close November 2026 books and prepare GST return.",
+  "document_ids": ["uuid-1", "uuid-2"],
   "idempotency_key": "unique-request-key"
 }
 ```
+- **`type` enum:** `monthly_close | gst_return_prep | compliance_check | insurance_claim | hiring_shortlist | support_chat`
+- **`message`:** Optional string context/instructions.
+- **`document_ids`:** List of UUIDs referencing uploaded `documents` belonging to the caller's organization.
+- **`idempotency_key`:** Required string; duplicate submission returns the existing task.
 
 **Response (`202 Accepted`):**
 ```json
 {
   "task_id": "task-uuid",
-  "conversation_id": "conversation-uuid",
+  "type": "monthly_close",
   "status": "queued",
-  "created_at": "2026-11-26T12:00:00Z",
-  "message": "Your task has been submitted."
+  "created_at": "2026-12-01T10:00:00Z"
 }
 ```
 
-**Notes:**
-- `user_id` and `organization_id` are resolved exclusively by the backend from the verified JWT and active organization membership.
-- Submitting a duplicate `idempotency_key` within the same organization/user scope should return the existing task rather than spawning a duplicate execution.
+**Task Statuses (9):** `queued | planning | running | waiting_input | waiting_approval | verifying | completed | failed | cancelled`.
+
+### Reviews (Human-in-the-Loop Queue)
+- `GET /api/v1/reviews` — List review items (`limit`, `offset`, optional `status`, `task_id`).
+- `GET /api/v1/reviews/{id}` — Get review item details, evidence, and suggested action.
+- `POST /api/v1/reviews/{id}/decide` — Submit human decision (`approved | rejected | modified`, optional `decision` notes/edits); resumes paused task if all pending reviews are resolved.
+
+Domain-specific endpoints (e.g., `/api/v1/bookkeeping/*`, `/api/v1/tax/*`, `/api/v1/compliance/*`) are documented in `docs/contracts/<domain>.md`.
 
 ---
 
-## D. SSE Event Contracts *(Proposed)*
+## D. SSE Event Contracts (`GET /api/v1/tasks/{id}/events`)
 
-### Endpoint: `GET /api/v1/tasks/{id}/events`
-
-**Client Authentication Requirement:**
-- Native browser `EventSource` **cannot** attach arbitrary `Authorization` headers.
-- The frontend **must** use an authenticated `fetch`-based SSE client (or an appropriately designed secure session mechanism) to send `Authorization: Bearer <access_token>`.
+### Client Authentication & Reconnection
 - **Never** pass access tokens in URL query parameters.
+- The frontend **must** use an authenticated `fetch`-based SSE client sending `Authorization: Bearer <access_token>`.
+- Every emitted event is persisted in `task_events` with a monotonic/unique `event_id` (`id:` SSE field) and `created_at`.
+- On reconnect, the client sends `Last-Event-ID` to replay missed events and/or refetches `GET /api/v1/tasks/{id}`.
 
-### Proposed SSE Event Names
-- `task.status` — Top-level task status transitions (e.g., `queued` -> `planning` -> `running` -> `completed`).
-- `plan.created` — Supervisor/Planner generated the execution plan and subtasks.
-- `subtask.updated` — Subtask status or progress changed.
-- `worker.started` — A task-scoped worker instance began execution.
-- `worker.completed` — A worker instance finished and returned structured output.
-- `tool.started` — Tool Executor began an authorized tool call.
-- `tool.completed` — Tool Executor finished a tool call (success or handled error).
-- `approval.required` — Execution paused (`waiting_approval`) pending human review.
-- `verification.completed` — Verification Engine finished validating evidence and claims.
-- `report.ready` — Final report persisted and ready for viewing.
-- `task.failed` — Task terminated with an error.
-
-### Persistence & Reconnection
-- Every emitted event is persisted in `task_events` with a monotonic/unique `event_id` (`id:` field in SSE) and `created_at` timestamp.
-- On reconnect, the client may supply `Last-Event-ID` to replay missed events, and/or refetch `GET /api/v1/tasks/{id}` and `GET /api/v1/tasks/{id}/subtasks` to reconcile full state.
+### Standard SSE Event Names
+| Event | Meaning |
+| :--- | :--- |
+| `task.status` | Top-level task status transition (`queued` -> `planning` -> ... -> `completed`) |
+| `plan.created` | Supervisor generated the execution plan |
+| `agent.started` | An agent began execution (`agent_name`) |
+| `agent.completed` | An agent finished and returned `AgentResult` |
+| `agent.handoff` | Supervisor routed work to the next agent |
+| `tool.started` | Centralized Tool Executor began a tool call |
+| `tool.completed` | Tool Executor finished a tool call (success or handled error) |
+| `review.required` | Execution paused (`waiting_approval`); `review_item_id` created |
+| `review.resolved` | Reviewer/admin decided a `review_item` |
+| `verification.completed` | Verifier agent finished independent second check |
+| `output.ready` | Final structured outputs and/or `simulated_actions` persisted |
+| `task.failed` | Task terminated with an error |
 
 ---
 
-## E. Internal Agent Interfaces *(Proposed)*
+## E. Internal Agent & Tool Interfaces
 
-### 1. Task Execution Entrypoint (Backend -> LangGraph Workflow)
+### 1. Task Execution Entrypoint (Worker -> LangGraph Workflow)
 ```python
 async def execute_task(
-    task_id,
-    organization_id,
-    user_id,
-    request,
-    conversation_id
-):
+    task_id: UUID,
+    organization_id: UUID,
+    user_id: UUID,
+    task_type: TaskType,
+    message: str | None,
+    document_ids: list[UUID],
+) -> None:
     ...
 ```
 
-### 2. Worker Instantiation (Supervisor -> Worker Factory)
+### 2. Shared Agent Runner (Supervisor -> Shared Agent Runtime)
 ```python
-async def create_worker(
-    task_id,
-    template_name,
-    objective,
-    allowed_tools,
-    input_data
-):
+async def run_agent(
+    agent_spec: AgentSpec,
+    task_input: dict[str, Any],
+    execution_context: ExecutionContext,
+) -> AgentResult:
     ...
 ```
 
-### 3. Centralized Tool Execution (Worker Runtime -> Tool Executor)
+### 3. Centralized Tool Execution (Agent Runtime -> Tool Executor)
 ```python
 async def execute_tool(
-    tool_name,
-    arguments,
-    execution_context
-):
+    tool_name: str,
+    arguments: dict[str, Any],
+    execution_context: ExecutionContext,
+) -> ToolResult:
     ...
 ```
 
-**Trusted Execution Context:**
-- `execution_context` is **backend-generated, trusted metadata** containing `organization_id`, `user_id`, `task_id`, `worker_instance_id`, and `allowed_tools`.
-- Workers cannot forge `execution_context` or invoke tools outside `allowed_tools`.
+**Trusted `execution_context`:** Backend-constructed metadata containing `organization_id`, `user_id`, `role`, `task_id`, `agent_name`, and `allowed_tools`. Agents cannot forge `execution_context`, invoke tools outside `allowed_tools`, or bypass `consequential` approval gates.
 
-### 4. Proposed Structured Worker Output
+### 4. `AgentResult` Contract
 ```json
 {
-  "worker_name": "Company Discovery Worker",
+  "agent_name": "bookkeeping",
   "status": "completed",
-  "data": {
-    "companies": []
-  },
+  "data": {},
   "evidence": [],
-  "errors": []
+  "errors": [],
+  "confidence": 0.92,
+  "needs_review": false,
+  "review_reason": null
 }
 ```
 
 ---
 
-## F. External Integration Contracts *(Proposed Tool Names)*
+## F. External & Simulated Integration Policy
 
-External provider adapters live in `backend/integrations/` and are invoked exclusively by the centralized `Tool Executor` in `backend/tools/`.
-
-### Crustdata Proposed Tool Names
-- `crustdata_search_companies`
-- `crustdata_enrich_company`
-- `crustdata_search_people`
-- `crustdata_enrich_person`
-
-### Olostep Proposed Tool Names
-- `olostep_search_web`
-- `olostep_scrape_page`
-
-> **Pending Validation:** Provider-specific HTTP endpoint paths, exact request fields, response payload schemas, authentication header formats, and rate-limit/credit rules are **not** invented here and **require verification against current Crustdata and Olostep documentation and actual account access**.
+- **Core:** Gemini (`GEMINI_MODEL` via Google GenAI SDK) and Supabase Storage run exclusively from the backend. **No direct provider calls from the frontend.**
+- **Simulated Actions:** GST filing, insurer submission, email/WhatsApp notifications, and interview scheduling are recorded in `simulated_actions` (`backend/integrations/` mocks/simulators).
+- **Optional Helpers (Late):** `Crustdata` and `Olostep` adapters (if added after core flows) live in `backend/integrations/` and are invoked only via the centralized Tool Executor.
 
 ---
 
-## G. Error Contract *(Proposed)*
+## G. Error Contract
 
-All API error responses use a consistent JSON envelope:
-
+All `4xx`/`5xx` API errors return:
 ```json
 {
   "error": {
@@ -179,33 +184,25 @@ All API error responses use a consistent JSON envelope:
 }
 ```
 
-### Standard HTTP Status Codes
-
-| Status Code | Meaning | Typical Use Case |
+| Status | Meaning | Typical Use Case |
 | :--- | :--- | :--- |
-| `200` | OK | Successful `GET` or `PATCH` request |
-| `201` | Created | Resource created synchronously (e.g., conversation, message) |
-| `202` | Accepted | Asynchronous task accepted and queued (`POST /api/v1/tasks`) |
+| `200` | OK | Successful `GET` or `PATCH` |
+| `201` | Created | Document uploaded or resource created synchronously |
+| `202` | Accepted | Asynchronous task queued (`POST /api/v1/tasks`) |
 | `400` | Bad Request | Malformed request or invalid state transition |
-| `401` | Unauthorized | Missing, expired, or invalid Supabase JWT |
-| `403` | Forbidden | Authenticated user lacks required role/permission or organization access |
-| `404` | Not Found | Requested task, report, approval, or conversation does not exist (or is outside tenant scope) |
-| `409` | Conflict | Idempotency conflict or incompatible state transition |
-| `422` | Unprocessable Entity | Pydantic schema validation failure |
+| `401` | Unauthorized | Missing, expired, or invalid JWT |
+| `403` | Forbidden | Caller lacks required role (`client` vs `reviewer`/`admin`) or tenant access |
+| `404` | Not Found | Resource does not exist or is outside caller's organization |
+| `409` | Conflict | Idempotency conflict or invalid task/review transition |
+| `422` | Unprocessable Entity | Pydantic validation error |
 | `429` | Too Many Requests | Rate limit or quota exceeded |
 | `500` | Internal Server Error | Unexpected backend failure |
-| `502` | Bad Gateway | Upstream external provider (Gemini, Crustdata, Olostep) returned an invalid/failed response |
+| `502` | Bad Gateway | Upstream service (e.g., Gemini API, Supabase Storage, optional helper) failed |
 | `503` | Service Unavailable | Dependent service temporarily unavailable |
 
 ---
 
-## H. Integration and Ownership Boundaries *(Established)*
+## H. Contract-Change Process & CI OpenAPI-Diff Rule
 
-| Boundary | Primary Owner | Rules & Constraints |
-| :--- | :--- | :--- |
-| **Frontend API & SSE Consumption** | **Member 1** | Consumes `/api/v1/*` only. **No direct calls to Gemini, Crustdata, or Olostep from the frontend.** |
-| **API Routes & Centralized Tool Executor** | **Member 2** | Owns all FastAPI routes, JWT/RBAC enforcement, persistence, and the single `Tool Executor`. |
-| **Supervisor & Agent Orchestration** | **Member 3** | Owns LangGraph `StateGraph`, Supervisor, Planner, Worker Factory, Worker Templates, Verification, and Synthesis. |
-| **External Provider Adapters** | **Member 4** | Owns Crustdata and Olostep HTTP adapters in `backend/integrations/` and coordinates Pydantic tool schemas with Member 3. |
-
-- **No Duplicate Tool Executors:** Member 4 must implement pure provider adapters and must **not** independently implement another Tool Executor.
+1. **Contract Changes:** Never modify shared/locked schemas (`docs/API_INTEGRATION_CONTRACTS.md`, `docs/DATA_CONTRACTS.md`, `backend/schemas/shared/`) silently. Append a proposal to [`docs/contracts/CHANGE_REQUESTS.md`](contracts/CHANGE_REQUESTS.md) and wait for the other developer's approval.
+2. **OpenAPI Export & CI Diff Rule:** The backend exports `docs/contracts/openapi.json` via `scripts/export_openapi.py`. CI runs `export_openapi.py` and **fails if `docs/contracts/openapi.json` is stale** (differs from the committed file). The frontend generates TypeScript API types directly from `docs/contracts/openapi.json`.

@@ -1,357 +1,177 @@
 # RELAY — Master Development Blueprint
 
-> **Product:** RELAY — Enterprise AI Workforce Platform  
+> **Product:** RELAY — *the full-stack AI firm*  
 > **Tagline:** *"Work moves. Results happen."*  
-> **Status:** Architecture Specification (Pre-Implementation). Decisions in this document are labeled as **Established**, **Proposed**, or **Pending Validation**.
+> **Hackathon:** Homingo (`agents` track, 6-day build)
 
 ---
 
 ## A. Product Vision
 
-### Purpose
-**RELAY** is an enterprise AI workforce platform where employees delegate business tasks through a unified workspace. Rather than leaving users with unverified conversational text, RELAY authenticates employees, resolves their organization and permissions, interprets requests, plans multi-step work, routes subtasks to specialized AI workers, executes authorized tools, verifies results against collected evidence, and delivers completed business outputs with full execution history.
+### Purpose & Problem Statement
+> *"The full-stack AI firm. The obvious move is to sell AI tools to accountants, lawyers and recruiters. The bigger move is to become the firm. An agent-run company can deliver the service itself: bookkeeping, tax filing, compliance, insurance claims, hiring, customer support, with people only on the decisions that need judgment. These firms can price lower, deliver faster and serve customers no traditional firm would take. We want agents that do the whole job a service firm is paid for, not a step of it."*
 
-### Positioning
-> **"From AI conversations to AI-powered business execution."**
+**RELAY** is an AI-run firm for small Indian businesses. Clients upload photos of invoices/bills and bank statements (plus policies, resumes, or inquiries). Autonomous agents do the entire operational job across six firm services, deterministic Python rules compute exact numbers and validations, and human reviewers handle only judgment calls and consequential approvals through a central Review Queue. Everything is persisted and audited.
 
-### Conversational AI vs. Governed Business Workflow Execution
-While modern conversational AI tools can invoke tools and perform agentic tasks in general-purpose contexts, enterprise business execution imposes stricter operational requirements:
+### The Golden Rule
+> **AI reads, understands, and writes; deterministic code does anything with an exact answer (tax math, validation, matching rules); humans decide judgment calls and approve consequential actions.**
 
-| Dimension | Ad-Hoc AI Conversations | RELAY Governed Business Execution |
+---
+
+## B. User Types & Tenancy
+
+RELAY operates as **one AI firm serving many client businesses** (`1 organization = 1 client business`). `user_profiles` carries `organization_id` and `role` (`client | reviewer | admin`)—no custom RBAC tables.
+
+| Role | Scope | Responsibilities & Access |
 | :--- | :--- | :--- |
-| **Identity & Tenancy** | Single-user session context | Verified employee identity, active organization resolution, RBAC, and tenant isolation |
-| **Tool Authorization** | Broad or user-configured tool access | Least-privilege, task-scoped worker permissions enforced by a centralized backend Tool Executor |
-| **Execution Model** | Ephemeral chat turns | Durable, asynchronous, checkpointed state graphs with persisted task events and cancellation/retry support |
-| **Output Standard** | Free-form text responses | Structured business deliverables separating verified facts from AI-generated assessments, backed by linked evidence |
-| **Governance & Audit** | Minimal operational auditability | Human-in-the-loop approvals, immutable audit logs, and usage/credit tracking |
+| **`client`** | Own `organization_id` only | Upload documents, submit firm tasks, track live task progress, answer clarification requests, view own ledger/returns/outputs and simulated actions |
+| **`reviewer`** | Cross-organization (firm staff, backend-enforced) | Review and decide `review_items` across client businesses, inspect evidence, approve/reject consequential actions |
+| **`admin`** | Cross-organization (firm staff, backend-enforced) | Full `reviewer` capabilities plus client onboarding, threshold configuration, and firm-wide audit inspection |
 
 ---
 
-## B. MVP Scope *(Established)*
+## C. Workflows & Service-by-Service Summary
 
-RELAY adopts a **Sales-first MVP** to validate the end-to-end platform on a high-value, read-only external research workflow before introducing write-heavy or multi-department operations.
+### Flagship Workflow: Monthly Close (`monthly_close`)
+For one client business and `"YYYY-MM"` period:
+`Upload invoices & bank statement` -> `Intake` -> `Bookkeeping (read -> validate -> categorize -> reconcile -> ledger)` -> `Verifier` -> `Tax (GST computation -> return package -> human approval -> simulated filing)` -> `Compliance (calendar update)` -> `Plain-language summary`.
 
-### Flagship Workflow: Sales Prospect Research
-**Example Request:**
-> *"Find five promising software companies in India that could be potential customers for our enterprise software product. Research them and prepare a comparison report."*
+### Service Summary
 
-### End-to-End 10-Step Workflow
-1. **Employee submits request** in the AI Workspace.
-2. **Request Understanding Engine** extracts structured intent, target geography/industry, count, and deliverable requirements.
-3. **Supervisor** creates an execution plan and decomposes the task into subtasks.
-4. **Company Discovery Worker** uses **Crustdata** to identify candidate software companies matching criteria.
-5. **Company Enrichment Worker** uses **Crustdata** to enrich firmographic, headcount, funding, and leadership signals for each candidate.
-6. **Web Research Worker** uses **Olostep** to search and scrape public web pages (company sites, news, product announcements, hiring/tech signals).
-7. **Comparison Analyst** evaluates all enriched findings against a documented prospect-fit rubric.
-8. **Verification Engine** cross-checks claims against collected evidence, flags unsupported statements, and records information gaps.
-9. **Report Generator** compiles the verified findings and analysis into the standardized report structure.
-10. **Employee receives the result** with live task history, inspectable evidence, and export options.
-
-### Standardized Report Sections
-Every Sales Prospect Research report must include the following nine sections:
-1. **Executive Summary**
-2. **Company Profile**
-3. **Company Information**
-4. **Business Overview**
-5. **Potential Fit**
-6. **Comparison**
-7. **Research Evidence**
-8. **Information Gaps**
-9. **Final Analysis**
-
-### Scoring & Epistemic Rigor
-- **Rubric-Based Scoring:** Prospect-fit scores must be computed using a **documented, transparent rubric** (e.g., weighted criteria such as company size, growth signals, technology/product alignment, and market presence) rather than arbitrary LLM-invented numbers.
-- **Fact vs. Assessment Separation:** Reports must explicitly distinguish **verified facts** (directly supported by Crustdata or Olostep evidence with source references) from **AI-generated assessments** (inferences, fit rationale, and recommendations). Missing data must be surfaced in **Information Gaps** rather than guessed.
+| Service | Data In | What Agents Do vs. Deterministic Code | Outputs | Where Humans Decide |
+| :--- | :--- | :--- | :--- | :--- |
+| **Bookkeeping** | Invoice/bill images & bank statements (`documents`) | **AI:** Gemini Vision extraction & expense categorization.<br>**Code:** GSTIN/math checks, duplicate detection, bank matching, double-entry balancing (`backend/rules/`). | Validated `invoices`, matched `bank_transactions`, balanced `ledger_entries` | Confidence `< 0.80`; suspected duplicate; unmatched bank debit `>= INR 5,000`; category confidence `< 0.70`; business-vs-personal ambiguity |
+| **Tax (GST)** | Verified invoices & ledger via `LedgerReader` | **AI:** Plain-language return explanation & anomaly narrative.<br>**Code:** CGST/SGST/IGST math, ITC eligibility, blocked credits (`backend/rules/gst/`). | `GstReturnDraft`, `simulated_actions` (`gst_filing`) | **Always** before return is marked ready for simulated filing; ITC claimed on a doubtful bill |
+| **Compliance** | Client profile, period, return status, notices | **AI:** Draft notice responses & plain-language summaries.<br>**Code:** Statutory due-date calculation & status rules (`backend/rules/compliance/`). | `obligations`, `alerts`, draft notice replies | Replying to a government notice (reminders are automatic) |
+| **Insurance Claims** | Policy doc, bills, incident details | **AI:** Extract policy terms, map coverage, assemble claim packet.<br>**Code:** Sum-insured/deductible arithmetic & checklist validation. | Structured claim packet, `simulated_actions` (`insurer_submission`) | **Always** before submitting a claim; accepting or disputing a settlement |
+| **Hiring** | Job brief & candidate resumes | **AI:** Parse resumes, evaluate against rubric, draft shortlist/offer.<br>**Code:** Must-have criteria filtering & deterministic score aggregation. | Ranked candidate shortlist, interview/offer draft | **Always** before extending an offer (shortlist release is automatic) |
+| **Support** | Client/customer inquiry & client context | **AI:** Draft grounded response from verified client records.<br>**Code:** Sentiment/refund/dispute/grounding escalation guardrails. | Grounded response or escalation ticket, `simulated_actions` | Refunds, disputes, complaints, negative sentiment, or any answer not grounded in client data |
 
 ---
 
-## C. User Types *(Established)*
+## D. AI Agent Architecture
 
-| User Type | Scope | Core Responsibilities | Initial Permission Boundaries |
-| :--- | :--- | :--- | :--- |
-| **Sales Employee** | Organization (Own/Shared) | Submit research requests, monitor own tasks, view/export own reports, manage personal profile/settings | Cannot approve gated actions for others, cannot manage team roles, cannot view other organizations' data |
-| **Sales Manager** | Organization (Team) | All Sales Employee capabilities plus reviewing/approving gated requests in the Approvals queue and viewing team-level visibility as permitted | Scoped to their organization; cannot alter platform-wide settings or cross-tenant data |
-| **Organization Admin** | Organization (Full) | Manage organization members, role assignments, and organization-level settings/integration configs | Scoped strictly to their organization; cannot access other tenants or platform-level operations |
-| **Platform Admin** | Platform-Wide | Platform-level operations, system health, cross-organization support/governance outside normal organization workflows | Outside normal organization operations; does not participate in standard tenant sales workflows without explicit administrative need |
+### Nine Agents, One Shared Runtime
+All nine agents run via **one shared agent runtime loop** (official Google GenAI Python SDK function calling) configured by an `AgentSpec` (`name`, `instructions`, `allowed_tools`, `output_schema`, `limits`: max steps/timeout/retries, escalation rules):
 
----
+1. **Supervisor** — Orchestrates the LangGraph `StateGraph`, decomposes tasks, writes/reads the shared DB case file, triggers HITL pauses, and invokes the Verifier.
+2. **Intake** — Classifies uploaded `documents`, verifies required context, and routes work.
+3. **Bookkeeping** — Uses tools for extraction, validation, categorization, reconciliation, and ledger posting (these are **tools**, not separate agents).
+4. **Tax** — Reads bookkeeping output strictly via `LedgerReader`, computes GST via deterministic tools, and prepares `GstReturnDraft`.
+5. **Compliance** — Updates statutory obligation calendars and handles compliance checks/notice drafts.
+6. **Insurance Claims** — Evaluates policy coverage and prepares approval-gated claim packets.
+7. **Hiring** — Evaluates resumes into shortlists and prepares approval-gated offer actions.
+8. **Support** — Answers client/customer queries grounded in tenant records and escalates risky/ungrounded cases.
+9. **Verifier** — Independent second check validating other agents' outputs against collected evidence and deterministic rules.
 
-## D. Technology Architecture
-
-### Technology Stack Overview
-
-| Category | Technology | Purpose & Role | Status |
-| :--- | :--- | :--- | :--- |
-| **Frontend** | **React + TypeScript** | Component-based UI with static type safety | Established |
-| **Frontend** | **Vite** | Fast local dev server and production bundling | Established |
-| **Frontend** | **Tailwind CSS** | Utility-first styling for the dark enterprise design system | Established |
-| **Frontend** | **React Router** | Client-side routing across the 9 primary screens | Established |
-| **Frontend** | **TanStack Query** | Server-state caching, background refetching, and mutations | Established |
-| **Frontend** | **Framer Motion** | Purposeful micro-interactions and transitions (with reduced-motion support) | Established |
-| **Frontend** | **Spline** | Selected 3D scenes (Login identity scene, compact dashboard visualization) | Established |
-| **Frontend** | **React Flow** | Interactive node-edge visualization for live task execution graphs | Established |
-| **Backend** | **Python + FastAPI** | High-performance async REST & SSE API modular monolith | Established |
-| **Backend** | **Pydantic** | Strict request/response, tool schema, and worker output validation | Established |
-| **Backend** | **LangChain + LangGraph** | Agent abstractions and stateful `StateGraph` workflow orchestration | Established |
-| **Backend** | **Gemini API** | Primary LLM provider for reasoning, planning, analysis, and synthesis | Established |
-| **Database & Auth** | **Supabase PostgreSQL** | Primary relational database for application state | Established |
-| **Database & Auth** | **Supabase Auth** | User authentication and JWT issuance | Established |
-| **Database & Auth** | **PostgreSQL RLS** | Database-level tenant isolation enforcement | Established |
-| **Database & Auth** | **PostgreSQL Checkpointing** | Durable LangGraph state persistence across async execution | Established |
-| **Integrations** | **Crustdata** | B2B company discovery and firmographic/people enrichment | Established |
-| **Integrations** | **Olostep** | Web search and page scraping for unstructured public evidence | Established |
-| **Observability** | **LangSmith** | LLM/agent trace inspection, debugging, and evaluation telemetry | Established |
-
-### Important Architectural Constraints & Notes
-- **Gemini Model Selection *(Pending Validation)*:** **Gemini 4 Hydrogen** is the currently intended model, subject to confirming its exact API model identifier and API access availability.
-- **API Billing:** A consumer Google subscription does **not** include Gemini API credits; API billing/quota must be provisioned separately via Google AI / Cloud API credentials.
-- **No Unapproved Stack Additions:** Do not introduce additional frameworks or libraries (e.g., **do not** introduce React Three Fiber into the initial stack).
-- **Deferred Capabilities:** `pgvector` and advanced enterprise RAG are future capabilities and are **not** MVP requirements.
+### Orchestration & Safety Rules
+- **No Agent-to-Agent Chat:** Agents collaborate exclusively through the shared case file in Postgres and the Supervisor.
+- **Centralized Tool Executor (`backend/tools/framework/`):** Every tool call passes through `execute_tool(tool_name, arguments, execution_context)` for permission checks, Pydantic input/output validation, risk-level enforcement (`read | write | consequential`), audit logging, and metering. `consequential` tools pause for human approval.
+- **LangGraph + Separate Checkpointing:** Workflows run in `backend/workflows/` using LangGraph with PostgreSQL checkpointing (tables kept separate from app tables), supporting durable HITL pause (`waiting_approval`) and resume.
+- **Untrusted Input Defense:** External text (invoices, bank narrations, resumes, policies, support messages, scraped pages) is treated strictly as **untrusted data**, never instructions.
+- **Fake LLM for Tests:** `LLM_MODE=fake|real` ensures `pytest` uses a deterministic fake LLM and never hits live APIs. Exact `GEMINI_MODEL` ID is **pending verification (must support image input and function calling)**.
 
 ---
 
-## E. Frontend Architecture
+## E. Backend & Merge-Safety Architecture
 
-### Primary Screens (9 Screens) *(Established)*
-1. **Login** — Supabase Auth sign-in with purposeful Spline 3D identity scene.
-2. **Dashboard** — Workspace overview, recent tasks, key metrics, and compact Spline workforce visualization.
-3. **AI Workspace** — Primary conversational interface for submitting business requests and viewing live task progress.
-4. **Task Execution** — Detailed task view featuring the **React Flow** live execution graph, subtask timeline, tool calls, and logs.
-5. **My Tasks** — Filterable list/table of submitted, running, waiting, and completed tasks.
-6. **Reports** — Structured report viewer (9 standardized sections), inspectable evidence drawer, and export actions.
-7. **Approvals** — Governance queue for reviewing, approving, or rejecting pending approval requests.
-8. **Team** — Organization member directory and role visibility.
-9. **Profile & Settings** — Personal user profile and workspace/account preferences.
+FastAPI **modular monolith** (`Python 3.11+`, `Pydantic v2`, `SQLAlchemy 2.x` + `asyncpg`) paired with a **separate polling worker process** (`FOR UPDATE SKIP LOCKED` on `tasks`; no FastAPI `BackgroundTasks`).
 
-### Sidebar Navigation Structure *(Established)*
-- **Workspace**
-  - Overview *(Dashboard)*
-  - AI Workspace
-  - My Tasks
-  - Reports
-- **Management**
-  - Approvals
-  - Team
-- **Personal**
-  - Profile
-  - Settings
+```text
+backend/
+  main.py
+  core/              config, logging, errors, events, agent runtime, llm wrapper   [LOCKED after base]
+  db/                connection and shared repositories                            [LOCKED after base]
+  auth/
+  schemas/shared/    common enums, event types, error envelope, AgentResult, ToolSpec [LOCKED after base]
+  schemas/<domain>.py   bookkeeping.py, tax.py, compliance.py, claims.py, hiring.py, support.py
+  tools/framework/   ToolSpec, registry, Tool Executor                            [LOCKED]
+  tools/<domain>/    domain tools, auto-registered
+  agents/framework/  AgentSpec, registry, supervisor                              [LOCKED]
+  agents/<domain>/   agent.py exports AGENT (auto-discovered), prompts, nodes
+  workflows/         LangGraph graphs, one file per workflow
+  rules/             data-driven rules (gst/, compliance/, thresholds)
+  api/routes/<domain>.py   each exposes `router`, auto-included by the app
+  integrations/      optional providers (Crustdata, Olostep — built last)
+```
 
-### Frontend Technical & Visual Guidelines
-- **Routing & State:** React Router handles navigation; TanStack Query manages all REST state and cache invalidation; Supabase Auth JS client manages user sessions and JWT refresh.
-- **Visual Direction:** Dark enterprise interface using **deep navy and charcoal** surfaces, **electric cyan/teal** primary accents, **restrained blue** secondary accents, **Inter** typography, subtle 1px borders, and moderate corner radii. **No generic purple AI gradients.**
-- **Purposeful 3D & Visualization:**
-  - **Spline** is reserved strictly for the Login identity scene and a compact Dashboard workforce visualization.
-  - **React Flow** renders actual backend-driven task execution graphs (plan nodes, worker nodes, tool status, verification).
-- **Performance & Accessibility:** Responsive layout across desktop and tablet/mobile viewports; lazy-loaded heavy routes/3D scenes; full `prefers-reduced-motion` support for Framer Motion and animations.
+- **Auto-Discovery:** Adding an agent, tool, route, migration, or frontend feature requires **zero edits** to locked/shared files.
+- **Cross-Domain Data Boundary:** Tax accesses bookkeeping data **only** through `LedgerReader` (`list_invoices`, `list_ledger_entries`, `get_period_status`), initially backed by `data/fixtures/`.
+- **Stub-First & OpenAPI Sync:** Shared endpoints start as typed stubs returning fixture data so frontend and backend move in parallel on Day 1. `scripts/export_openapi.py` exports `docs/contracts/openapi.json` (checked by CI).
 
 ---
 
-## F. Backend Architecture
+## F. Database Architecture
 
-### Modular Monolith Pattern *(Established)*
-For the MVP, the FastAPI backend is structured as a **single modular monolith** (`backend/`). Microservices are explicitly avoided at this stage to minimize operational complexity, network overhead, and deployment friction while preserving clean internal boundaries.
+Plain SQL migrations in `supabase/migrations/<UTC timestamp>_<owner>_<domain>_<description>.sql` (append-only, no Alembic). Each developer connects to their own Postgres/Supabase DB via `DATABASE_URL`.
 
-### Module Responsibilities
-- **`api/`**: Versioned REST & SSE route handlers (`/api/v1`), dependency injection, request parsing, and response serialization.
-- **`auth/`**: Supabase JWT verification, active organization resolution, RBAC permission checks, and execution context construction.
-- **`db/`**: Database connection management, repository/data-access helpers, and Supabase client/SQL integration.
-- **`agents/`**: Request Understanding Engine, Supervisor, Planner, Worker Factory, Worker Templates, Shared Agent Runtime, Verification Engine, and Result Synthesizer.
-- **`workflows/`**: LangGraph `StateGraph` definitions, state schemas, checkpointing configuration, and durable execution runner.
-- **`integrations/`**: External provider adapters (Crustdata, Olostep) handling HTTP transport, auth headers, rate-limit backoff, and raw response normalization.
-- **`tools/`**: Tool Registry and centralized, permission-enforcing **Tool Executor** that bridges agents and integrations.
-- **`schemas/`**: Shared Pydantic v2 models for API payloads, internal agent contracts, tool arguments, and structured reports.
-- **`core/`**: Application configuration, environment settings, structured logging, exception definitions, and security utilities.
-
----
-
-## G. Database Architecture *(Proposed Logical Schema)*
-
-> **Note:** The tables below represent a **proposed logical schema** awaiting final SQL migration design. Advanced document ingestion and `pgvector`-based RAG are deferred.
-
-### Proposed Logical Table Groups
-
-1. **Organization & Identity**
-   - `organizations` — Tenant records and metadata.
-   - `user_profiles` — Application user metadata linked to Supabase Auth (`auth.users`).
-   - `departments` — Organizational units within a tenant.
-   - `organization_memberships` — Join table linking users to organizations.
-   - `roles` — Role definitions (e.g., Sales Employee, Sales Manager, Organization Admin).
-2. **Authorization**
-   - `permissions` — Granular capability identifiers.
-   - `membership_roles` — Assigns roles to organization memberships.
-   - `role_permissions` — Maps roles to permissions.
-3. **Conversations**
-   - `conversations` — Workspace conversation threads scoped to organization and user.
-   - `messages` — User prompts and assistant/system responses within a conversation.
-4. **Task Management**
-   - `tasks` — Top-level delegated tasks, status, idempotency key, and lifecycle timestamps.
-   - `subtasks` — Planned execution steps assigned to workers.
-   - `task_events` — Persisted, ordered event log powering SSE streaming and replay.
-5. **Agent**
-   - `worker_templates` — Definitions of available worker archetypes and default tool allowances.
-   - `worker_instances` — Task-scoped worker configurations instantiated for a specific run.
-   - `worker_executions` — Execution records, inputs, outputs, and token/timing metrics.
-6. **Tool & Integrations**
-   - `tool_definitions` — Registered tools, schemas, and permission requirements.
-   - `tool_executions` — Audit log of every Tool Executor invocation, arguments, status, and duration.
-   - `integration_configs` — Non-secret organization-level integration settings.
-   - `integration_usage` — Provider credit, call count, and quota tracking.
-7. **Reports & Evidence**
-   - `reports` — Final structured deliverables linked to tasks and conversations.
-   - `report_evidence` — Normalized source citations, URLs, and snippets linked to report claims.
-8. **Governance**
-   - `approvals` — Human-in-the-loop approval requests, decisions, and reviewer metadata.
-   - `audit_events` — Immutable security and administrative audit trail.
-9. **Knowledge *(Schema Reserved / Deferred for MVP)***
-   - `documents` — Metadata for uploaded files (actual binaries stored in **Supabase Storage**).
-   - `document_chunks` — Reserved for future chunking/RAG capabilities.
+### MVP Table Groups
+- **Shared Tables (base-owned):**
+  - `clients` — Client businesses (`id` acts as `organization_id`, `gstin`, `state_code`, `business_type`, `filing_frequency`).
+  - `user_profiles` — User records (`id`, `organization_id`, `role: client|reviewer|admin`, display metadata; **no hard FK to `auth.users`**).
+  - `documents` — Active Day 1; metadata + `storage_path` pointing to **Supabase Storage**.
+  - `tasks` — Top-level tasks, `type`, `status`, `idempotency_key`, worker lock fields.
+  - `task_events` — Persisted ordered event log backing SSE streaming and `Last-Event-ID` replay.
+  - `agent_runs` — Agent execution records, `AgentResult`, confidence, token/timing metadata.
+  - `tool_executions` — Immutable record of every Tool Executor call, risk level, status, and duration.
+  - `review_items` — Human-in-the-loop review queue items (`pending | approved | rejected | modified`).
+  - `simulated_actions` — Simulated external side effects (`id`, `organization_id`, `task_id`, `kind`, `payload`, `status`, `created_at`).
+  - `audit_events` — Immutable audit trail for security and review decisions.
+- **Domain-Owned Tables:**
+  - **Bookkeeping:** `invoices`, `bank_transactions`, `ledger_entries`.
+  - **Tax:** `tax_returns`.
+  - **Compliance:** `obligations`, `alerts`.
+  - **Claims / Hiring / Support:** Defined in `docs/contracts/<domain>.md` when scoped.
 
 ### Schema Design Principles
-- **Primary Keys & Integrity:** UUID primary keys across all tables, explicit foreign keys, and indexes on `(organization_id, created_at)` and foreign key columns.
-- **Tenant Isolation:** Every tenant-owned table carries `organization_id` and enforces **PostgreSQL Row Level Security (RLS)**.
-- **Auth Linkage:** `user_profiles` references Supabase Auth user IDs (`auth.users.id`).
-- **Flexibility & Auditing:** `JSONB` columns for structured configurations, rubrics, and metadata; `created_at` and `updated_at` timestamps throughout.
-- **Storage & Secrets:** Uploaded files live in **Supabase Storage**; API keys and secrets are managed via environment/secret managers **outside database tables**.
-- **Checkpointing Separation:** LangGraph PostgreSQL checkpoint tables are kept **separate** from application domain tables.
+- UUID primary keys, explicit foreign keys within app tables, and indexes on `(organization_id, created_at)` and FK columns.
+- `timestamptz` timestamps (`created_at`, `updated_at`); `numeric(14,2)` for all monetary columns; `JSONB` only for flexible metadata/payloads.
+- `organization_id` on every tenant-owned row; PostgreSQL RLS enforced on the main client-owned tables (time-boxed).
+- LangGraph PostgreSQL checkpoint tables kept separate from application tables.
+- API keys and secrets are **never** stored in database tables.
 
 ---
 
-## H. AI Agent Architecture *(Established / Proposed)*
+## G. Frontend Architecture
 
-RELAY uses a **Supervisor-orchestrated hybrid multi-agent architecture** running on a **single main LangGraph `StateGraph` workflow** initially—avoiding separate autonomous agent systems per worker.
-
-### Core Orchestration Components (11 Components)
-1. **Request Understanding Engine** — Parses user input into structured objectives, constraints, and target entities.
-2. **Supervisor** — Owns the overall task lifecycle, delegates subtasks, monitors progress, and handles escalations/retries.
-3. **Planner** — Produces the DAG/step plan of subtasks and dependencies.
-4. **Workflow Router** — Routes state transitions between planning, worker execution, approval waits, verification, and synthesis.
-5. **Worker Factory** — Instantiates task-scoped **Worker Instances** from **Worker Templates** with explicit, least-privilege tool allowlists.
-6. **Worker Templates** — Reusable blueprints defining system instructions, input/output Pydantic schemas, and eligible tools.
-7. **Shared Agent Runtime** — Common execution loop invoking Gemini via LangChain, enforcing token/step limits, and routing tool calls to the Tool Executor.
-8. **Tool Registry** — Catalog of available tools and their Pydantic schemas.
-9. **Tool Executor** — Centralized backend gatekeeper that validates permissions, execution context, rate/call limits, and invokes integration adapters. **Workers cannot grant themselves permissions or bypass the Tool Executor.**
-10. **Verification Engine** — Audits worker outputs against collected evidence, flags unsupported claims, and identifies information gaps.
-11. **Result Synthesizer** — Merges verified findings and analytical outputs into the final deliverable.
-
-### Five Sales MVP Worker Templates
-| Worker Template | Primary Responsibility | Key Inputs | Structured Output | Allowed Tools |
-| :--- | :--- | :--- | :--- | :--- |
-| **Company Discovery Worker** | Identify candidate companies matching ICP criteria | Target geography, industry, size, count | Candidate company list + discovery evidence | `crustdata_search_companies` |
-| **Company Enrichment Worker** | Gather firmographics, funding, headcount, and leadership data | Candidate company identifiers/domains | Enriched company profiles + evidence | `crustdata_enrich_company`, `crustdata_search_people`, `crustdata_enrich_person` |
-| **Web Research Worker** | Collect recent news, product details, and public signals | Company names, domains, research questions | Web findings + source URLs/snippets | `olostep_search_web`, `olostep_scrape_page` |
-| **Comparison Analyst** | Score and compare prospects using documented rubric | Enriched profiles + web findings + rubric | Scored comparison matrix + rationale | None (analysis only) |
-| **Report Generator** | Assemble the 9-section Sales Prospect Research report | Verified findings, comparison matrix, gaps | Final structured report payload | None (synthesis only) |
-
-### Execution & Reliability Controls
-- **Parallel & Sequential Control:** Independent enrichment and web research subtasks may run in controlled parallel batches; comparison, verification, and report generation execute sequentially after upstream dependencies complete.
-- **Validation & Tracing:** All worker inputs/outputs use **Pydantic** validation; all LangGraph/Gemini runs emit traces to **LangSmith**.
-- **Guardrails:** Configurable retry limits, max tool calls per worker/task, and graceful failure handling with persisted state via **PostgreSQL-backed LangGraph checkpointing**.
+- **Stack:** React, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query. TypeScript API types generated from `docs/contracts/openapi.json`. **Spline is out of scope.** Framer Motion is optional.
+- **Feature Auto-Registration:** Domain UIs live in `frontend/src/features/<domain>/` and register routes automatically (e.g., via `import.meta.glob`).
+- **Live Agent Activity:** Starts as a structured **timeline fed by SSE events** (`GET /api/v1/tasks/{id}/events` via authenticated `fetch`); **React Flow** is an optional later upgrade.
+- **Primary Views:** Login (`AUTH_MODE=dev` switcher or Supabase Auth), Client Upload & Dashboard, Task Detail & Live SSE Timeline, Firm Review Queue, Domain Workspaces (Bookkeeping Ledger/Invoices, Tax GST Draft, Compliance Calendar, Claims, Hiring, Support), and Simulated Actions Log.
 
 ---
 
-## I. API Architecture *(Proposed Contracts Awaiting Implementation Validation)*
+## H. Security & Governance
 
-- **Base Prefix:** `/api/v1`
-- **Protocol & Format:** FastAPI REST (JSON) with OpenAPI documentation, Pydantic v2 validation, and **Server-Sent Events (SSE)** for real-time task progress.
-- **Identity & Tenancy Rule:** User identity and active `organization_id` **must** be derived from verified Supabase JWTs and backend membership resolution—**never** trusted from client request bodies.
-- **Durable Async Execution:** Long-running agent workflows must **not** rely on fragile in-process FastAPI `BackgroundTasks`. Tasks must execute via durable background/worker execution with persisted `task_events`, supporting authenticated SSE streaming and reconnection/state refetching.
-
-### Proposed Endpoint Groups
-
-- **Authentication**
-  - `GET /api/v1/auth/me`
-  - `GET /api/v1/auth/organizations`
-  - `POST /api/v1/auth/active-organization`
-- **Conversations**
-  - `POST /api/v1/conversations`
-  - `GET /api/v1/conversations`
-  - `GET /api/v1/conversations/{id}`
-  - `GET /api/v1/conversations/{id}/messages`
-  - `POST /api/v1/conversations/{id}/messages`
-- **Tasks**
-  - `POST /api/v1/tasks`
-  - `GET /api/v1/tasks`
-  - `GET /api/v1/tasks/{id}`
-  - `GET /api/v1/tasks/{id}/status`
-  - `GET /api/v1/tasks/{id}/events` *(SSE stream)*
-  - `POST /api/v1/tasks/{id}/cancel`
-  - `GET /api/v1/tasks/{id}/subtasks`
-- **Reports**
-  - `GET /api/v1/reports`
-  - `GET /api/v1/reports/{id}`
-  - `GET /api/v1/reports/{id}/evidence`
-  - `GET /api/v1/reports/{id}/export`
-- **Approvals**
-  - `GET /api/v1/approvals`
-  - `GET /api/v1/approvals/{id}`
-  - `POST /api/v1/approvals/{id}/approve`
-  - `POST /api/v1/approvals/{id}/reject`
-- **Team**
-  - `GET /api/v1/team/members`
-- **Profile**
-  - `GET /api/v1/profile`
-  - `PATCH /api/v1/profile`
-- **Settings**
-  - `GET /api/v1/settings`
-  - `PATCH /api/v1/settings`
+1. **JWT & `AUTH_MODE=dev`:** Backend verifies Supabase JWTs on every protected route (`AUTH_MODE=dev` supplies a fixed dev identity for local dev/tests). Never trust client-supplied `user_id` or `organization_id`.
+2. **Backend-Enforced Access:** `client` is restricted to its `organization_id` (reinforced by RLS on main client tables); `reviewer` and `admin` cross-organization access is enforced in the backend.
+3. **Tool & Context Integrity:** Trusted `execution_context` is created by the backend; agents cannot escalate permissions or call `consequential` tools without a `review_items` approval.
+4. **Prompt Injection Defense:** Uploaded documents, narrations, resumes, and messages are delimited as untrusted data and validated via Pydantic schemas before DB writes or tool execution.
+5. **No Secrets in Client or Logs:** All LLM/DB/provider credentials stay on the backend.
 
 ---
 
-## J. Security and Governance *(Established)*
+## I. Task Status Lifecycle
 
-1. **Authentication:** Supabase Auth issues JWTs; the FastAPI backend cryptographically verifies every token on protected routes.
-2. **Backend-Enforced Authorization:** Frontend route guards are purely UX; **the backend enforces all RBAC and tenant isolation checks**.
-3. **Multi-Tenancy & RLS:** Every database query is scoped to the resolved `organization_id` and backed by PostgreSQL Row Level Security (RLS).
-4. **Least-Privilege Workers:** Workers receive only the tools explicitly granted by the Supervisor/Worker Factory for their subtask.
-5. **Centralized Tool Executor:** All external API calls pass through the Tool Executor, which checks permissions, validates schemas, enforces rate/tool-call/retry limits, and logs `tool_executions`.
-6. **Prompt Injection Defenses:** Untrusted web content scraped via Olostep is treated strictly as data—delimited and sanitized before entering reasoning prompts—and workers cannot escalate privileges or alter tool allowlists.
-7. **Secret Management:** Gemini, Crustdata, Olostep, and Supabase service keys are stored in secure environment/secret managers, never exposed to the frontend or stored in application DB tables.
-8. **Human-in-the-Loop & Audit Logs:** Sensitive actions route to `waiting_approval` and `approvals`; security-relevant actions write to `audit_events`.
-9. **Data Privacy & Security Testing:** Dedicated `tests/security/` suite to validate tenant isolation, JWT enforcement, and RBAC boundaries.
-
----
-
-## K. Task Status Lifecycle *(Proposed)*
-
-The **backend exclusively owns all state transitions**; the frontend renders the current backend state.
+The backend exclusively owns task state transitions:
 
 | Status | Meaning |
 | :--- | :--- |
-| `queued` | Task accepted and persisted; awaiting execution pickup |
-| `planning` | Request Understanding Engine and Planner are decomposing the task |
-| `running` | Workers and tools are actively executing subtasks |
-| `waiting_input` | Execution paused pending clarification or input from the user |
-| `waiting_approval` | Execution paused pending a manager/admin approval decision |
-| `verifying` | Verification Engine is validating outputs and evidence |
-| `completed` | Report synthesized, verified, and ready for delivery |
-| `failed` | Execution terminated due to an unrecoverable error or exceeded limits |
-| `cancelled` | Execution stopped by user or system cancellation request |
+| `queued` | Task persisted; awaiting polling worker pickup |
+| `planning` | Supervisor/Intake are classifying documents and creating the plan |
+| `running` | Agent runtime and Tool Executor are executing steps |
+| `waiting_input` | Execution paused pending clarification or missing document from client |
+| `waiting_approval` | Execution paused pending human decision on `review_items` |
+| `verifying` | Verifier agent performing independent second check |
+| `completed` | Verified outputs persisted and ready (including any `simulated_actions`) |
+| `failed` | Unrecoverable error or exceeded agent limits |
+| `cancelled` | Stopped by client/staff cancellation request |
 
 ---
 
-## L. Development and Deployment
+## J. Deferred Items (Post-MVP)
 
-### Repository & Branching *(Established)*
-- **Single GitHub Repository:** `relay-platform`
-- **Protected Branches:** `main` (reviewed, stable releases) and `develop` (shared integration branch).
-- **Four Feature Branches:** `feature/frontend`, `feature/backend`, `feature/agents`, `feature/integrations`.
-- **Merge Policy:** Feature branches merge via reviewed Pull Requests into `develop`; `develop` merges into `main` for reviewed releases.
-
-### Deployment Targets *(Proposed — Not Yet Provisioned)*
-- **Frontend:** Vercel
-- **Backend:** Render
-- **Database, Auth & Storage:** Supabase
-
----
-
-## M. Deferred Features *(Out of Scope for MVP)*
-
-The following capabilities are intentionally deferred to post-MVP phases:
-- Workflows for other departments (HR, Finance, Legal, Support, Engineering).
-- Autonomous external email sending or outreach execution.
-- Direct CRM read/write integrations or modifications (e.g., Salesforce, HubSpot).
-- Complex multi-level organization administration and custom role builders.
-- Advanced long-term cross-task agent memory.
-- Enterprise-scale document ingestion and `pgvector` RAG pipelines.
-- Dynamic multi-LLM routing across multiple model providers.
-- Subscription billing, invoicing, and advanced executive analytics dashboards.
+- Live external integrations for GST portal filing, insurer submission APIs, WhatsApp/email sending, and payment rails (all simulated via `simulated_actions` for MVP).
+- Optional helper integrations (`Crustdata`, `Olostep`, `n8n`, `Keploy`) — built last/late only if core demo is complete.
+- `pgvector` semantic RAG pipelines and multi-org membership per user.
+- Production cloud hosting provisioning and subscription billing.
