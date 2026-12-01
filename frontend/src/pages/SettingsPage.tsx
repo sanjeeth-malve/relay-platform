@@ -241,7 +241,7 @@ export function SettingsPage() {
     event: KeyboardEvent<HTMLButtonElement>,
     currentIndex: number,
   ) => {
-    let nextIndex = currentIndex;
+    let nextIndex: number;
     if (event.key === "ArrowRight") {
       nextIndex = (currentIndex + 1) % SETTINGS_TABS.length;
     } else if (event.key === "ArrowLeft") {

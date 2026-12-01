@@ -153,7 +153,7 @@ export function ExecutionInspector({
     event: KeyboardEvent<HTMLButtonElement>,
     currentIndex: number,
   ) => {
-    let nextIndex = currentIndex;
+    let nextIndex: number;
     if (event.key === "ArrowRight") {
       nextIndex = (currentIndex + 1) % INSPECTOR_TABS.length;
     } else if (event.key === "ArrowLeft") {

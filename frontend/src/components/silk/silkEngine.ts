@@ -413,9 +413,9 @@ function buildStrands(tier: SilkTierConfig): SilkStrand[] {
       speedScale = 0.96;
     }
 
-    let yStart = bandCenter;
-    let yEnd = bandCenter;
-    let arcAmp = 0;
+    let yStart: number;
+    let yEnd: number;
+    let arcAmp: number;
     const jitter = (rand() - 0.5) * 0.028;
 
     if (ribbon === 0) {

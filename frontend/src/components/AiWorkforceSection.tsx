@@ -75,7 +75,7 @@ export function AiWorkforceSection({
     event: KeyboardEvent<HTMLButtonElement>,
     currentIndex: number,
   ) => {
-    let nextIndex = currentIndex;
+    let nextIndex: number;
     if (event.key === "ArrowRight") {
       nextIndex = (currentIndex + 1) % AI_FILTER_TABS.length;
     } else if (event.key === "ArrowLeft") {
