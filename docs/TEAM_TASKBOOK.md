@@ -1,132 +1,86 @@
-# RELAY — Team Taskbook
+# RELAY — Team Taskbook (6-Day Hackathon Plan)
 
-> **Product:** RELAY — Enterprise AI Workforce Platform  
-> **Status:** Team Operating Model & Phased Execution Plan
-
-This taskbook defines the four-member development ownership model, Git workflow, collaboration practices, and phased implementation sequence.
+> **Product:** RELAY — *the full-stack AI firm*  
+> **Team:** 2 Developers (**Lead**, **Sanjeet**) using Antigravity agents on short-lived branches
 
 ---
 
-## 1. Team Roles & Responsibilities
+## 1. Roles & Ownership Matrix
 
-### Member 1 — Frontend (`feature/frontend`)
-**Scope:** `frontend/` and frontend tests.
-- Initialize React + TypeScript + Vite + Tailwind CSS application.
-- Build the dark enterprise design system (deep navy/charcoal, electric cyan/teal, restrained blue, Inter typography, `prefers-reduced-motion` support).
-- Implement Supabase Auth frontend integration and session management.
-- Build the **9 primary screens**: Login, Dashboard, AI Workspace, Task Execution, My Tasks, Reports, Approvals, Team, Profile & Settings.
-- Implement sidebar navigation (Workspace / Management / Personal).
-- Integrate **Spline** 3D scenes (Login identity scene, compact Dashboard visualization).
-- Implement **React Flow** live task execution graph.
-- Integrate `/api/v1` REST endpoints via **TanStack Query** and authenticated `fetch`-based **SSE** progress streaming.
-- Ensure responsive design, lazy loading, and frontend unit/component testing.
-
-### Member 2 — Backend, Database & Security (`feature/backend`)
-**Scope:** `backend/api/`, `backend/auth/`, `backend/db/`, `backend/core/`, `backend/tools/`, `backend/schemas/`, `supabase/migrations/`, `tests/security/`.
-- Initialize FastAPI modular monolith (`backend/main.py`).
-- Author Supabase PostgreSQL schema migrations and **Row Level Security (RLS)** policies.
-- Implement Supabase JWT verification, active organization resolution, and **RBAC** enforcement.
-- Build all `/api/v1` REST endpoints and authenticated SSE streaming endpoint backed by persisted `task_events`.
-- Implement durable task management, approvals workflow, and immutable `audit_events`.
-- Define the LangGraph integration boundary (`execute_task`) and PostgreSQL checkpointing setup.
-- Implement the **centralized, secure Tool Executor** (`backend/tools/`) enforcing permissions, limits, and audit logging.
-- Write security and tenant-isolation tests in `tests/security/`.
-
-### Member 3 — AI & Orchestration (`feature/agents`)
-**Scope:** `backend/agents/`, `backend/workflows/`, `tests/workflows/`, `tests/evaluation/` (agent evaluation).
-- Integrate **Gemini API** via LangChain *(pending API model ID and access verification for Gemini 4 Hydrogen)*.
-- Build the single main **LangGraph `StateGraph`** workflow with PostgreSQL-backed checkpointing.
-- Implement Request Understanding Engine, Supervisor, Planner, and Workflow Router.
-- Implement Worker Factory, Shared Agent Runtime, and the **5 Sales MVP Worker Templates**:
-  - Company Discovery Worker
-  - Company Enrichment Worker
-  - Web Research Worker
-  - Comparison Analyst
-  - Report Generator
-- Implement controlled parallel execution and sequential dependency handling.
-- Implement the Verification Engine (fact vs. assessment separation, gap detection) and Result Synthesizer (9-section report + documented scoring rubric).
-- Configure **LangSmith** tracing and build agent/workflow evaluation tests.
-
-### Member 4 — Integrations & Testing (`feature/integrations`)
-**Scope:** `backend/integrations/`, tool schemas (coordinated with Member 3), `tests/integrations/`, `tests/evaluation/` (scenarios).
-- Verify actual **Crustdata** and **Olostep** API endpoints, auth, payloads, and rate limits against provider docs and account access.
-- Build **Olostep** adapter (`olostep_search_web`, `olostep_scrape_page`) and **Crustdata** adapter (`crustdata_search_companies`, `crustdata_enrich_company`, `crustdata_search_people`, `crustdata_enrich_person`).
-- Define Pydantic tool input/output schemas in coordination with **Member 3**.
-- Implement secure API credential handling in coordination with **Member 2**.
-- Implement usage/credit tracking (`integration_usage`), provider error handling, and retry/backoff logic.
-- Build integration tests (`tests/integrations/`) and end-to-end evaluation scenarios (`tests/evaluation/`).
-
----
-
-## 2. Ownership Boundaries *(Established)*
-
-| Area | Primary Owner | Coordination Rules |
+| Area | Primary Owner | Notes |
 | :--- | :--- | :--- |
-| **Frontend UI** | Member 1 | Consumes `/api/v1` contracts only |
-| **API Routes & Contracts** | Member 2 | Coordinates payload changes with Member 1 & Member 3 |
-| **Database & Migrations** | Member 2 | Single source of truth for SQL migrations & RLS |
-| **Supervisor & Worker Templates** | Member 3 | Consumes `execute_tool` interface from Member 2 |
-| **External Provider Adapters** | Member 4 | Pure adapters in `backend/integrations/` |
-| **Tool Schemas** | Member 4 + Member 3 | Jointly agreed Pydantic schemas |
-| **Tool Authorization & Secure Tool Executor** | Member 2 | **Member 4 must NOT independently implement another Tool Executor** |
-| **End-to-End Testing** | All Members | Coordinated across `develop` |
-
-**Shared File Rule:** Shared interfaces and files (e.g., `backend/schemas/`, `docs/`) must be coordinated before editing, with **one primary owner per shared file at a time** to prevent merge conflicts.
+| **Docs & Shared Contracts** | **Lead** | Coordinates changes via `docs/contracts/CHANGE_REQUESTS.md` |
+| **Backend Spine** (`core/`, `db/`, `auth/`, `schemas/shared/`, `tools/framework/`, `agents/framework/`, shared migrations) | **Lead** | Locked after Base phase |
+| **Core Agents** (`Supervisor`, `Intake`, `Verifier`) | **Lead** | Shared runtime + LangGraph `StateGraph` |
+| **Frontend Shell** (Vite app, auth, layout, SSE timeline, Review Queue UI, OpenAPI TS codegen) | **Sanjeet** | Built against stub-first endpoints on Day 1 |
+| **Bookkeeping** (backend, `backend/rules/`, migrations, tests, frontend feature) | **Lead** | Deep vertical slice |
+| **Tax & Compliance** (backend, `backend/rules/`, migrations, tests, frontend features) | **Sanjeet** | Reads bookkeeping strictly via `LedgerReader` (`data/fixtures/` until Bookkeeping is live) |
+| **Claims, Hiring, Support** | *Unassigned until Split Checkpoint* | Assigned at Split Checkpoint based on velocity |
 
 ---
 
-## 3. Git Workflow
+## 2. Stub-First & OpenAPI Workflow
 
-- **Branches:**
-  - `main` — Stable, reviewed releases only.
-  - `develop` — Shared integration branch.
-  - `feature/frontend` — Member 1
-  - `feature/backend` — Member 2
-  - `feature/agents` — Member 3
-  - `feature/integrations` — Member 4
-- **Strict Rules:**
-  - **No direct pushes** to `main` or `develop`.
-  - All feature work enters `develop` via **Pull Requests (PRs)** with review and passing checks.
-  - Sync feature branches with `develop` regularly.
-  - Do not commit directly to another member's feature branch without explicit coordination.
-  - Do not overwrite shared files without coordination.
-  - `docs/` is the single source of truth for shared architecture decisions.
+1. **Stub-First Rule:** Shared routes (`/api/v1/auth/me`, `/documents`, `/tasks`, `/reviews`) and `LedgerReader` are implemented first as typed FastAPI stubs returning fixture data (`data/fixtures/`) so Sanjeet is unblocked on Day 1, then swapped for real DB implementations incrementally.
+2. **OpenAPI Export:** `scripts/export_openapi.py` generates `docs/contracts/openapi.json`. CI fails if the committed `openapi.json` is stale. The frontend generates TypeScript API types from it.
 
 ---
 
-## 4. Team Collaboration
+## 3. Phased 6-Day Vertical-Slice Plan
 
-- **Daily Sync:** 15-minute daily standup to surface blockers and contract changes.
-- **Task Tracking:** GitHub Issues for granular tasks; GitHub Projects for sprint/milestone tracking.
-- **Communication:** Discord for async questions and PR review pings.
-- **Technical Decisions:** Any contract or architecture change must be reflected in `docs/`.
-- **Quality:** Continuous integration (CI) checks and regular integration testing on `develop`.
+> **Strategy:** Vertical slices in sequence—spine first, Bookkeeping deep, then Tax & Compliance, then lighter Claims/Hiring/Support, then integration. Do **not** build all six department agents in parallel.
+
+### Phase 0: Setup & Pivot *(Day 1 Morning)*
+- Merge this docs & rules pivot PR into `main`.
+- Set up individual dev Postgres databases (`DATABASE_URL` per developer—never shared) and `.env` from `.env.example`.
+- **Day-1 Verification Step:** Verify exact `GEMINI_MODEL` API identifier, billing/quota, **image input** support, and **function calling** support via the official Google GenAI Python SDK; document confirmed model ID.
+
+### Phase 1: Base Spine & Golden Slice *(Day 1 Afternoon – Day 2)*
+- **Lead:** Shared SQL migrations (`clients`, `user_profiles`, `documents`, `tasks`, `task_events`, `agent_runs`, `tool_executions`, `review_items`, `simulated_actions`, `audit_events`), Supabase Auth JWT + `AUTH_MODE=dev`, Supabase Storage upload, stub-first shared API routes, `scripts/export_openapi.py`, polling worker (`FOR UPDATE SKIP LOCKED`), `Tool Executor`, shared agent runtime (`LLM_MODE=fake|real`), LangGraph checkpointing, `Supervisor` + `Intake` + `Verifier` skeletons, `LedgerReader` fixture stub, and backend half of the **Golden Example** (`hello` agent + `hello` tool + route + migration + test).
+- **Sanjeet:** Frontend app shell (React + TS + Vite + Tailwind + React Router + TanStack Query), OpenAPI TS typegen, auth flow (`AUTH_MODE=dev` + Supabase), document upload UI, SSE `fetch` client + live task timeline, Review Queue UI, `simulated_actions` view, and frontend page for the **Golden Example**.
+
+### Split Checkpoint *(End of Phase 1 / "Base Done")*
+**What "Base Done" Means:**
+- [ ] All shared migrations apply cleanly to a fresh dev Postgres DB.
+- [ ] `POST /api/v1/documents` and `POST /api/v1/tasks` work end-to-end with the polling worker picking up a task and streaming SSE `task_events` to the frontend timeline.
+- [ ] `review_items` pause (`waiting_approval`) and resume (`/reviews/{id}/decide`) work end-to-end.
+- [ ] Golden Example vertical slice (`hello` agent + tool + route + migration + `pytest` with `LLM_MODE=fake` + frontend page) passes `pytest`, `ruff`, OpenAPI diff check, and frontend build.
+- [ ] Locked paths (`backend/core/`, `backend/db/`, `backend/schemas/shared/`, `backend/tools/framework/`, `backend/agents/framework/`) are **frozen**; subsequent edits require `docs/contracts/CHANGE_REQUESTS.md`.
+- [ ] Assign **Claims**, **Hiring**, and **Support** owners based on remaining time.
+
+### Phase 2: Bookkeeping Deep *(Day 3 — Lead)*
+- Invoice/bill vision extraction tool, deterministic GSTIN/math/duplicate validation (`backend/rules/`), expense categorization, bank statement matching, balanced double-entry `ledger_entries`, threshold-based `review_items` escalation, **Verifier** independent check, and Bookkeeping frontend workspace.
+
+### Phase 3: Tax & Compliance *(Day 4 — Sanjeet)*
+- Deterministic GST engine (`backend/rules/gst/`) reading via `LedgerReader`, `GstReturnDraft`, doubtful-ITC & pre-filing approval gates, `simulated_actions` (`gst_filing`), statutory compliance calendar (`obligations`, `alerts`), notice-reply escalation, and Tax & Compliance UI.
+
+### Phase 4: Insurance Claims *(Day 5 Morning — Assigned Owner)*
+- Lighter vertical slice: policy/bill intake, coverage check, claim packet, always-approve gate before `simulated_actions` (`insurer_submission`), and Claims UI.
+
+### Phase 5: Hiring *(Day 5 Afternoon — Assigned Owner)*
+- Lighter vertical slice: resume screening, ranked shortlist (automatic release), approval gate before offer (`simulated_actions`), and Hiring UI.
+
+### Phase 6: Support *(Day 6 Morning — Assigned Owner)*
+- Lighter vertical slice: client-record-grounded Q&A, automatic escalation on refunds, disputes, complaints, negative sentiment, or ungrounded answers, and Support UI.
+
+### Phase 7: Integration & Demo *(Day 6 Afternoon — Both)*
+- Wire Tax directly to live Bookkeeping `LedgerReader` implementation.
+- Seed realistic Indian SMB fixtures in `data/` for a full **monthly close** + multi-service demo.
+- Run full `pytest` (`LLM_MODE=fake`), `ruff`, OpenAPI CI check, and verify clean local startup from scratch.
 
 ---
 
-## 5. Phased Development Sequence & Initial Task Breakdown
+## 4. Git Workflow
 
-### Phase 1: Foundation & Contracts Validation
-*Goal: Establish runnable skeletons, database schema, auth, and verified external API access.*
-- **Member 1:** Initialize Vite + React + TypeScript + Tailwind; set up routing, dark theme tokens, and Supabase Auth login screen.
-- **Member 2:** Initialize FastAPI app, `.env` config, Supabase migrations + RLS policies, JWT/org resolution middleware, and health/auth endpoints.
-- **Member 3:** Validate Gemini API access & model identifier; set up LangChain/LangGraph skeleton and LangSmith tracing.
-- **Member 4:** Verify Crustdata & Olostep API credentials, endpoints, and rate limits; draft Pydantic tool schemas with Member 3.
+- **`main` is protected:** No direct pushes or commits to `main`. There is **no `develop` branch**.
+- **Short-lived branches:** Name branches `<owner>/<task>`, e.g., `lead/bookkeeping-extraction`, `sanjeet/tax-gst-engine`.
+- **Small PRs:** Keep PRs focused; reviewed by the other developer before merging to `main`.
+- **Daily Rebase & Tags:** Rebase active branches on `main` daily. Tag key milestones (e.g., `base-done`, `mvp-demo`).
+- **Retired Legacy Branches:** Existing remote branches `origin/develop`, `origin/feature/agents`, `origin/feature/backend`, `origin/feature/frontend`, and `origin/feature/integrations` are **retired after this Phase 0 docs PR is merged** and replaced by `main` + short-lived branches.
 
-### Phase 2: Core Execution & Adapters
-*Goal: Connect API -> Task Persistence -> Tool Executor -> Provider Adapters -> LangGraph.*
-- **Member 1:** Build AppShell/Sidebar, Dashboard, AI Workspace, and My Tasks views wired to `/api/v1/conversations` and `/api/v1/tasks`.
-- **Member 2:** Implement `tasks`, `subtasks`, `task_events` persistence, SSE endpoint, and the centralized `Tool Executor`.
-- **Member 3:** Implement Request Understanding, Supervisor, Planner, Worker Factory, and initial Sales Worker Templates calling `execute_tool`.
-- **Member 4:** Implement Crustdata and Olostep adapters with retries, error normalization, and `integration_usage` tracking; write `tests/integrations/`.
+---
 
-### Phase 3: Verification, Reports & Visualization
-*Goal: Complete the Sales Prospect Research workflow end-to-end.*
-- **Member 1:** Build Task Execution view with **React Flow** graph, authenticated SSE client, Reports viewer (9 sections + evidence), and Approvals/Team/Settings screens.
-- **Member 2:** Implement `reports`, `report_evidence`, `approvals`, `audit_events` endpoints and `tests/security/`.
-- **Member 3:** Implement Comparison Analyst (documented rubric), Verification Engine, and Report Generator (9-section output).
-- **Member 4:** Build end-to-end evaluation scenarios in `tests/evaluation/` using realistic Indian software prospect queries.
+## 5. Daily Sync & Antigravity Working Rules
 
-### Phase 4: Integration Hardening & MVP Release
-*Goal: End-to-end testing, security verification, and `develop` -> `main` release.*
-- **All Members:** Run full E2E Sales Prospect Research tests, verify SSE reconnection, audit RLS & RBAC boundaries, and prepare deployment to Vercel (frontend) and Render (backend).
+- **Daily 10-Minute Sync:** Share what shipped, review any pending entries in `docs/contracts/CHANGE_REQUESTS.md`, and unblock dependencies.
+- **Antigravity Rules:** Every coding session must follow [`AGENTS.md`](../AGENTS.md)—read required docs first, respect domain ownership and locked paths, never touch `float` for money, run `pytest` (`LLM_MODE=fake`) and `ruff` before finishing, and log shared contract needs in `docs/contracts/CHANGE_REQUESTS.md`.
