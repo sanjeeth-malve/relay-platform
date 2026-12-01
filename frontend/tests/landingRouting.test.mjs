@@ -50,28 +50,34 @@ test("internal navigation routes Overview to /app without hijacking public /", (
   assert.deepEqual(getBreadcrumbs("/activity"), ["Activity & Audit"]);
 });
 
-test("App.tsx exposes public /, /login, temporary /silk-preview, and Stage 1 authenticated routes", async () => {
+test("AppRouter auto-discovers feature routes and preserves public /, /login, temporary /silk-preview, and shell routes", async () => {
   const appSource = await readFile(path.join(SRC_DIR, "App.tsx"), "utf8");
+  const routerSource = await readFile(path.join(SRC_DIR, "app/router.tsx"), "utf8");
+  const registrySource = await readFile(
+    path.join(SRC_DIR, "app/featureLoader.ts"),
+    "utf8",
+  );
 
-  const publicLandingIdx = appSource.indexOf(
+  assert.ok(appSource.includes("<AppProviders>") && appSource.includes("<AppRouter />"));
+  assert.ok(
+    registrySource.includes('import.meta.glob') &&
+      registrySource.includes('../features/*/routes.tsx'),
+    "Feature registry must auto-discover src/features/*/routes.tsx via import.meta.glob",
+  );
+
+  const publicLandingIdx = routerSource.indexOf(
     '<Route path="/" element={<LandingPage />} />',
   );
-  const loginIdx = appSource.indexOf('<Route path="/login" element={<LoginPage />} />');
-  const silkPreviewIdx = appSource.indexOf('path="/silk-preview"');
-  const appShellIdx = appSource.indexOf("<Route element={<AppShell />}>");
-  const appDashboardIdx = appSource.indexOf(
-    '<Route path="/app" element={<DashboardPage />} />',
-  );
+  const loginIdx = routerSource.indexOf('<Route path="/login" element={<LoginPage />} />');
+  const silkPreviewIdx = routerSource.indexOf('path="/silk-preview"');
+  const appShellIdx = routerSource.indexOf("<Route element={<AppShell />}>");
+  const discoveredIdx = routerSource.indexOf("discovered.routes.map");
 
   assert.notEqual(publicLandingIdx, -1, "Missing public / route for LandingPage");
   assert.notEqual(loginIdx, -1, "Missing /login route");
   assert.notEqual(silkPreviewIdx, -1, "Temporary /silk-preview route must remain");
   assert.notEqual(appShellIdx, -1, "Missing AppShell layout route");
-  assert.notEqual(
-    appDashboardIdx,
-    -1,
-    "Missing /app route for authenticated DashboardPage",
-  );
+  assert.notEqual(discoveredIdx, -1, "Missing discovered.routes.map in router.tsx");
   assert.ok(
     publicLandingIdx < appShellIdx,
     "Public LandingPage route must stay outside AppShell",
@@ -81,25 +87,30 @@ test("App.tsx exposes public /, /login, temporary /silk-preview, and Stage 1 aut
     "LoginPage route must stay outside AppShell",
   );
   assert.ok(
-    appDashboardIdx > appShellIdx,
-    "/app DashboardPage route must stay inside AppShell",
+    discoveredIdx > appShellIdx,
+    "Auto-discovered feature routes must stay inside AppShell",
   );
 
-  for (const routePath of [
-    'path="/documents"',
-    'path="/bookkeeping"',
-    'path="/reviews"',
-    'path="/reports"',
-    'path="/activity"',
-    'path="/tasks"',
-    'path="/tasks/:taskId"',
-    'path="/reports/:reportId"',
-    'path="/approvals"',
-    'path="/profile"',
-    'path="/settings"',
-    'path="*"',
+  for (const domain of [
+    "dashboard",
+    "documents",
+    "tasks",
+    "reviews",
+    "bookkeeping",
+    "tax",
+    "compliance",
+    "claims",
+    "hiring",
+    "support",
   ]) {
-    assert.ok(appSource.includes(routePath), `Expected route ${routePath} in App.tsx`);
+    const routesFile = await readFile(
+      path.join(SRC_DIR, `features/${domain}/routes.tsx`),
+      "utf8",
+    );
+    assert.ok(
+      routesFile.includes("featureRoutes") && routesFile.includes("featureNav"),
+      `Feature ${domain}/routes.tsx must export featureRoutes and featureNav`,
+    );
   }
 });
 
