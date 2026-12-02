@@ -23,5 +23,7 @@ class ReviewItem(BaseModel):
 
 
 class ReviewDecision(BaseModel):
+    """Decision payload: optional `decision` object may carry `notes` and `edits`."""
+
     status: Literal[ReviewStatus.approved, ReviewStatus.rejected, ReviewStatus.modified]
     decision: dict[str, Any] | None = None

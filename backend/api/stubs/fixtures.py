@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from backend.auth.dependencies import DEV_ORGANIZATION_ID
+from backend.core.config import get_settings
+from backend.core.errors import ConflictError
 from backend.schemas.bookkeeping import Client
 from backend.schemas.shared.documents import DocumentOut
 from backend.schemas.shared.enums import (
@@ -40,15 +44,25 @@ _INITIAL_DOCUMENTS: list[DocumentOut] = [
         id=DOC_INVOICE_ID,
         client_id=DEV_ORGANIZATION_ID,
         kind=DocumentKind.invoice,
-        storage_path=f"{DEV_ORGANIZATION_ID}/2026-11/inv-001.jpg",
+        storage_path=f"relay_dev/{DEV_ORGANIZATION_ID}/{DOC_INVOICE_ID}/inv-001.jpg",
         status=DocumentStatus.processed,
+        original_filename="inv-001.jpg",
+        content_type="image/jpeg",
+        size_bytes=245760,
+        uploaded_at=_BASE_TIME,
+        download_url=None,
     ),
     DocumentOut(
         id=DOC_BANK_ID,
         client_id=DEV_ORGANIZATION_ID,
         kind=DocumentKind.bank_statement,
-        storage_path=f"{DEV_ORGANIZATION_ID}/2026-11/hdfc-nov-2026.pdf",
+        storage_path=f"relay_dev/{DEV_ORGANIZATION_ID}/{DOC_BANK_ID}/hdfc-nov-2026.pdf",
         status=DocumentStatus.processed,
+        original_filename="hdfc-nov-2026.pdf",
+        content_type="application/pdf",
+        size_bytes=512000,
+        uploaded_at=_BASE_TIME,
+        download_url=None,
     ),
 ]
 
@@ -86,8 +100,21 @@ _INITIAL_REVIEWS: list[ReviewItem] = [
 
 _DOCUMENTS: dict[UUID, DocumentOut] = {}
 _TASKS: dict[UUID, TaskOut] = {}
-_IDEMPOTENCY_INDEX: dict[tuple[UUID, str], UUID] = {}
+_IDEMPOTENCY_INDEX: dict[tuple[UUID, str], tuple[UUID, str]] = {}
 _REVIEWS: dict[UUID, ReviewItem] = {}
+
+
+def _hash_task_payload(payload: TaskCreate) -> str:
+    canonical = json.dumps(
+        {
+            "type": payload.type.value,
+            "message": payload.message,
+            "document_ids": [str(doc_id) for doc_id in payload.document_ids],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def reset_stub_store() -> None:
@@ -101,7 +128,16 @@ def reset_stub_store() -> None:
         _DOCUMENTS[doc.id] = doc.model_copy(deep=True)
     for task in _INITIAL_TASKS:
         _TASKS[task.id] = task.model_copy(deep=True)
-        _IDEMPOTENCY_INDEX[(task.organization_id, task.idempotency_key)] = task.id
+        seed_payload = TaskCreate(
+            type=task.type,
+            message=task.message,
+            document_ids=task.document_ids,
+            idempotency_key=task.idempotency_key,
+        )
+        _IDEMPOTENCY_INDEX[(task.organization_id, task.idempotency_key)] = (
+            task.id,
+            _hash_task_payload(seed_payload),
+        )
     for review in _INITIAL_REVIEWS:
         _REVIEWS[review.id] = review.model_copy(deep=True)
 
@@ -135,15 +171,23 @@ def add_stub_document(
     organization_id: UUID,
     kind: DocumentKind,
     filename: str,
+    content_type: str | None = None,
+    size_bytes: int | None = None,
 ) -> DocumentOut:
     doc_id = uuid4()
     safe_name = filename.replace("/", "_").replace("\\", "_") or "upload.bin"
+    schema = get_settings().DB_SCHEMA
     doc = DocumentOut(
         id=doc_id,
         client_id=organization_id,
         kind=kind,
-        storage_path=f"{organization_id}/uploads/{doc_id}_{safe_name}",
+        storage_path=f"{schema}/{organization_id}/{doc_id}/{safe_name}",
         status=DocumentStatus.uploaded,
+        original_filename=safe_name,
+        content_type=content_type,
+        size_bytes=size_bytes,
+        uploaded_at=datetime.now(UTC),
+        download_url=None,
     )
     _DOCUMENTS[doc.id] = doc
     return doc
@@ -155,9 +199,16 @@ def create_or_get_stub_task(
     payload: TaskCreate,
 ) -> TaskOut:
     key = (organization_id, payload.idempotency_key)
-    existing_id = _IDEMPOTENCY_INDEX.get(key)
-    if existing_id is not None and existing_id in _TASKS:
-        return _TASKS[existing_id]
+    payload_hash = _hash_task_payload(payload)
+    existing = _IDEMPOTENCY_INDEX.get(key)
+    if existing is not None:
+        existing_id, existing_hash = existing
+        if existing_hash != payload_hash:
+            raise ConflictError(
+                "idempotency_key was already used with a different request payload."
+            )
+        if existing_id in _TASKS:
+            return _TASKS[existing_id]
 
     now = datetime.now(UTC)
     task = TaskOut(
@@ -172,7 +223,7 @@ def create_or_get_stub_task(
         updated_at=now,
     )
     _TASKS[task.id] = task
-    _IDEMPOTENCY_INDEX[key] = task.id
+    _IDEMPOTENCY_INDEX[key] = (task.id, payload_hash)
     return task
 
 

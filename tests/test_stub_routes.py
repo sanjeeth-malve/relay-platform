@@ -70,6 +70,12 @@ def test_documents_stub_routes(client: TestClient) -> None:
     doc = upload.json()
     assert doc["kind"] == "invoice"
     assert doc["status"] == "uploaded"
+    assert doc["storage_path"].startswith(f"relay_dev/{doc['client_id']}/{doc['id']}/")
+    assert doc["original_filename"] == "bill.jpg"
+    assert doc["content_type"] == "image/jpeg"
+    assert doc["size_bytes"] == len(b"fake-image-bytes")
+    assert doc["uploaded_at"] is not None
+    assert doc["download_url"] is None
 
     listing = client.get("/api/v1/documents?limit=10&offset=0")
     assert listing.status_code == 200
@@ -95,6 +101,14 @@ def test_tasks_create_idempotency_list_get_cancel(client: TestClient) -> None:
     second = client.post("/api/v1/tasks", json=payload)
     assert second.status_code == 202
     assert second.json()["id"] == first_body["id"]
+
+    different_payload = {
+        **payload,
+        "message": "Different message with same idempotency_key",
+    }
+    mismatch = client.post("/api/v1/tasks", json=different_payload)
+    assert mismatch.status_code == 409
+    assert mismatch.json()["error"]["code"] == "CONFLICT"
 
     listing = client.get("/api/v1/tasks")
     assert listing.status_code == 200

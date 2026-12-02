@@ -67,3 +67,9 @@ class ReviewStatus(StrEnum):
     approved = "approved"
     rejected = "rejected"
     modified = "modified"
+
+
+class AgentResultStatus(StrEnum):
+    completed = "completed"
+    needs_review = "needs_review"
+    failed = "failed"

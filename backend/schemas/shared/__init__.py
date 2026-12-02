@@ -3,6 +3,7 @@
 from backend.schemas.shared.agents import AgentResult, SimulatedAction
 from backend.schemas.shared.documents import DocumentOut
 from backend.schemas.shared.enums import (
+    AgentResultStatus,
     DocumentKind,
     DocumentStatus,
     EventType,
@@ -19,6 +20,7 @@ from backend.schemas.shared.tasks import TaskCreate, TaskEvent, TaskOut
 
 __all__ = [
     "AgentResult",
+    "AgentResultStatus",
     "DocumentKind",
     "DocumentOut",
     "DocumentStatus",

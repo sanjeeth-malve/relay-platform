@@ -21,7 +21,14 @@ from backend.schemas.bookkeeping import (
     PartyInfo,
 )
 from backend.schemas.compliance import Obligation
-from backend.schemas.shared import AgentResult, Money, Period, SimulatedAction, UtcDatetime
+from backend.schemas.shared import (
+    AgentResult,
+    AgentResultStatus,
+    Money,
+    Period,
+    SimulatedAction,
+    UtcDatetime,
+)
 from backend.schemas.tax import GstReturnDraft, TaxBreakup
 
 
@@ -180,8 +187,22 @@ def test_domain_schemas_serialize_money_as_strings() -> None:
     )
     assert ob.period == "2026-11"
 
-    res = AgentResult(agent_name="bookkeeping", status="completed", confidence=0.9)
+    res = AgentResult(
+        agent_name="bookkeeping",
+        status=AgentResultStatus.completed,
+        confidence=0.9,
+    )
     assert res.needs_review is False
+
+    for valid_status in ("completed", "needs_review", "failed"):
+        r = AgentResult(agent_name="tax", status=valid_status, confidence=0.5)  # type: ignore[arg-type]
+        assert r.status == valid_status
+
+    with pytest.raises(ValidationError):
+        AgentResult(agent_name="tax", status="unknown_status", confidence=0.5)  # type: ignore[arg-type]
+
+    with pytest.raises(ValidationError):
+        AgentResult(agent_name="tax", status=AgentResultStatus.completed, confidence=1.2)
 
     sim = SimulatedAction(
         id=uuid4(),

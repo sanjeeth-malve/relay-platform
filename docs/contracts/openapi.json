@@ -110,6 +110,28 @@
             "title": "Client Id",
             "type": "string"
           },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -118,12 +140,46 @@
           "kind": {
             "$ref": "#/components/schemas/DocumentKind"
           },
+          "original_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Filename"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
           "status": {
             "$ref": "#/components/schemas/DocumentStatus"
           },
           "storage_path": {
             "title": "Storage Path",
             "type": "string"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
           }
         },
         "required": [
@@ -288,6 +344,7 @@
         "type": "object"
       },
       "ReviewDecision": {
+        "description": "Decision payload: optional `decision` object may carry `notes` and `edits`.",
         "properties": {
           "decision": {
             "anyOf": [

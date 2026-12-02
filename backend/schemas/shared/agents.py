@@ -7,12 +7,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from backend.schemas.shared.enums import AgentResultStatus
 from backend.schemas.shared.primitives import UtcDatetime
 
 
 class AgentResult(BaseModel):
     agent_name: str
-    status: str
+    status: AgentResultStatus
     data: dict[str, Any] = Field(default_factory=dict)
     evidence: list[Any] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)

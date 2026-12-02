@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from backend.schemas.shared.enums import DocumentKind, DocumentStatus
+from backend.schemas.shared.primitives import UtcDatetime
 
 
 class DocumentOut(BaseModel):
@@ -15,3 +16,8 @@ class DocumentOut(BaseModel):
     kind: DocumentKind
     storage_path: str
     status: DocumentStatus
+    original_filename: str | None = None
+    content_type: str | None = None
+    size_bytes: int | None = None
+    uploaded_at: UtcDatetime | None = None
+    download_url: str | None = None

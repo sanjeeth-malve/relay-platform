@@ -31,11 +31,13 @@ async def upload_document(
     kind: DocumentKind = Form(DocumentKind.invoice),
     current_user: AuthContext = Depends(get_current_user),
 ) -> DocumentOut:
-    await file.read()
+    content = await file.read()
     return add_stub_document(
         organization_id=current_user.organization_id,
         kind=kind,
         filename=file.filename or "upload.bin",
+        content_type=file.content_type,
+        size_bytes=len(content),
     )
 
 
