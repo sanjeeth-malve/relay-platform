@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -10,6 +13,8 @@ from backend.api.discovery import discover_routers
 from backend.core.config import Settings, get_settings
 from backend.core.errors import register_error_handlers
 from backend.core.logging import configure_logging
+from backend.db.connection import collect_redaction_secrets
+from backend.db.session import get_db_manager
 
 
 class HealthResponse(BaseModel):
@@ -25,12 +30,22 @@ def create_app(
 ) -> FastAPI:
     """Build and configure the FastAPI application with auto-discovered routes."""
     cfg = settings or get_settings()
-    configure_logging(level=cfg.LOG_LEVEL, extra_secrets=cfg.secret_values())
+    configure_logging(level=cfg.LOG_LEVEL, extra_secrets=collect_redaction_secrets(cfg))
+
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+        db_manager = get_db_manager(fastapi_app)
+        db_manager.init_if_configured(cfg)
+        try:
+            yield
+        finally:
+            await db_manager.dispose()
 
     app = FastAPI(
         title="RELAY API",
         version="0.1.0",
         description="RELAY — the full-stack AI firm backend API",
+        lifespan=lifespan,
     )
 
     app.add_middleware(

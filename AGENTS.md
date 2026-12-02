@@ -62,8 +62,8 @@ If any documents conflict, **stop and report the conflict** instead of guessing.
 backend/
   main.py
   core/              config, logging, errors, events, agent runtime, llm wrapper   [LOCKED after base]
-  db/                connection and shared repositories                            [LOCKED after base]
-  auth/
+  db/                connection, session, and shared repositories                   [LOCKED after base; Sanjeeth-owned]
+  auth/              shared auth spine & prod JWT (Lead-owned; AUTH_MODE=dev mapping in dependencies.py Sanjeeth-owned per CR-008)
   schemas/shared/    common enums, event types, error envelope, AgentResult, ToolSpec [LOCKED after base]
   schemas/<domain>.py   bookkeeping.py, tax.py, compliance.py, claims.py, hiring.py, support.py
   tools/framework/   ToolSpec, registry, Tool Executor                            [LOCKED]
@@ -96,20 +96,23 @@ Adding an agent, tool, route, migration, or frontend feature **must NOT** requir
 
 | Owner | Base Phase Ownership | Domain Phase Ownership |
 | :--- | :--- | :--- |
-| **Lead** | Docs, backend spine (`core/`, `db/`, `auth/`, `tools/framework/`, `agents/framework/`, `schemas/shared/`), Intake, Supervisor, Verifier | `bookkeeping` (backend, rules, migrations, tests, domain UI) |
-| **Sanjeet** | Frontend shell, auth/layout, shared SSE timeline & Review Queue UI | `tax` and `compliance` (backend, rules, migrations, tests, frontend features) |
+| **Lead** | Docs & shared contracts, shared runtime/framework spine (`core/`, `tools/framework/`, `agents/framework/`, `schemas/shared/`), shared auth framework & production Supabase JWT verification/rollout (`auth/`), polling worker, Supervisor, Verifier | Unassigned/non-transferred components (including Bookkeeping UI unless separately reassigned) |
+| **Sanjeeth** | Shared database infrastructure, shared SQL migrations (`supabase/migrations/`), DB connection & persistence layer (`db/`), Supabase Storage foundation, Document Upload & Intake, Bookkeeping document workflow + workflow auth integration & `backend/auth/dependencies.py` dev-mode (`AUTH_MODE=dev`) identity mapping (`CR-008` approved), Frontend shell (auth/layout, shared SSE timeline & Review Queue UI) | `bookkeeping` (backend, document workflow, rules, migrations, tests, AI integration), `tax` and `compliance` (backend, rules, migrations, tests, frontend features) |
 | *Unassigned until split checkpoint* | — | `claims`, `hiring`, `support` |
 
-**Locked Paths:**
-- `backend/core/`, `backend/db/`, `backend/schemas/shared/` are **LOCKED after base**.
-- `backend/tools/framework/` and `backend/agents/framework/` are **LOCKED**.
+**Locked Paths & Ownership Boundaries:**
+- `backend/core/` and `backend/schemas/shared/` are **Lead-owned** and **LOCKED after base**.
+- `backend/tools/framework/` and `backend/agents/framework/` are **Lead-owned** and **LOCKED**.
+- `backend/db/` (database connection, session management, persistence layer, and shared repositories) is **Sanjeeth-owned** during active DB/Base construction and **LOCKED after base** once shared persistence is finalized.
+- Sanjeeth is authorized to implement and update `backend/db/`, shared and bookkeeping SQL migrations (`supabase/migrations/`, append-only `<YYYYMMDDHHMMSS>_sanjeet_<domain>_<description>.sql`), the Supabase Storage foundation, Document Upload & Intake modules/endpoints (`backend/api/routes/documents.py`, Intake logic within frozen API contracts), and Bookkeeping document workflow/backend/rules/AI integration. Under approved **`CR-008`**, Sanjeeth also owns `backend/auth/dependencies.py` **development-mode (`AUTH_MODE=dev`) identity mapping only** and the authentication integration required by the Bookkeeping document workflow.
+- Lead retains ownership and authority over `backend/core/`, shared `backend/auth/` framework & runtime and production Supabase JWT authentication/rollout (`AUTH_MODE=prod`), `backend/schemas/shared/`, `backend/tools/framework/`, `backend/agents/framework/`, polling worker orchestration, `Supervisor`, `Verifier`, Bookkeeping UI (unless separately reassigned), and any components not explicitly transferred.
 - `docs/DATA_CONTRACTS.md` shared models: owners may **extend** them in `docs/contracts/<domain>.md`, never rename or remove shared fields without a change request.
 - Cross-domain data rule: **Tax** reads bookkeeping data **only** through the `LedgerReader` interface (`list_invoices`, `list_ledger_entries`, `get_period_status`), backed by `data/fixtures/` until Bookkeeping is live.
 
 ### What To Do When a Shared or Locked Change Is Needed
-1. **Do NOT edit the locked or shared file.**
+1. **Do NOT edit an unowned locked or shared file directly.** Even for owned shared infrastructure (`backend/db/`, shared migrations, Supabase Storage foundation, or shared API routes), coordinate changes affecting shared interfaces, schemas, or cross-domain behavior with the Lead via PR review and `docs/contracts/CHANGE_REQUESTS.md`.
 2. Add a new entry to `docs/contracts/CHANGE_REQUESTS.md` describing the exact change, affected files, and migration/contract impact.
-3. **STOP** and wait for the other developer's approval before proceeding with that change.
+3. **STOP** and wait for the other developer's review and approval before proceeding with that change.
 
 ---
 

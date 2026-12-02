@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import scripts.migrate as migrate_module
 from backend.core.config import Settings
 from scripts.migrate import (
     apply_migrations_on_connection,
@@ -17,20 +18,44 @@ from scripts.migrate import (
 
 
 class _FakeConn:
-    def __init__(self, applied: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        applied: set[str] | None = None,
+        *,
+        schema_exists: bool = True,
+        migrations_table_exists: bool = True,
+    ) -> None:
         self.executed: list[tuple[str, tuple[object, ...]]] = []
+        self.execute_calls: list[tuple[str, tuple[object, ...]]] = []
+        self.fetch_calls: list[tuple[str, tuple[object, ...]]] = []
         self.applied = set(applied or ())
+        self.schema_exists = schema_exists
+        self.migrations_table_exists = migrations_table_exists
+        self.transactions_started = 0
         self.closed = False
 
     async def execute(self, query: str, *args: object) -> None:
         self.executed.append((query, args))
+        self.execute_calls.append((query, args))
 
     async def fetch(self, query: str, *args: object) -> list[dict[str, object]]:
         self.executed.append((query, args))
+        self.fetch_calls.append((query, args))
+        if "pg_catalog.pg_namespace" in query:
+            if not self.schema_exists:
+                return []
+            schema_name = str(args[0]) if args else "relay_lead"
+            return [
+                {
+                    "schema_name": schema_name,
+                    "table_name": "schema_migrations" if self.migrations_table_exists else None,
+                }
+            ]
         return [{"filename": name} for name in sorted(self.applied)]
 
     @asynccontextmanager
     async def transaction(self):
+        self.transactions_started += 1
         yield
 
     async def close(self) -> None:
@@ -124,3 +149,150 @@ async def test_list_and_dry_run_print_schema_and_never_dsn(
     dry_out = capsys.readouterr().out
     assert "Schema: relay_sanjeet" in dry_out
     assert m1.name in dry_out
+
+
+async def test_dry_run_when_schema_missing_performs_zero_writes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    m1 = tmp_path / "20261201100000_lead_shared_init.sql"
+    m2 = tmp_path / "20261201120000_lead_shared_tasks.sql"
+    m1.write_text("CREATE TABLE clients (id uuid PRIMARY KEY);", encoding="utf-8")
+    m2.write_text("CREATE TABLE tasks (id uuid PRIMARY KEY);", encoding="utf-8")
+
+    conn = _FakeConn(schema_exists=False, migrations_table_exists=False)
+    code = await apply_migrations_on_connection(
+        conn,
+        schema="relay_sanjeet",
+        migrations=discover_migrations(tmp_path),
+        dry_run=True,
+    )
+    assert code == 0
+    assert conn.execute_calls == []
+    assert conn.transactions_started == 0
+    assert len(conn.fetch_calls) == 1
+    assert "pg_catalog.pg_namespace" in conn.fetch_calls[0][0]
+    assert conn.fetch_calls[0][1] == ("relay_sanjeet",)
+
+    out = capsys.readouterr().out
+    assert "Schema 'relay_sanjeet' does not exist yet" in out
+    assert f"[dry-run] Would apply to schema 'relay_sanjeet': {m1.name}" in out
+    assert f"[dry-run] Would apply to schema 'relay_sanjeet': {m2.name}" in out
+
+
+async def test_dry_run_when_tracking_table_missing_performs_zero_writes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    m1 = tmp_path / "20261201100000_lead_shared_init.sql"
+    m1.write_text("CREATE TABLE clients (id uuid PRIMARY KEY);", encoding="utf-8")
+
+    conn = _FakeConn(schema_exists=True, migrations_table_exists=False)
+    code = await apply_migrations_on_connection(
+        conn,
+        schema="relay_sanjeet",
+        migrations=discover_migrations(tmp_path),
+        dry_run=True,
+    )
+    assert code == 0
+    assert conn.execute_calls == []
+    assert conn.transactions_started == 0
+    assert len(conn.fetch_calls) == 1
+    assert "pg_catalog.pg_namespace" in conn.fetch_calls[0][0]
+
+    out = capsys.readouterr().out
+    assert "Tracking table 'relay_sanjeet.schema_migrations' does not exist yet" in out
+    assert f"[dry-run] Would apply to schema 'relay_sanjeet': {m1.name}" in out
+
+
+async def test_dry_run_when_schema_and_table_exist_reads_applied_without_writes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    m1 = tmp_path / "20261201100000_lead_shared_init.sql"
+    m2 = tmp_path / "20261201120000_lead_shared_tasks.sql"
+    m1.write_text("CREATE TABLE clients (id uuid PRIMARY KEY);", encoding="utf-8")
+    m2.write_text("CREATE TABLE tasks (id uuid PRIMARY KEY);", encoding="utf-8")
+
+    conn = _FakeConn(
+        applied={m1.name},
+        schema_exists=True,
+        migrations_table_exists=True,
+    )
+    code = await apply_migrations_on_connection(
+        conn,
+        schema="relay_sanjeet",
+        migrations=discover_migrations(tmp_path),
+        dry_run=True,
+    )
+    assert code == 0
+    assert conn.execute_calls == []
+    assert conn.transactions_started == 0
+    assert [stmt for stmt, _ in conn.fetch_calls] == [
+        conn.fetch_calls[0][0],
+        'SELECT filename FROM "relay_sanjeet".schema_migrations;',
+    ]
+
+    out = capsys.readouterr().out
+    assert m1.name not in out
+    assert f"[dry-run] Would apply to schema 'relay_sanjeet': {m2.name}" in out
+
+    conn_all_applied = _FakeConn(
+        applied={m1.name, m2.name},
+        schema_exists=True,
+        migrations_table_exists=True,
+    )
+    assert (
+        await apply_migrations_on_connection(
+            conn_all_applied,
+            schema="relay_sanjeet",
+            migrations=discover_migrations(tmp_path),
+            dry_run=True,
+        )
+        == 0
+    )
+    assert conn_all_applied.execute_calls == []
+    assert conn_all_applied.transactions_started == 0
+    assert (
+        "All migrations are already applied in schema 'relay_sanjeet'." in capsys.readouterr().out
+    )
+
+
+async def test_dry_run_with_database_url_performs_no_writes_and_redacts_dsn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    m1 = tmp_path / "20261201100000_lead_shared_init.sql"
+    m2 = tmp_path / "20261201120000_lead_shared_tasks.sql"
+    m1.write_text("CREATE TABLE clients (id uuid PRIMARY KEY);", encoding="utf-8")
+    m2.write_text("CREATE TABLE tasks (id uuid PRIMARY KEY);", encoding="utf-8")
+
+    fake_conn = _FakeConn(
+        applied={m1.name},
+        schema_exists=True,
+        migrations_table_exists=True,
+    )
+    connect_calls: list[str] = []
+
+    async def _fake_connect(dsn: str) -> _FakeConn:
+        connect_calls.append(dsn)
+        return fake_conn
+
+    monkeypatch.setattr(migrate_module.asyncpg, "connect", _fake_connect)
+
+    dsn = "postgresql://postgres:supersecret@db.example.com:5432/postgres"
+    settings = Settings(
+        DB_SCHEMA="relay_sanjeet",
+        DATABASE_URL=dsn,
+        _env_file=None,
+    )
+    code = await run_migrations(migrations_dir=tmp_path, dry_run=True, settings=settings)
+
+    assert code == 0
+    assert connect_calls == [dsn]
+    assert fake_conn.execute_calls == []
+    assert fake_conn.transactions_started == 0
+    assert fake_conn.closed is True
+
+    out = capsys.readouterr().out
+    assert "supersecret" not in out
+    assert f"[dry-run] Would apply to schema 'relay_sanjeet': {m2.name}" in out
+    assert m1.name not in out

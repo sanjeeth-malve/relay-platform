@@ -12,7 +12,16 @@ from backend.core.errors import BadRequestError, ForbiddenError, NotImplementedE
 from backend.schemas.shared.enums import Role
 
 DEV_USER_ID = UUID("11111111-1111-4111-8111-111111111111")
+DEV_CLIENT_USER_ID = DEV_USER_ID
+DEV_REVIEWER_USER_ID = UUID("11111111-1111-4111-8111-111111111112")
+DEV_ADMIN_USER_ID = UUID("11111111-1111-4111-8111-111111111113")
 DEV_ORGANIZATION_ID = UUID("22222222-2222-4222-8222-222222222222")
+
+_DEV_USER_IDS_BY_ROLE: dict[Role, UUID] = {
+    Role.client: DEV_CLIENT_USER_ID,
+    Role.reviewer: DEV_REVIEWER_USER_ID,
+    Role.admin: DEV_ADMIN_USER_ID,
+}
 
 
 class AuthContext(BaseModel):
@@ -41,7 +50,7 @@ async def get_current_user(
             ) from exc
 
     return AuthContext(
-        user_id=DEV_USER_ID,
+        user_id=_DEV_USER_IDS_BY_ROLE[role],
         organization_id=DEV_ORGANIZATION_ID,
         role=role,
     )

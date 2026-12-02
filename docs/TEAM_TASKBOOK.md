@@ -9,12 +9,14 @@
 
 | Area | Primary Owner | Notes |
 | :--- | :--- | :--- |
-| **Docs & Shared Contracts** | **Lead** | Coordinates changes via `docs/contracts/CHANGE_REQUESTS.md` |
-| **Backend Spine** (`core/`, `db/`, `auth/`, `schemas/shared/`, `tools/framework/`, `agents/framework/`, shared migrations) | **Lead** | Locked after Base phase |
-| **Core Agents** (`Supervisor`, `Intake`, `Verifier`) | **Lead** | Shared runtime + LangGraph `StateGraph` |
-| **Frontend Shell** (Vite app, auth, layout, SSE timeline, Review Queue UI, OpenAPI TS codegen) | **Sanjeet** | Built against stub-first endpoints on Day 1 |
-| **Bookkeeping** (backend, `backend/rules/`, migrations, tests, frontend feature) | **Lead** | Deep vertical slice |
-| **Tax & Compliance** (backend, `backend/rules/`, migrations, tests, frontend features) | **Sanjeet** | Reads bookkeeping strictly via `LedgerReader` (`data/fixtures/` until Bookkeeping is live) |
+| **Docs & Shared Contracts** | **Lead** | Coordinates shared contract changes via `docs/contracts/CHANGE_REQUESTS.md` |
+| **Backend Runtime, Auth Framework & Agent Spine** (`core/`, shared `auth/` framework & prod JWT authentication, `schemas/shared/`, `tools/framework/`, `agents/framework/`, polling worker) | **Lead** | `tools/framework/` & `agents/framework/` are locked; `core/` & `schemas/shared/` lock after Base phase; `AUTH_MODE=dev` identity mapping in `backend/auth/dependencies.py` is Sanjeeth-owned per approved `CR-008` |
+| **Shared Database & Storage Foundation** (`backend/db/`, shared SQL migrations, DB connection & persistence layer, Supabase Storage foundation) | **Sanjeeth** | Authorized for DB/storage foundation; `backend/db/` locks after Base phase; shared schema/contract changes require `docs/contracts/CHANGE_REQUESTS.md` & Lead review |
+| **Bookkeeping Document Workflow, Upload & Intake** (document upload persistence/validation, `Intake`, & document workflow auth integration) | **Sanjeeth** | Integrates with Lead-owned Supervisor/runtime spine & frozen API contracts; includes `backend/auth/dependencies.py` `AUTH_MODE=dev` identity mapping per approved `CR-008` |
+| **Core Orchestration Agents** (`Supervisor`, `Verifier`) | **Lead** | Shared runtime + LangGraph `StateGraph` |
+| **Frontend Shell** (Vite app, auth, layout, SSE timeline, Review Queue UI, OpenAPI TS codegen) | **Sanjeeth** | Built against stub-first endpoints on Day 1 |
+| **Bookkeeping** (backend, `backend/rules/`, migrations, AI integration, document workflow, tests) | **Sanjeeth** | Deep vertical slice; Bookkeeping UI remains Lead-owned unless separately reassigned |
+| **Tax & Compliance** (backend, `backend/rules/`, migrations, tests, frontend features) | **Sanjeeth** | Reads bookkeeping strictly via `LedgerReader` (`data/fixtures/` until Bookkeeping is live) |
 | **Claims, Hiring, Support** | *Unassigned until Split Checkpoint* | Assigned at Split Checkpoint based on velocity |
 
 ---
@@ -36,8 +38,8 @@
 - **Day-1 Verification Step:** Verify exact `GEMINI_MODEL` API identifier, billing/quota, **image input** support, and **function calling** support via the official Google GenAI Python SDK; document confirmed model ID.
 
 ### Phase 1: Base Spine & Golden Slice *(Day 1 Afternoon – Day 2)*
-- **Lead:** Shared SQL migrations (`clients`, `user_profiles`, `documents`, `tasks`, `task_events`, `agent_runs`, `tool_executions`, `review_items`, `simulated_actions`, `audit_events`), Supabase Auth JWT + `AUTH_MODE=dev`, Supabase Storage upload, stub-first shared API routes, `scripts/export_openapi.py`, polling worker (`FOR UPDATE SKIP LOCKED`), `Tool Executor`, shared agent runtime (`LLM_MODE=fake|real`), LangGraph checkpointing, `Supervisor` + `Intake` + `Verifier` skeletons, `LedgerReader` fixture stub, and backend half of the **Golden Example** (`hello` agent + `hello` tool + route + migration + test).
-- **Sanjeet:** Frontend app shell (React + TS + Vite + Tailwind + React Router + TanStack Query), OpenAPI TS typegen, auth flow (`AUTH_MODE=dev` + Supabase), document upload UI, SSE `fetch` client + live task timeline, Review Queue UI, `simulated_actions` view, and frontend page for the **Golden Example**.
+- **Lead:** Production Supabase Auth JWT authentication/rollout (`AUTH_MODE=prod`) & shared auth framework/runtime (`auth/`), stub-first shared API routes (`/auth/me`, `/tasks`, `/reviews`), `scripts/export_openapi.py`, polling worker (`FOR UPDATE SKIP LOCKED`), `Tool Executor`, shared agent runtime (`LLM_MODE=fake|real`), LangGraph checkpointing, `Supervisor` + `Verifier` skeletons, `LedgerReader` fixture stub coordination, and backend half of the **Golden Example** (`hello` agent + `hello` tool + route + test).
+- **Sanjeeth:** Shared SQL migrations (`clients`, `user_profiles`, `documents`, `tasks`, `task_events`, `agent_runs`, `tool_executions`, `review_items`, `simulated_actions`, `audit_events`), database connection/session and persistence repositories (`backend/db/`), Supabase Storage foundation, Bookkeeping document workflow & Intake implementation, `AUTH_MODE=dev` identity mapping in `backend/auth/dependencies.py` & Bookkeeping document workflow auth integration (`CR-008` approved), plus Frontend app shell (React + TS + Vite + Tailwind + React Router + TanStack Query), OpenAPI TS typegen, auth flow (`AUTH_MODE=dev` + Supabase), document upload UI, SSE `fetch` client + live task timeline, Review Queue UI, `simulated_actions` view, and frontend page for the **Golden Example**.
 
 ### Split Checkpoint *(End of Phase 1 / "Base Done")*
 **What "Base Done" Means:**
@@ -48,10 +50,10 @@
 - [ ] Locked paths (`backend/core/`, `backend/db/`, `backend/schemas/shared/`, `backend/tools/framework/`, `backend/agents/framework/`) are **frozen**; subsequent edits require `docs/contracts/CHANGE_REQUESTS.md`.
 - [ ] Assign **Claims**, **Hiring**, and **Support** owners based on remaining time.
 
-### Phase 2: Bookkeeping Deep *(Day 3 — Lead)*
-- Invoice/bill vision extraction tool, deterministic GSTIN/math/duplicate validation (`backend/rules/`), expense categorization, bank statement matching, balanced double-entry `ledger_entries`, threshold-based `review_items` escalation, **Verifier** independent check, and Bookkeeping frontend workspace.
+### Phase 2: Bookkeeping Deep *(Day 3 — Sanjeeth; Verifier integration & unassigned UI coordinated with Lead)*
+- Invoice/bill vision extraction tool (`LLM_MODE=fake|real`), deterministic GSTIN/math/duplicate validation (`backend/rules/`), expense categorization, bank statement matching, balanced double-entry `ledger_entries`, threshold-based `review_items` escalation, **Verifier** independent check (Lead-owned), and Bookkeeping tests/backend endpoints.
 
-### Phase 3: Tax & Compliance *(Day 4 — Sanjeet)*
+### Phase 3: Tax & Compliance *(Day 4 — Sanjeeth)*
 - Deterministic GST engine (`backend/rules/gst/`) reading via `LedgerReader`, `GstReturnDraft`, doubtful-ITC & pre-filing approval gates, `simulated_actions` (`gst_filing`), statutory compliance calendar (`obligations`, `alerts`), notice-reply escalation, and Tax & Compliance UI.
 
 ### Phase 4: Insurance Claims *(Day 5 Morning — Assigned Owner)*

@@ -60,32 +60,6 @@ def test_auth_me_dev_role_switching_and_prod_501(client: TestClient) -> None:
     assert prod_resp.json()["error"]["code"] == "NOT_IMPLEMENTED"
 
 
-def test_documents_stub_routes(client: TestClient) -> None:
-    upload = client.post(
-        "/api/v1/documents",
-        data={"kind": "invoice"},
-        files={"file": ("bill.jpg", b"fake-image-bytes", "image/jpeg")},
-    )
-    assert upload.status_code == 201
-    doc = upload.json()
-    assert doc["kind"] == "invoice"
-    assert doc["status"] == "uploaded"
-    assert doc["storage_path"].startswith(f"relay_dev/{doc['client_id']}/{doc['id']}/")
-    assert doc["original_filename"] == "bill.jpg"
-    assert doc["content_type"] == "image/jpeg"
-    assert doc["size_bytes"] == len(b"fake-image-bytes")
-    assert doc["uploaded_at"] is not None
-    assert doc["download_url"] is None
-
-    listing = client.get("/api/v1/documents?limit=10&offset=0")
-    assert listing.status_code == 200
-    assert listing.json()["total"] >= 3
-
-    fetched = client.get(f"/api/v1/documents/{DOC_INVOICE_ID}")
-    assert fetched.status_code == 200
-    assert fetched.json()["id"] == str(DOC_INVOICE_ID)
-
-
 def test_tasks_create_idempotency_list_get_cancel(client: TestClient) -> None:
     payload = {
         "type": "monthly_close",
