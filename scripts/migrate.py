@@ -1,4 +1,4 @@
-"""Apply plain SQL migrations from supabase/migrations/ using asyncpg."""
+"""Apply plain SQL migrations from supabase/migrations/ into an isolated Postgres schema."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ import argparse
 import asyncio
 import re
 from pathlib import Path
+from typing import Protocol
 
 import asyncpg
 
-from backend.core.config import get_settings
+from backend.core.config import Settings, get_settings, quote_schema_ident, validate_db_schema
 from backend.core.logging import redact_secrets
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +19,13 @@ DEFAULT_MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
 MIGRATION_FILENAME_RE = re.compile(
     r"^(?P<timestamp>\d{14})_(?P<owner>[a-z0-9-]+)_(?P<domain>[a-z0-9-]+)_(?P<description>[a-z0-9_]+)\.sql$"
 )
+
+
+class _AsyncPgConnLike(Protocol):
+    async def execute(self, query: str, *args: object) -> object: ...
+    async def fetch(self, query: str, *args: object) -> list[dict[str, object]]: ...
+    def transaction(self) -> object: ...
+    async def close(self) -> None: ...
 
 
 def validate_migration_filename(filename: str) -> re.Match[str]:
@@ -45,20 +53,57 @@ def discover_migrations(migrations_dir: Path = DEFAULT_MIGRATIONS_DIR) -> list[P
     return sql_files
 
 
-async def _ensure_schema_migrations(conn: asyncpg.Connection) -> None:
+async def prepare_schema_and_migrations_table(conn: _AsyncPgConnLike, schema: str) -> str:
+    """Create the validated schema if needed, set search_path, and ensure schema_migrations."""
+    quoted_schema = quote_schema_ident(schema)
+    await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {quoted_schema};")
+    await conn.execute(f"SET search_path TO {quoted_schema};")
     await conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS schema_migrations (
+        f"""
+        CREATE TABLE IF NOT EXISTS {quoted_schema}.schema_migrations (
             filename TEXT PRIMARY KEY,
             applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
         """
     )
+    return quoted_schema
 
 
-async def _fetch_applied(conn: asyncpg.Connection) -> set[str]:
-    rows = await conn.fetch("SELECT filename FROM schema_migrations;")
+async def _fetch_applied(conn: _AsyncPgConnLike, quoted_schema: str) -> set[str]:
+    rows = await conn.fetch(f"SELECT filename FROM {quoted_schema}.schema_migrations;")
     return {str(row["filename"]) for row in rows}
+
+
+async def apply_migrations_on_connection(
+    conn: _AsyncPgConnLike,
+    *,
+    schema: str,
+    migrations: list[Path],
+    dry_run: bool = False,
+) -> int:
+    """Prepare isolated schema and apply pending SQL migrations in filename order."""
+    quoted_schema = await prepare_schema_and_migrations_table(conn, schema)
+    applied = await _fetch_applied(conn, quoted_schema)
+    pending = [path for path in migrations if path.name not in applied]
+
+    if not pending:
+        print(f"All migrations are already applied in schema '{schema}'.")
+        return 0
+
+    for path in pending:
+        if dry_run:
+            print(f"[dry-run] Would apply to schema '{schema}': {path.name}")
+            continue
+        sql = path.read_text(encoding="utf-8")
+        async with conn.transaction():  # type: ignore[attr-defined]
+            await conn.execute(f"SET LOCAL search_path TO {quoted_schema};")
+            await conn.execute(sql)
+            await conn.execute(
+                f"INSERT INTO {quoted_schema}.schema_migrations (filename) VALUES ($1);",
+                path.name,
+            )
+        print(f"Applied to schema '{schema}': {path.name}")
+    return 0
 
 
 async def run_migrations(
@@ -66,8 +111,13 @@ async def run_migrations(
     migrations_dir: Path,
     list_only: bool = False,
     dry_run: bool = False,
+    settings: Settings | None = None,
 ) -> int:
+    cfg = settings or get_settings()
+    schema = validate_db_schema(cfg.DB_SCHEMA)
     migrations = discover_migrations(migrations_dir)
+
+    print(f"Schema: {schema}")
 
     if list_only:
         if not migrations:
@@ -77,20 +127,21 @@ async def run_migrations(
             print(path.name)
         return 0
 
-    settings = get_settings()
-    if settings.DATABASE_URL is None or not settings.DATABASE_URL.get_secret_value().strip():
+    if cfg.DATABASE_URL is None or not cfg.DATABASE_URL.get_secret_value().strip():
         if dry_run:
             if not migrations:
-                print("[dry-run] No SQL migrations found.")
+                print(f"[dry-run] No SQL migrations found for schema '{schema}'.")
             else:
-                print("[dry-run] DATABASE_URL not set; discovered migrations:")
+                print(
+                    f"[dry-run] DATABASE_URL not set; discovered migrations for schema '{schema}':"
+                )
                 for path in migrations:
                     print(f"  - {path.name}")
             return 0
         print("FAIL: DATABASE_URL is not configured.")
         return 1
 
-    dsn = settings.DATABASE_URL.get_secret_value().strip()
+    dsn = cfg.DATABASE_URL.get_secret_value().strip()
     try:
         conn = await asyncpg.connect(dsn)
     except Exception as exc:
@@ -98,33 +149,17 @@ async def run_migrations(
         return 1
 
     try:
-        await _ensure_schema_migrations(conn)
-        applied = await _fetch_applied(conn)
-        pending = [path for path in migrations if path.name not in applied]
-
-        if not pending:
-            print("All migrations are already applied.")
-            return 0
-
-        for path in pending:
-            if dry_run:
-                print(f"[dry-run] Would apply: {path.name}")
-                continue
-            sql = path.read_text(encoding="utf-8")
-            async with conn.transaction():
-                await conn.execute(sql)
-                await conn.execute(
-                    "INSERT INTO schema_migrations (filename) VALUES ($1);",
-                    path.name,
-                )
-            print(f"Applied: {path.name}")
+        return await apply_migrations_on_connection(
+            conn,
+            schema=schema,
+            migrations=migrations,
+            dry_run=dry_run,
+        )
     except Exception as exc:
         print(f"FAIL: Migration aborted ({redact_secrets(str(exc), [dsn])}).")
         return 1
     finally:
         await conn.close()
-
-    return 0
 
 
 def main() -> None:

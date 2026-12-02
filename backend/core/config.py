@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 
@@ -9,6 +10,39 @@ from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from backend.schemas.shared.enums import Role
+
+DB_SCHEMA_RE = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
+FORBIDDEN_DB_SCHEMAS: frozenset[str] = frozenset(
+    {
+        "public",
+        "auth",
+        "storage",
+        "extensions",
+        "pg_catalog",
+        "information_schema",
+    }
+)
+
+
+def validate_db_schema(value: str) -> str:
+    """Validate and return a safe Postgres schema name."""
+    if not isinstance(value, str):
+        raise ValueError("DB_SCHEMA must be a string.")
+    schema = value.strip()
+    if schema in FORBIDDEN_DB_SCHEMAS:
+        raise ValueError(
+            f"DB_SCHEMA '{schema}' is forbidden; use a dedicated schema like "
+            "'relay_lead', 'relay_sanjeet', or 'relay_demo'."
+        )
+    if not DB_SCHEMA_RE.match(schema):
+        raise ValueError(f"Invalid DB_SCHEMA '{schema}'. Must match ^[a-z][a-z0-9_]{{2,40}}$.")
+    return schema
+
+
+def quote_schema_ident(schema: str) -> str:
+    """Return a safely double-quoted SQL identifier after strict schema validation."""
+    validated = validate_db_schema(schema)
+    return f'"{validated}"'
 
 
 def _parse_cors_origins(value: object) -> list[str]:
@@ -37,6 +71,7 @@ class Settings(BaseSettings):
     LLM_MODE: Literal["fake", "real"] = "fake"
 
     DATABASE_URL: SecretStr | None = None
+    DB_SCHEMA: str = "relay_dev"
 
     SUPABASE_URL: str = ""
     SUPABASE_PUBLISHABLE_KEY: SecretStr | None = Field(
@@ -59,6 +94,14 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )
     LOG_LEVEL: str = "INFO"
+
+    @field_validator("DB_SCHEMA", mode="before")
+    @classmethod
+    def validate_schema_name(cls, value: object) -> str:
+        """Validate DB_SCHEMA against allowed identifier pattern and reserved names."""
+        if not isinstance(value, str):
+            raise ValueError("DB_SCHEMA must be a string.")
+        return validate_db_schema(value)
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
