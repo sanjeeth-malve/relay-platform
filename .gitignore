@@ -49,3 +49,6 @@ test-results/
 # Logs and local Supabase CLI state
 *.log
 .supabase/
+
+# Python package metadata
+*.egg-info/

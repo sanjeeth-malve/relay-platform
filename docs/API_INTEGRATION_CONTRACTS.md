@@ -61,15 +61,20 @@ This document defines the shared HTTP/SSE conventions, core endpoints, internal 
 - **`type` enum:** `monthly_close | gst_return_prep | compliance_check | insurance_claim | hiring_shortlist | support_chat`
 - **`message`:** Optional string context/instructions.
 - **`document_ids`:** List of UUIDs referencing uploaded `documents` belonging to the caller's organization.
-- **`idempotency_key`:** Required string; duplicate submission returns the existing task.
+- **`idempotency_key`:** Required string; same key with the same payload returns the existing task (`202`), while same key with a different payload returns `409 Conflict`.
 
-**Response (`202 Accepted`):**
+**Response (`202 Accepted`, `TaskOut`):**
 ```json
 {
-  "task_id": "task-uuid",
+  "id": "task-uuid",
+  "organization_id": "org-uuid",
   "type": "monthly_close",
   "status": "queued",
-  "created_at": "2026-12-01T10:00:00Z"
+  "message": "Close November 2026 books and prepare GST return.",
+  "document_ids": ["uuid-1", "uuid-2"],
+  "idempotency_key": "unique-request-key",
+  "created_at": "2026-12-01T10:00:00Z",
+  "updated_at": "2026-12-01T10:00:00Z"
 }
 ```
 
@@ -78,7 +83,7 @@ This document defines the shared HTTP/SSE conventions, core endpoints, internal 
 ### Reviews (Human-in-the-Loop Queue)
 - `GET /api/v1/reviews` — List review items (`limit`, `offset`, optional `status`, `task_id`).
 - `GET /api/v1/reviews/{id}` — Get review item details, evidence, and suggested action.
-- `POST /api/v1/reviews/{id}/decide` — Submit human decision (`approved | rejected | modified`, optional `decision` notes/edits); resumes paused task if all pending reviews are resolved.
+- `POST /api/v1/reviews/{id}/decide` — Submit human decision (`ReviewDecision`: `{ "status": "approved | rejected | modified", "decision": { "notes": "...", "edits": {} } | null }`); resumes paused task if all pending reviews are resolved.
 
 Domain-specific endpoints (e.g., `/api/v1/bookkeeping/*`, `/api/v1/tax/*`, `/api/v1/compliance/*`) are documented in `docs/contracts/<domain>.md`.
 
@@ -121,8 +126,7 @@ async def execute_task(
     task_type: TaskType,
     message: str | None,
     document_ids: list[UUID],
-) -> None:
-    ...
+) -> None: ...
 ```
 
 ### 2. Shared Agent Runner (Supervisor -> Shared Agent Runtime)
@@ -131,8 +135,7 @@ async def run_agent(
     agent_spec: AgentSpec,
     task_input: dict[str, Any],
     execution_context: ExecutionContext,
-) -> AgentResult:
-    ...
+) -> AgentResult: ...
 ```
 
 ### 3. Centralized Tool Execution (Agent Runtime -> Tool Executor)
@@ -141,13 +144,15 @@ async def execute_tool(
     tool_name: str,
     arguments: dict[str, Any],
     execution_context: ExecutionContext,
-) -> ToolResult:
-    ...
+) -> ToolResult: ...
 ```
 
 **Trusted `execution_context`:** Backend-constructed metadata containing `organization_id`, `user_id`, `role`, `task_id`, `agent_name`, and `allowed_tools`. Agents cannot forge `execution_context`, invoke tools outside `allowed_tools`, or bypass `consequential` approval gates.
 
 ### 4. `AgentResult` Contract
+- `status`: enum `completed | needs_review | failed`
+- `confidence`: float in range `0.0`–`1.0`
+
 ```json
 {
   "agent_name": "bookkeeping",

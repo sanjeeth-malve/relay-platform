@@ -38,8 +38,13 @@ This document defines the shared data models used across the backend, agents, da
 | `id` | `UUID` | Primary key |
 | `client_id` | `UUID` | FK -> `clients.id` (scoped to `organization_id`) |
 | `kind` | `enum` | `invoice \| bank_statement \| policy \| resume \| other` |
-| `storage_path` | `string` | Object path in Supabase Storage |
+| `storage_path` | `string` | Object path in Supabase Storage (`<DB_SCHEMA>/<organization_id>/<document_id>/<filename>`) |
 | `status` | `enum` | `uploaded \| processing \| processed \| failed` |
+| `original_filename` | `string \| null` | Optional original upload filename (`DocumentOut`) |
+| `content_type` | `string \| null` | Optional MIME type (`DocumentOut`) |
+| `size_bytes` | `int \| null` | Optional byte size (`DocumentOut`) |
+| `uploaded_at` | `string \| null` | Optional ISO-8601 `timestamptz` (`DocumentOut`) |
+| `download_url` | `string \| null` | Optional signed download URL (`DocumentOut`) |
 
 ### `Invoice`
 | Field | Type | Constraints / Notes |
