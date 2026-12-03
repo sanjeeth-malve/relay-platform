@@ -1077,6 +1077,9 @@ async def resolve_pending_reviews_for_bank_transaction(
     decided_by: UUID,
     resolution_notes: str,
 ) -> None:
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     now = utcnow()
     await session.execute(
         sa.update(bookkeeping_review_items_table)
@@ -1404,7 +1407,12 @@ async def list_reconciliation_sessions(
             await session.execute(
                 sa.select(reconciliation_sessions_table)
                 .where(*clauses)
-                .order_by(reconciliation_sessions_table.c.period.desc())
+                .order_by(
+                    reconciliation_sessions_table.c.period.desc(),
+                    reconciliation_sessions_table.c.created_at.desc(),
+                    reconciliation_sessions_table.c.updated_at.desc(),
+                    reconciliation_sessions_table.c.id.desc(),
+                )
             )
         )
         .mappings()
@@ -1590,6 +1598,12 @@ async def reopen_reconciliation_session_row(
     if not reason or len(reason.strip()) < 3:
         raise BadRequestError("A non-empty reopen reason is required.")
 
+    await acquire_org_advisory_lock(
+        session, namespace="bank_statement_import", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="reconciliation_match", organization_id=organization_id
+    )
     sess_row = (
         (
             await session.execute(

@@ -6,8 +6,10 @@
   - `POST /api/v1/documents` — Upload private invoice, bank statement PDF/image, or supporting file to Supabase Storage and persist `documents` metadata (`201 Created`; CSV remains rejected on this endpoint).
   - `GET /api/v1/documents` — List tenant-scoped documents (`limit`, `offset`, optional `kind`, `status`; `download_url = null`).
   - `GET /api/v1/documents/{document_id}` — Fetch tenant-scoped document metadata and short-lived private signed download URL.
-- **Phase 2 Document Intelligence** (`backend/services/document_intelligence.py`, `document_parsing.py`, `document_extractors.py`):
-  - Hybrid digital-PDF / image OCR + structured extraction, deterministic GSTIN/math/continuity rules (`backend/rules/`), and lease-fenced `document_extractions` persistence (`20261202190000_sanjeet_bookkeeping_document_extractions.sql`).
+- **Phase 2 / Phase 5 / Phase 6 Document Intelligence & Correction Endpoints** (`backend/api/routes/bookkeeping.py`, `backend/services/document_intelligence.py`, `backend/services/bookkeeping/monthly_close.py`):
+  - `POST /api/v1/bookkeeping/documents/{document_id}/extract` — Trigger lease-fenced Phase 2 document classification/extraction (`DocumentExtractRequest` -> `DocumentIntelligenceResult`) using authenticated caller identity (`verify_active_actor_profile`, `LLM_MODE=fake|real`).
+  - `GET /api/v1/bookkeeping/documents/{document_id}/extractions` — List tenant-scoped `DocumentExtractionOut` attempts after verifying document ownership (`404` for missing/other-org documents).
+  - `POST /api/v1/bookkeeping/extractions/{extraction_id}/correct` — Staff-only (`require_reviewer`) deterministic correction endpoint (`ExtractionCorrectionRequest` -> `DocumentExtractionOut`) preserving immutable `raw_extracted_payload` and `source_evidence`, re-validating schema & rules, appending `correction_history`, blocking edits on posted/paid/voided invoices or matched/reconciled bank statements (`409 Conflict`), downgrading linked unposted drafts to `needs_review`, and invalidating prior unconsumed review approvals.
 - **Phase 3 Accounting Engine Endpoints** (`backend/api/routes/bookkeeping.py`):
   - `POST /api/v1/bookkeeping/accounts/seed-default`, `POST /api/v1/bookkeeping/accounts`, `GET /api/v1/bookkeeping/accounts`, `PATCH /api/v1/bookkeeping/accounts/{account_id}`, `DELETE /api/v1/bookkeeping/accounts/{account_id}`
   - `POST /api/v1/bookkeeping/periods`, `GET /api/v1/bookkeeping/periods`, `POST /api/v1/bookkeeping/periods/{period_id}/close`, `POST /api/v1/bookkeeping/periods/{period_id}/reopen`
@@ -18,6 +20,9 @@
   - `GET /api/v1/bookkeeping/general-ledger`, `GET /api/v1/bookkeeping/trial-balance`
   - `GET /api/v1/bookkeeping/reviews`, `POST /api/v1/bookkeeping/reviews/{review_id}/decide`
   - `GET /api/v1/bookkeeping/audit-events`
+- **Phase 5 Monthly Close & Domain Readiness Endpoints** (`backend/api/routes/bookkeeping.py`, `backend/services/bookkeeping/monthly_close.py`):
+  - `GET /api/v1/bookkeeping/periods/{period}/close-status` — Return verified `MonthlyClosePeriodSummary` (`PeriodStatus`, multi-currency trial balances, scoped review/blocker counts) for the tenant.
+  - `POST /api/v1/bookkeeping/periods/{period}/monthly-close` — Staff-only (`require_reviewer`) domain monthly-close execution (`MonthlyCloseApiRunRequest` -> `MonthlyCloseRunResult`) with `extra="forbid"`, server-injected `actor_user_id`/`actor_role`, and server-enforced `apply_exact_bank_matches=False`, `post_settlement_journals=False`, `human_approved_bank_matching=False`.
 - **Phase 4 Bank Reconciliation Endpoints** (`backend/api/routes/bookkeeping.py`):
   - `POST /api/v1/reconciliation/bank-accounts`, `GET /api/v1/reconciliation/bank-accounts`, `PATCH /api/v1/reconciliation/bank-accounts/{bank_account_id}`
   - `POST /api/v1/reconciliation/bank-accounts/{bank_account_id}/import-csv` — Dedicated RFC-4180 CSV parser with UTF-8/CP1252 handling, binary/size caps, formula-injection sanitization, zero-amount informational row skipping (`CSV_ZERO_AMOUNT_ROWS_SKIPPED`), reverse-chronological tolerance, and occurrence-indexed overlapping statement deduplication.
@@ -38,7 +43,9 @@
   - `ExpenseCreate`, `ExpenseFromExtractionRequest`, `ExpenseOut` (with reversal lineage fields), `ExpenseClassification`
   - `JournalEntryCreate`, `JournalEntryUpdate`, `JournalLineInput`, `JournalReversalRequest`, `JournalEntryOut`, `JournalLineOut`
   - `GeneralLedgerOut`, `GeneralLedgerRowOut`, `TrialBalanceOut`, `TrialBalanceRowOut`
-  - `BookkeepingReviewItemOut`, `BookkeepingReviewDecisionRequest`, `BookkeepingAuditEventOut`, `PeriodStatus`
+  - `BookkeepingReviewItemOut`, `BookkeepingReviewDecisionRequest` (optional `disposition` field for explicit exception discards), `BookkeepingAuditEventOut`, `PeriodStatus`
+- **Phase 5 Orchestration, API & Tool Contracts** (`backend/schemas/bookkeeping_workflow.py`):
+  - `DocumentExtractRequest`, `MonthlyCloseApiRunRequest` (strict `extra="forbid"`, excluding actor/approval overrides), `MonthlyCloseRunRequest`, `MonthlyCloseRunResult` (includes `deferred_other_period_documents_count`), `MonthlyCloseDocumentOutcome`, `MonthlyClosePostingOutcome`, `MonthlyClosePeriodSummary`, `BOOKKEEPING_TOOL_CONTRACTS`
 - **Phase 4 Schemas** (`backend/schemas/reconciliation.py`):
   - `BankAccountCreate`, `BankAccountUpdate`, `BankAccountOut` (masked `account_number_last4` only; 1:1 active GL mapping), `BankCsvColumnMap`
   - `BankStatementOut`, `BankStatementImportResult`, `BankTransactionOut` (with `.to_shared_bank_transaction()` adapter), `BankMatchLinkOut`
@@ -70,17 +77,51 @@
    - **PDF Statements & Gemini:** Phase 2 `analyze_and_persist_document` supports `bank_statement` PDF extraction and Phase 4 consumes it via `POST /reconciliation/bank-accounts/{id}/import-pdf-extraction/{extraction_id}`, but automated HTTP task/worker orchestration remains pending Lead Migration 2 / worker delivery (`CR-009`), and live Gemini accuracy (`LLM_MODE=real`) requires `GEMINI_MODEL` verification.
    - **Multi-Currency:** Isolated single-currency sub-ledgers (`INR`, `USD`, etc.) and strict cross-currency guards are enforced; automatic FX conversion / FX gain-loss accounting is deferred, and the INR `5,000.00` high-value unmatched debit review threshold applies strictly to `INR` transactions (non-INR debits surface explicit skip telemetry).
 
+## Phase 5 Domain Orchestration, Concurrency & Review Safety (Migrations 6 & 7)
+
+1. **Migration 6 (`20261203030000_sanjeet_bookkeeping_phase5_concurrency_and_indexes.sql`) & Migration 7 (`20261203040000_sanjeet_bookkeeping_phase5_review_entity_and_locks.sql`):**
+   - Migration 6 runs PII-free `DO $$ ... RAISE EXCEPTION` duplicate preflight checks immediately before creating `uq_accounting_expenses_extraction_not_null` and `uq_bookkeeping_review_items_pending_dedup`.
+   - Forward-only Migration 7 updates `chk_bookkeeping_review_items_entity` cleanly (`DROP CONSTRAINT` / `ADD CONSTRAINT`) to include `'document'` alongside all existing allowed values (`document_extraction`, `accounting_invoice`, `accounting_expense`, `journal_entry`, `bank_transaction`, `reconciliation_session`), and adds partial indexes (`idx_accounting_invoices_org_posted_journal`, `idx_accounting_expenses_org_posted_journal`, `idx_accounting_parties_org_opening_journal`) to keep `reverse_journal_entry` lock lookups indexed. Migrations 1–10 have been applied and verified live against the isolated `relay_test_integration` schema (with `relay_sanjeet` retained at Migrations 1–5 until branch migration rollout).
+2. **Global Lock Order & Post-Posting Review Policy (`READ COMMITTED` Safe):**
+   - All posting, matching, bank adjustment, review, and reversal paths enforce a single acquisition order: Level 1 domain coordination (`extraction_stage` / `bank_statement_import` / `reconciliation_match`) -> Level 2a (`journal_write`) -> Level 2b (`review_items`) -> Level 3 entity row locks (`FOR UPDATE` / `FOR SHARE`).
+   - Late non-reversal review items created on an already-posted invoice/expense are tagged as post-posting anomalies (`posted_before_review=True`, `requires_journal_reversal_check=True`) and emit `review.flagged_after_posting` audit events so close readiness remains blocked until reviewed/reversed.
+3. **Monthly-Close Readiness & Exception Safety (`monthly_close.py`, `monthly_close_rules.py`):**
+   - Specifying `request.bank_account_id` narrows reconciliation operations (matching/completion) only; close readiness always evaluates every active bank account in the organization.
+   - Multi-session resolution (`resolve_authoritative_reconciliation_session`) uses unambiguous chronology `(created_at, updated_at)` and fails closed (`needs_review`) on timestamp ties or un-superseded conflicting active states; older `completed` sessions never mask newer `draft`/`in_progress`/`awaiting_review`/`reopened` sessions.
+   - Documents belonging unambiguously outside `target_period` (both prior `< target_period` and future `> target_period`) defer cleanly as `deferred_other_period` without staging draft/needs_review rows or creating review items in wrong periods.
+   - Extraction/staging/bank-import exception reviews never exclude on bare `approved` without valid replacement records, allow `modified` only when valid validated target data/bank account exists in DB, and allow `rejected` discard only with explicit non-empty `notes` and explicit discard `disposition` (`discard` / `discard_document` / `exclude`).
+4. **Authentication & `CR-010` / `CR-011` Shared Platform Integration:**
+   - `verify_active_actor_profile` validates `(actor_user_id, actor_role)` against active `user_profiles` rows across accounting, period/review, and reconciliation mutators (not cryptographic token verification). HTTP endpoints construct identity from `AuthContext` (`_resolve_verified_org_id`, `AUTH_MODE=dev`, with `AUTH_MODE=prod` fail-closed `501` pending Supabase JWT verification config).
+   - Under project-owner-confirmed **`CR-010`** and **`CR-011`** (`APPROVED`, 2026-12-03), shared `backend/tools/framework/`, `backend/agents/framework/`, shared runtime events/LLM wrappers, Migration 8 + Migration 9 runtime tables (`backend/db/runtime/`), `Supervisor`, independent `Verifier`, checkpointed `execute_task` (`backend/workflows/`), `FOR UPDATE SKIP LOCKED` polling worker (`backend/workers/`), DB-backed `/tasks` & `/reviews` & SSE replay routes, DB-backed tool idempotency & in-progress reservations (`tool_executions`), PostgreSQL `SET LOCAL TRANSACTION READ ONLY`, strict fail-closed LLM JSON & tool-audit persistence (`ModelOutputValidationError`, `ToolAuditPersistenceError`), UUID-preserving event redaction, and canonical single-source `review_items` payload-hash/single-use approval consumption (for all consequential tools with zero legacy fallback) are integrated end-to-end.
+
+## Phase 6 Human-in-the-Loop (HITL) Review, Correction & Reprocessing (`Migration 10`)
+
+1. **Migration 10 (`20261203070000_sanjeet_phase6_hitl_reviews.sql`) & Schemas (`backend/schemas/reviews.py`):**
+   - Extends `review_items` with `review_category`, `risk_level`, `required_permission`, exclusive claim/reassignment fields (`claimed_by`, `claimed_at`, `claim_expires_at`, `assigned_reviewer_id`), versioned lineage (`proposed_version`, `predecessor_review_id`), SLA expiry (`expires_at`, `expired_at`), `invalidated_at`, `resolution_summary`, `evidence_refs`, `related_document_ids`, and partial unique index `uq_review_items_active_action_dedup`.
+   - Adds append-only `review_proposal_versions` and `review_information_requests`, plus `document_extractions` provenance columns (`raw_extracted_payload`, `corrected_at`, `corrected_by`, `correction_history`).
+   - Preserves frozen wire models (`backend/schemas/shared/reviews.py`) and enforces `410 Gone` (`REVIEW_GONE` via `ReviewGoneError`) for expired, superseded, invalidated, or cancelled approvals.
+2. **Lifecycle Operations, Category Rejection & Reprocessing (`backend/db/runtime/reviews.py`, `review_queries.py`, `backend/workflows/hitl_reprocessing.py`, `execute_task.py`):**
+   - Full lifecycle endpoints on `/api/v1/reviews/*`: `/queue` (keyset pagination + category/risk/date/assignee filters), `/{id}/detail`, `/{id}/versions`, `/{id}/evidence`, `/{id}/history`, `/{id}/claim`, `/{id}/release`, `/{id}/reassign` (admin-only), `/{id}/approve` (optional `expected_version` & `expected_payload_hash`), `/{id}/reject` (category rejection policies), `/{id}/request-changes`, `/{id}/request-info` (pauses parent task in `waiting_input`), and `/{id}/respond-info` (validates responder policy, required fields, and tenant-owned documents).
+   - Corrective reprocessing (`reprocess_single_change_requested_review`) deterministically applies structured field edits inside `corrective_reprocessing`, marks predecessor `'superseded'`, emits immutable `v+1` `'pending'` proposal requiring fresh human sign-off, and keeps verifier (`backend/agents/verifier/verifier.py`) + polling worker expiry sweep (`backend/workers/polling_worker.py`) fail-closed.
+   - Strict global advisory lock order across runtime & bookkeeping mutators (`runtime review_items` -> `review_consume` -> `bk reconciliation_match` -> `bk journal_write` -> `bk review_items` -> row `FOR UPDATE`) prevents ABBA deadlocks on PostgreSQL.
+
 ## Events emitted
 
-- Bookkeeping immutable domain audit log persisted in `bookkeeping_audit_events` (`account.*`, `period.*`, `party.*`, `invoice.*`, `expense.*`, `journal.*`, `bank_account.*`, `bank_statement.*`, `bank_transaction.*`, `bank_adjustment.*`, `reconciliation.*`, `review.*`).
-- Shared Lead-owned SSE `task_events` emission remains pending Lead Migration 2 (`tasks`, `task_events`) and worker runtime (`CR-009`).
+- Bookkeeping immutable domain audit log persisted in `bookkeeping_audit_events` and shared `audit_events` (`account.*`, `period.*`, `party.*`, `invoice.*`, `expense.*`, `journal.*`, `bank_account.*`, `bank_statement.*`, `bank_transaction.*`, `bank_adjustment.*`, `reconciliation.*`, `review.*`, including `review.flagged_after_posting` and `tool.*` records).
+- Persistent SSE `task_events` emitted through `PersistentRuntimeEventSink` (`task.status`, `plan.created`, `agent.started`, `tool.started`, `tool.completed`, `review.required`, `review.resolved`, `verification.completed`, `output.ready`, `task.failed`) with granular `event_subtype` tracking (`task.created`, `task.queued`, `task.started`, `agent.progress`, `tool.failed`, `review.approved`, `review.rejected`, `verifier.passed`, `verifier.failed`, `task.completed`, `task.cancelled`) and `Last-Event-ID` replay.
 
 ## Tools
 
-- Pending Lead-owned `backend/tools/framework/` (`ToolSpec`, `execute_tool`). Service & repository boundaries (`backend/services/bookkeeping/`, `backend/rules/bookkeeping/`, `backend/db/bookkeeping/`) and `BookkeepingLedgerReader` (`backend/services/bookkeeping/ledger_reader.py`) are ready for Tax consumption and future `ToolSpec` wrapping.
+- Registered and auto-discovered in `backend/tools/bookkeeping/` (`24` tools) via `discover_tools()` & `execute_tool`:
+  - **Documents:** `bookkeeping.extract_document` (`write`), `bookkeeping.get_document_extractions` (`read`), `bookkeeping.prepare_invoice_from_extraction` (`write`), `bookkeeping.prepare_expense_from_extraction` (`write`), `bookkeeping.correct_extraction` (`write`, staff-only revalidation + prior unconsumed review invalidation)
+  - **Accounting:** `bookkeeping.list_accounts` (`read`), `bookkeeping.list_parties` (`read`), `bookkeeping.list_financial_periods` (`read`), `bookkeeping.list_invoices` (`read`), `bookkeeping.list_expenses` (`read`), `bookkeeping.get_invoice_validation_status` (`read`), `bookkeeping.get_expense_validation_status` (`read`), `bookkeeping.post_approved_invoice` (`consequential`, DB reviewer sign-off + single-use hash-bound `review_items` `invoice_approval` gate), `bookkeeping.post_approved_expense` (`consequential`, DB staff approval + single-use hash-bound `review_items` `expense_approval` gate), `bookkeeping.get_general_ledger` (`read`), `bookkeeping.get_trial_balance` (`read`)
+  - **Bank Reconciliation:** `bookkeeping.list_bank_reconciliation_state` (`read`), `bookkeeping.suggest_bank_matches` (`write`), `bookkeeping.apply_manual_match` (`consequential`, DB review-item `bank_reconciliation_approval` gate), `bookkeeping.apply_approved_bank_matches` (`consequential`, DB review-item `bank_reconciliation_approval` gate), `bookkeeping.approve_adjustment` (`consequential`, DB review-item `accounting_adjustment` single-use approval gate)
+  - **Monthly Close & Reviews:** `bookkeeping.list_reviews` (`read`), `bookkeeping.get_period_close_status` (`read`), `bookkeeping.run_monthly_close` (`write`, hardcodes unapproved bank settlement gates `False`)
+- `BookkeepingLedgerReader` (`backend/services/bookkeeping/ledger_reader.py`) remains ready for Tax consumption.
 
 ## Open questions
 
-1. Delivery schedule and exact Python signatures for Lead-owned `ToolSpec`, `AgentSpec`, `Supervisor`, `Verifier`, `execute_task`, and shared Migration 2 (`tasks`, `agent_runs`, `tool_executions`, `review_items`, `audit_events`) (`CR-009`).
-2. Target `GEMINI_MODEL` verification via `scripts/check_gemini.py` before enabling live `LLM_MODE=real` document extraction.
-3. Wiring Tax `LedgerReader` dependency directly to live `BookkeepingLedgerReader` in Phase 7 integration.
+1. Production `AUTH_MODE=prod` Supabase JWKS/JWT verification (`SUPABASE_JWKS_URL` / `SUPABASE_JWT_SECRET` provisioning and `/api/v1/auth/me` prod claim/profile integration).
+2. Production `GEMINI_MODEL` verification via `scripts/check_gemini.py` before enabling live `LLM_MODE=real` runs.
+3. Merging `origin/feature/frontend` before implementing `frontend/src/features/bookkeeping/`.
+4. Wiring Tax `LedgerReader` dependency directly to live `BookkeepingLedgerReader`.

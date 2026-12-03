@@ -137,6 +137,10 @@ document_extractions_table = Table(
     Column("attempt_count", Integer, nullable=False),
     Column("error_code", Text, nullable=True),
     Column("error_message", Text, nullable=True),
+    Column("raw_extracted_payload", JSONB, nullable=True),
+    Column("correction_history", JSONB, nullable=False, server_default="[]"),
+    Column("corrected_by", PG_UUID(as_uuid=True), nullable=True),
+    Column("corrected_at", DateTime(timezone=True), nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
@@ -227,6 +231,14 @@ def _row_to_extraction_out(row: Mapping[str, Any]) -> DocumentExtractionOut:
         attempt_count=int(row["attempt_count"]),
         error_code=row["error_code"],
         error_message=row["error_message"],
+        raw_extracted_payload=(
+            dict(row["raw_extracted_payload"])
+            if row.get("raw_extracted_payload") is not None
+            else None
+        ),
+        correction_history=[dict(item) for item in (row.get("correction_history") or [])],
+        corrected_by=_coerce_opt_uuid(row.get("corrected_by")),
+        corrected_at=row.get("corrected_at"),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -661,4 +673,71 @@ async def fail_extraction(
         updated_at=ts,
         settings=settings,
     )
+    return _row_to_extraction_out(row)
+
+
+async def get_document_extraction_row_for_update(
+    session: AsyncSession,
+    *,
+    extraction_id: UUID,
+    organization_id: UUID,
+    settings: Settings | None = None,
+) -> Mapping[str, Any] | None:
+    """Lock and return a raw document_extractions row scoped to organization_id."""
+    stmt = (
+        select(*_EXTRACTION_COLUMNS)
+        .where(
+            document_extractions_table.c.id == extraction_id,
+            document_extractions_table.c.organization_id == organization_id,
+        )
+        .with_for_update()
+    )
+    return (await _execute_safely(session, stmt, settings=settings)).mappings().first()
+
+
+async def persist_corrected_extraction(
+    session: AsyncSession,
+    *,
+    extraction_id: UUID,
+    organization_id: UUID,
+    doc_type: BookkeepingDocType,
+    extracted_payload: dict[str, Any],
+    raw_extracted_payload: dict[str, Any],
+    field_confidences: dict[str, float],
+    validation_status: ExtractionValidationStatus,
+    validation_errors: list[ExtractionValidationIssue],
+    validation_warnings: list[ExtractionValidationIssue],
+    status: ExtractionStatus,
+    correction_history: list[dict[str, Any]],
+    corrected_by: UUID,
+    corrected_at: datetime,
+    settings: Settings | None = None,
+) -> DocumentExtractionOut:
+    """Persist corrected extraction payload and immutable correction history."""
+    ts = _normalize_utc(corrected_at)
+    stmt = (
+        update(document_extractions_table)
+        .where(
+            document_extractions_table.c.id == extraction_id,
+            document_extractions_table.c.organization_id == organization_id,
+        )
+        .values(
+            doc_type=doc_type.value,
+            status=status.value,
+            extracted_payload=extracted_payload,
+            raw_extracted_payload=raw_extracted_payload,
+            field_confidences=field_confidences,
+            validation_status=validation_status.value,
+            validation_errors=[item.model_dump(mode="json") for item in validation_errors],
+            validation_warnings=[item.model_dump(mode="json") for item in validation_warnings],
+            correction_history=correction_history,
+            corrected_by=corrected_by,
+            corrected_at=ts,
+            updated_at=ts,
+        )
+        .returning(*_EXTRACTION_COLUMNS)
+    )
+    row = (await _execute_safely(session, stmt, settings=settings)).mappings().first()
+    if row is None:
+        raise DocumentConflictError(f"Document extraction {extraction_id} was not found.")
     return _row_to_extraction_out(row)

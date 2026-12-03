@@ -1,4 +1,10 @@
-"""Service orchestration layer for Bookkeeping Phase 4 Bank Reconciliation."""
+"""Service orchestration layer for Bookkeeping Phase 4 Bank Reconciliation.
+
+Global Lock Order (deadlock prevention on PostgreSQL):
+  1b. `bank_statement_import` -> 1c. `reconciliation_match`
+  2a. `journal_write` -> 2b. `review_items`
+  3. Row locks (`bank_transactions` / `accounting_invoices` / `accounting_expenses` `FOR UPDATE`)
+"""
 
 from __future__ import annotations
 
@@ -9,7 +15,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
+from backend.core.errors import BadRequestError, ConflictError, NotFoundError
 from backend.db.bookkeeping.accounting import (
     apply_invoice_payment_delta,
     create_journal_entry,
@@ -27,7 +33,7 @@ from backend.db.bookkeeping.masters import (
     get_account_by_code,
     get_financial_period_by_code,
     record_audit_event,
-    require_staff_role,
+    verify_active_actor_profile,
 )
 from backend.db.bookkeeping.reconciliation import (
     complete_reconciliation_session_row,
@@ -131,6 +137,15 @@ async def import_csv_bank_statement(
     actor_role: str | None = None,
 ) -> BankStatementImportResult:
     """Dedicated CSV statement importer independent from Phase 1 image/PDF upload endpoint."""
+    if actor_user_id is not None or actor_role is not None:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            action="import CSV bank statements",
+            require_staff=False,
+        )
     bank_acct = await get_bank_account(
         session, organization_id=organization_id, bank_account_id=bank_account_id
     )
@@ -201,6 +216,15 @@ async def import_pdf_bank_statement_from_extraction(
     actor_role: str | None = None,
 ) -> BankStatementImportResult:
     """Normalize and import bank statement rows from a Phase 2 PDF bank_statement extraction."""
+    if actor_user_id is not None or actor_role is not None:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            action="import extracted bank statements",
+            require_staff=False,
+        )
     bank_acct = await get_bank_account(
         session, organization_id=organization_id, bank_account_id=bank_account_id
     )
@@ -437,6 +461,22 @@ async def _apply_link_internal(
         )
     if bank_txn.match_status == BankTransactionMatchStatus.adjusted:
         raise ConflictError("Bank transaction already has a posted bank adjustment.")
+    if bank_txn.match_status in (
+        BankTransactionMatchStatus.matched,
+        BankTransactionMatchStatus.ignored,
+    ) or bank_txn.unmatched_amount <= Decimal("0.00"):
+        raise ConflictError(
+            f"Bank transaction is already '{bank_txn.match_status.value}' "
+            "with no remaining unmatched balance."
+        )
+    if bank_txn.match_status in (
+        BankTransactionMatchStatus.matched,
+        BankTransactionMatchStatus.ignored,
+    ) or bank_txn.unmatched_amount <= Decimal("0.00"):
+        raise ConflictError(
+            f"Bank transaction is already '{bank_txn.match_status.value}' "
+            "with no remaining unmatched balance."
+        )
 
     alloc = quantize_money(allocated_amount)
     if alloc <= Decimal("0.00"):
@@ -646,11 +686,22 @@ async def apply_manual_match(
     actor_user_id: UUID,
     actor_role: str,
 ) -> tuple[BankTransactionOut, BankMatchLinkOut]:
-    require_staff_role(
-        actor_role,
-        "apply manual bank matches",
-        allow_none=False,
-        allow_system=False,
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="apply manual bank matches",
+        require_staff=True,
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="reconciliation_match", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="journal_write", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
     )
     bank_txn = await get_bank_transaction(
         session,
@@ -699,11 +750,26 @@ async def unmatch_bank_transaction(
     actor_role: str,
 ) -> BankTransactionOut:
     """Reverse active matches and settlement journals safely for an unreconciled transaction."""
-    if actor_role not in (Role.reviewer.value, Role.admin.value):
-        raise ForbiddenError("Only reviewer or admin staff may unmatch bank transactions.")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="unmatch bank transactions",
+        require_staff=True,
+    )
     if not reason or len(reason.strip()) < 3:
         raise BadRequestError("A non-empty reason is required to unmatch.")
 
+    await acquire_org_advisory_lock(
+        session, namespace="reconciliation_match", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="journal_write", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     bank_txn = await get_bank_transaction(
         session,
         organization_id=organization_id,
@@ -779,11 +845,25 @@ async def run_deterministic_matching(
     actor_role: str | None = None,
 ) -> MatchRunResult:
     """Run deterministic matching with strict ambiguity, currency, GL, and threshold guards."""
-    require_staff_role(actor_role, "execute bank transaction matching")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="execute bank transaction matching",
+        require_staff=True,
+    )
+    req = request or MatchRunRequest()
     await acquire_org_advisory_lock(
         session, namespace="reconciliation_match", organization_id=organization_id
     )
-    req = request or MatchRunRequest()
+    if req.auto_apply_exact or req.post_settlement_journal:
+        await acquire_org_advisory_lock(
+            session, namespace="journal_write", organization_id=organization_id
+        )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     bank_acct = await get_bank_account(
         session, organization_id=organization_id, bank_account_id=bank_account_id
     )
@@ -1144,7 +1224,7 @@ async def run_deterministic_matching(
             BankTransactionMatchSuggestionOut(
                 bank_transaction_id=txn.id,
                 outcome="unmatched",
-                candidates=[],
+                candidates=scored,
                 review_item_id=review_id,
             )
         )
@@ -1191,8 +1271,22 @@ async def propose_bank_adjustment_for_review(
     bank_transaction_id: UUID,
     offset_account_id: UUID | None = None,
     memo: str | None = None,
+    actor_user_id: UUID | None = None,
+    actor_role: str | None = None,
 ) -> UUID:
     """Create a pending review item proposing a bank-only adjustment (never auto-posted)."""
+    if actor_user_id is not None or actor_role is not None:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            action="propose bank adjustments for review",
+            require_staff=False,
+        )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     txn = await get_bank_transaction(
         session, organization_id=organization_id, bank_transaction_id=bank_transaction_id
     )
@@ -1233,6 +1327,17 @@ async def propose_bank_adjustment_for_review(
         },
         suggested_action="Approve bank adjustment journal posting via human reviewer.",
     )
+    if actor_user_id is not None or actor_role is not None:
+        await record_audit_event(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            event_type="bank_adjustment.proposed",
+            entity_type="bank_transaction",
+            entity_id=txn.id,
+            details={"review_item_id": str(review.id), "suggested_account_code": target_acct_code},
+        )
     return review.id
 
 
@@ -1246,9 +1351,24 @@ async def approve_and_post_bank_adjustment(
     actor_role: str,
 ) -> BankAdjustmentApproveResult:
     """Human-approved posting of a bank txn strictly via Phase 3 Double-Entry engine."""
-    if actor_role not in (Role.reviewer.value, Role.admin.value):
-        raise ForbiddenError("Only reviewer or admin staff may approve and post bank adjustments.")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="approve and post bank adjustments",
+        require_staff=True,
+    )
 
+    await acquire_org_advisory_lock(
+        session, namespace="reconciliation_match", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="journal_write", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     txn = await get_bank_transaction(
         session,
         organization_id=organization_id,
@@ -1393,7 +1513,14 @@ async def create_reconciliation_session(
     actor_user_id: UUID | None = None,
     actor_role: str | None = None,
 ) -> ReconciliationSessionOut:
-    require_staff_role(actor_role, "start bank reconciliation sessions")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="start bank reconciliation sessions",
+        require_staff=True,
+    )
     bank_acct = await get_bank_account(
         session, organization_id=organization_id, bank_account_id=payload.bank_account_id
     )
@@ -1613,8 +1740,14 @@ async def complete_reconciliation(
     actor_user_id: UUID,
     actor_role: str,
 ) -> ReconciliationSessionOut:
-    if actor_role not in (Role.reviewer.value, Role.admin.value):
-        raise ForbiddenError("Only reviewer or admin staff may complete a reconciliation session.")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="complete reconciliation sessions",
+        require_staff=True,
+    )
 
     # Serialize completion with any concurrent statement imports or matching for this org
     await acquire_org_advisory_lock(
@@ -1672,6 +1805,14 @@ async def reopen_reconciliation(
     actor_user_id: UUID,
     actor_role: str,
 ) -> ReconciliationSessionOut:
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="reopen completed reconciliation sessions",
+        require_staff=True,
+    )
     sess = await get_reconciliation_session(
         session, organization_id=organization_id, session_id=session_id
     )

@@ -1,4 +1,9 @@
-"""Repositories for Double-Entry Journals, General Ledger, Trial Balance, Invoices & Expenses."""
+"""Repositories for Double-Entry Journals, General Ledger, Trial Balance, Invoices & Expenses.
+
+Lock Order: always acquire org advisory locks (`2a: journal_write` -> `2b: review_items`)
+before locking any `journal_entries`, `financial_periods`, `accounting_invoices`,
+`accounting_expenses`, or `accounting_parties` rows (`FOR UPDATE` / `FOR SHARE`).
+"""
 
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ from backend.db.bookkeeping.tables import (
     accounts_table,
     acquire_org_advisory_lock,
     as_decimal,
+    bank_accounts_table,
     bank_match_links_table,
     bank_transactions_table,
     bookkeeping_review_items_table,
@@ -74,7 +80,8 @@ from backend.schemas.accounting import (
     TrialBalanceRowOut,
 )
 from backend.schemas.bookkeeping import InvoiceLine
-from backend.schemas.shared.enums import DocumentStatus
+from backend.schemas.shared.documents import DocumentOut
+from backend.schemas.shared.enums import DocumentKind, DocumentStatus
 
 POSTED_LEDGER_STATUSES: tuple[str, ...] = (
     JournalStatus.posted.value,
@@ -694,6 +701,9 @@ async def transition_journal_status(
 ) -> JournalEntryOut:
     if target_status in (JournalStatus.approved, JournalStatus.posted):
         require_staff_role(actor_role, "approve or post journal entries")
+    await acquire_org_advisory_lock(
+        session, namespace="journal_write", organization_id=organization_id
+    )
     header = (
         (
             await session.execute(
@@ -808,6 +818,11 @@ async def reverse_journal_entry(
     require_staff_role(actor_role, "reverse posted journal entries")
     await acquire_org_advisory_lock(
         session, namespace="journal_write", organization_id=organization_id
+    )
+    # Acquire review_items lock before entity FOR UPDATE locks to match posting lock order
+    # (2a: journal_write -> 2b: review_items -> Level 3 row locks).
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
     )
     orig = (
         (
@@ -2170,6 +2185,40 @@ async def get_accounting_expense(
     return _row_to_expense(row) if row is not None else None
 
 
+async def get_accounting_expense_by_extraction(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    extraction_id: UUID,
+    include_rejected: bool = False,
+) -> ExpenseOut | None:
+    """Indexed single-row lookup of the active expense staged from a document extraction."""
+    clauses: list[Any] = [
+        accounting_expenses_table.c.organization_id == organization_id,
+        accounting_expenses_table.c.extraction_id == extraction_id,
+    ]
+    if not include_rejected:
+        clauses.append(
+            accounting_expenses_table.c.workflow_status != ExpenseWorkflowStatus.rejected.value
+        )
+    row = (
+        (
+            await session.execute(
+                sa.select(accounting_expenses_table)
+                .where(*clauses)
+                .order_by(
+                    accounting_expenses_table.c.created_at.desc(),
+                    accounting_expenses_table.c.id.desc(),
+                )
+                .limit(1)
+            )
+        )
+        .mappings()
+        .first()
+    )
+    return _row_to_expense(row) if row is not None else None
+
+
 async def list_accounting_expenses(
     session: AsyncSession,
     *,
@@ -2492,3 +2541,224 @@ async def fetch_verified_period_status(
         posted_ledger_entries=posted_ledger_entries,
         is_verified_complete=is_verified_complete,
     )
+
+
+async def list_bookkeeping_documents_keyset(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    kinds: frozenset[DocumentKind],
+    page_size: int = 100,
+) -> list[DocumentOut]:
+    """List tenant documents deterministically using (created_at, id) keyset pagination."""
+    doc = documents_table
+    kind_values = tuple(sorted(k.value for k in kinds))
+    results: list[DocumentOut] = []
+    cursor_created_at: Any | None = None
+    cursor_id: UUID | None = None
+    batch = max(1, min(page_size, 500))
+
+    while True:
+        clauses: list[Any] = [
+            doc.c.organization_id == organization_id,
+            doc.c.kind.in_(kind_values),
+        ]
+        if cursor_created_at is not None and cursor_id is not None:
+            clauses.append(
+                sa.or_(
+                    doc.c.created_at > cursor_created_at,
+                    sa.and_(doc.c.created_at == cursor_created_at, doc.c.id > cursor_id),
+                )
+            )
+        rows = (
+            (
+                await session.execute(
+                    sa.select(
+                        doc.c.id,
+                        doc.c.organization_id,
+                        doc.c.kind,
+                        doc.c.storage_path,
+                        doc.c.status,
+                        doc.c.original_filename,
+                        doc.c.content_type,
+                        doc.c.size_bytes,
+                        doc.c.uploaded_at,
+                        doc.c.created_at,
+                    )
+                    .where(*clauses)
+                    .order_by(doc.c.created_at.asc(), doc.c.id.asc())
+                    .limit(batch)
+                )
+            )
+            .mappings()
+            .all()
+        )
+        if not rows:
+            break
+        for row in rows:
+            results.append(
+                DocumentOut(
+                    id=row["id"] if isinstance(row["id"], UUID) else UUID(str(row["id"])),
+                    client_id=(
+                        row["organization_id"]
+                        if isinstance(row["organization_id"], UUID)
+                        else UUID(str(row["organization_id"]))
+                    ),
+                    kind=DocumentKind(row["kind"]),
+                    storage_path=str(row["storage_path"]),
+                    status=DocumentStatus(row["status"]),
+                    original_filename=row["original_filename"],
+                    content_type=row["content_type"],
+                    size_bytes=int(row["size_bytes"]) if row["size_bytes"] is not None else None,
+                    uploaded_at=ensure_utc(row["uploaded_at"]) or utcnow(),
+                    download_url=None,
+                )
+            )
+        if len(rows) < batch:
+            break
+        cursor_created_at = rows[-1]["created_at"]
+        cursor_id = rows[-1]["id"]
+
+    return results
+
+
+async def list_active_period_currencies(
+    session: AsyncSession, *, organization_id: UUID, period: str, primary_currency: str
+) -> list[str]:
+    """Return every distinct currency with ledger, invoice, expense, or bank activity in period."""
+    found: set[str] = {primary_currency.strip().upper()}
+    for stmt in (
+        sa.select(journal_entries_table.c.currency)
+        .distinct()
+        .where(
+            journal_entries_table.c.organization_id == organization_id,
+            journal_entries_table.c.period == period,
+        ),
+        sa.select(accounting_invoices_table.c.currency)
+        .distinct()
+        .where(
+            accounting_invoices_table.c.organization_id == organization_id,
+            accounting_invoices_table.c.period == period,
+        ),
+        sa.select(accounting_expenses_table.c.currency)
+        .distinct()
+        .where(
+            accounting_expenses_table.c.organization_id == organization_id,
+            accounting_expenses_table.c.period == period,
+        ),
+        sa.select(bank_transactions_table.c.currency)
+        .distinct()
+        .where(
+            bank_transactions_table.c.organization_id == organization_id,
+            bank_transactions_table.c.period == period,
+        ),
+        sa.select(bank_accounts_table.c.currency)
+        .distinct()
+        .where(
+            bank_accounts_table.c.organization_id == organization_id,
+            bank_accounts_table.c.is_active.is_(True),
+        ),
+    ):
+        for row in (await session.execute(stmt)).all():
+            val = row[0]
+            if val:
+                found.add(str(val).strip().upper())
+
+    ordered = [primary_currency.strip().upper()]
+    ordered.extend(sorted(c for c in found if c != ordered[0]))
+    return ordered
+
+
+async def fetch_period_close_blocker_counts(
+    session: AsyncSession, *, organization_id: UUID, period: str
+) -> dict[str, Any]:
+    """Read period-close readiness metrics including failed docs, draft journals, and bank GL."""
+    failed_docs = int(
+        (
+            await session.execute(
+                sa.select(sa.func.count())
+                .select_from(documents_table)
+                .where(
+                    documents_table.c.organization_id == organization_id,
+                    documents_table.c.status == DocumentStatus.failed.value,
+                )
+            )
+        ).scalar_one()
+    )
+    failed_extractions = int(
+        (
+            await session.execute(
+                sa.select(sa.func.count())
+                .select_from(document_extractions_table)
+                .where(
+                    document_extractions_table.c.organization_id == organization_id,
+                    document_extractions_table.c.status == "failed",
+                )
+            )
+        ).scalar_one()
+    )
+    uploaded_or_processing = int(
+        (
+            await session.execute(
+                sa.select(sa.func.count())
+                .select_from(documents_table)
+                .where(
+                    documents_table.c.organization_id == organization_id,
+                    documents_table.c.status.in_(
+                        (DocumentStatus.uploaded.value, DocumentStatus.processing.value)
+                    ),
+                )
+            )
+        ).scalar_one()
+    )
+    unposted_journals = int(
+        (
+            await session.execute(
+                sa.select(sa.func.count())
+                .select_from(journal_entries_table)
+                .where(
+                    journal_entries_table.c.organization_id == organization_id,
+                    journal_entries_table.c.period == period,
+                    journal_entries_table.c.status.in_(
+                        (
+                            JournalStatus.draft.value,
+                            JournalStatus.pending_review.value,
+                            JournalStatus.approved.value,
+                        )
+                    ),
+                )
+            )
+        ).scalar_one()
+    )
+    le = ledger_entries_table
+    je = journal_entries_table
+    gl_accts_with_period_activity = {
+        row[0]
+        for row in (
+            await session.execute(
+                sa.select(le.c.account_id)
+                .distinct()
+                .select_from(
+                    le.join(
+                        je,
+                        sa.and_(
+                            je.c.id == le.c.journal_id,
+                            je.c.organization_id == le.c.organization_id,
+                        ),
+                    )
+                )
+                .where(
+                    le.c.organization_id == organization_id,
+                    le.c.period == period,
+                    je.c.status.in_(POSTED_LEDGER_STATUSES),
+                )
+            )
+        ).all()
+    }
+    return {
+        "failed_documents_count": failed_docs,
+        "failed_extractions_count": failed_extractions,
+        "uploaded_or_processing_documents_count": uploaded_or_processing,
+        "unposted_journals_count": unposted_journals,
+        "gl_account_ids_with_period_activity": gl_accts_with_period_activity,
+    }

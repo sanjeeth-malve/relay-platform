@@ -1,16 +1,25 @@
-"""Service orchestration layer for Bookkeeping Phase 3 Accounting Engine."""
+"""Service orchestration layer for Bookkeeping Phase 3 Accounting Engine.
+
+Global Lock Order (deadlock prevention on PostgreSQL):
+  1. Domain coordination locks (`extraction_stage`, `parties`, etc.)
+  2a. `journal_write` (all posting/reversal operations)
+  2b. `review_items` (before locking `accounting_invoices` or `accounting_expenses`)
+  3. Row locks (`accounting_invoices` / `accounting_expenses` `FOR UPDATE`)
+"""
 
 from __future__ import annotations
 
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
+from backend.core.errors import BadRequestError, ConflictError, NotFoundError
 from backend.db.bookkeeping.accounting import (
     count_duplicate_invoices,
     create_journal_entry,
     get_accounting_expense,
+    get_accounting_expense_by_extraction,
     get_accounting_invoice,
     get_accounting_invoice_by_extraction,
     insert_accounting_expense,
@@ -21,6 +30,7 @@ from backend.db.bookkeeping.accounting import (
     update_accounting_invoice_fields,
 )
 from backend.db.bookkeeping.masters import (
+    count_pending_reviews_for_entity,
     create_party,
     decide_review_item,
     get_account,
@@ -28,12 +38,21 @@ from backend.db.bookkeeping.masters import (
     get_party,
     get_party_by_gstin,
     link_party_opening_balance_journal,
-    require_staff_role,
     resolve_pending_reviews_for_entity,
     seed_default_chart_of_accounts,
+    verify_active_actor_profile,
 )
-from backend.db.bookkeeping.tables import ensure_active_client_exists, utcnow
+from backend.db.bookkeeping.tables import (
+    acquire_org_advisory_lock,
+    ensure_active_client_exists,
+    utcnow,
+)
 from backend.db.document_extractions import get_client_identity, get_document_extraction_by_id
+from backend.db.runtime.reviews import (
+    invalidate_unconsumed_reviews_for_entity,
+    sync_approved_posting_review,
+)
+from backend.db.runtime.tables import acquire_runtime_advisory_lock
 from backend.rules.bookkeeping.accounting_rules import (
     build_expense_posting_lines,
     build_invoice_create_from_extraction,
@@ -70,7 +89,6 @@ from backend.schemas.accounting import (
     PartyType,
 )
 from backend.schemas.bookkeeping import Client, PartyInfo
-from backend.schemas.shared.enums import Role
 
 
 async def _resolve_client_model(session: AsyncSession, organization_id: UUID) -> Client:
@@ -148,6 +166,15 @@ async def create_accounting_invoice(
     actor_role: str | None = None,
 ) -> AccountingInvoiceOut:
     """Validate, check duplicates/GST rules, and persist a draft/review accounting invoice."""
+    if actor_user_id is not None or actor_role is not None:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            action="create accounting invoices",
+            require_staff=False,
+        )
     client = await _resolve_client_model(session, organization_id)
 
     if payload.related_invoice_id is not None:
@@ -231,6 +258,18 @@ async def create_invoice_from_extraction(
     actor_role: str | None = None,
 ) -> AccountingInvoiceOut:
     """Create a normalized accounting invoice from a persisted Phase 2 extraction idempotently."""
+    if actor_user_id is not None or actor_role is not None:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            action="prepare accounting invoice from extraction",
+            require_staff=False,
+        )
+    await acquire_org_advisory_lock(
+        session, namespace="extraction_stage", organization_id=organization_id
+    )
     existing = await get_accounting_invoice_by_extraction(
         session, organization_id=organization_id, extraction_id=request.extraction_id
     )
@@ -298,24 +337,52 @@ async def create_invoice_from_extraction(
         if validation_status == "valid"
         else AccountingInvoiceWorkflowStatus.needs_review
     )
-    return await insert_accounting_invoice(
-        session,
-        organization_id=organization_id,
-        payload=create_payload,
-        party_id=party_id,
-        party_name=party_name,
-        party_gstin=party_gstin,
-        party_state_code=party_state_code,
-        extraction_id=extraction.id,
-        extracted_snapshot=snapshot,
-        normalized_lines=normalized_lines,
-        field_confidence=confidence,
-        validation_status=validation_status,
-        validation_issues=issues,
-        workflow_status=workflow_status,
-        actor_user_id=actor_user_id,
-        actor_role=actor_role,
-    )
+    try:
+        if hasattr(session, "begin_nested"):
+            async with session.begin_nested():
+                return await insert_accounting_invoice(
+                    session,
+                    organization_id=organization_id,
+                    payload=create_payload,
+                    party_id=party_id,
+                    party_name=party_name,
+                    party_gstin=party_gstin,
+                    party_state_code=party_state_code,
+                    extraction_id=extraction.id,
+                    extracted_snapshot=snapshot,
+                    normalized_lines=normalized_lines,
+                    field_confidence=confidence,
+                    validation_status=validation_status,
+                    validation_issues=issues,
+                    workflow_status=workflow_status,
+                    actor_user_id=actor_user_id,
+                    actor_role=actor_role,
+                )
+        return await insert_accounting_invoice(
+            session,
+            organization_id=organization_id,
+            payload=create_payload,
+            party_id=party_id,
+            party_name=party_name,
+            party_gstin=party_gstin,
+            party_state_code=party_state_code,
+            extraction_id=extraction.id,
+            extracted_snapshot=snapshot,
+            normalized_lines=normalized_lines,
+            field_confidence=confidence,
+            validation_status=validation_status,
+            validation_issues=issues,
+            workflow_status=workflow_status,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+        )
+    except IntegrityError:
+        winner = await get_accounting_invoice_by_extraction(
+            session, organization_id=organization_id, extraction_id=request.extraction_id
+        )
+        if winner is not None:
+            return winner
+        raise
 
 
 async def correct_and_revalidate_invoice(
@@ -326,13 +393,22 @@ async def correct_and_revalidate_invoice(
     payload: AccountingInvoiceCorrectionRequest,
     actor_user_id: UUID,
     actor_role: str,
+    sync_shared_review: bool = True,
 ) -> AccountingInvoiceOut:
     """Apply pre-posting corrections preserving extracted_snapshot and audit trail."""
-    require_staff_role(
-        actor_role,
-        "correct and revalidate invoices",
-        allow_none=False,
-        allow_system=False,
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="correct and revalidate invoices",
+        require_staff=True,
+    )
+    await acquire_runtime_advisory_lock(
+        session, namespace="review_items", scope_key=str(organization_id)
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
     )
     inv = await get_accounting_invoice(
         session, organization_id=organization_id, invoice_id=invoice_id, for_update=True
@@ -490,6 +566,36 @@ async def correct_and_revalidate_invoice(
             decided_by=actor_user_id,
             resolution_notes=f"Resolved via reviewer correction: {payload.reason}",
         )
+        if sync_shared_review:
+            from backend.tools.bookkeeping.approval import _invoice_payload_snapshot
+
+            await sync_approved_posting_review(
+                session,
+                organization_id=organization_id,
+                action_type="bookkeeping.post_invoice",
+                entity_type="accounting_invoice",
+                entity_id=invoice_id,
+                summary=f"Approve GL posting for invoice {updated.invoice_number}",
+                evidence={
+                    "invoice_id": str(invoice_id),
+                    "invoice_number": updated.invoice_number,
+                    "source": "staff_correction_revalidation",
+                },
+                proposed_payload=_invoice_payload_snapshot(updated),
+                decided_by=actor_user_id,
+                actor_role=actor_role,
+                notes=f"Corrected & revalidated: {payload.reason}",
+            )
+    elif sync_shared_review:
+        await invalidate_unconsumed_reviews_for_entity(
+            session,
+            organization_id=organization_id,
+            entity_type="accounting_invoice",
+            entity_id=invoice_id,
+            action_type="bookkeeping.post_invoice",
+            reason="invoice_corrected_requires_review",
+            actor_user_id=actor_user_id,
+        )
     return updated
 
 
@@ -500,16 +606,49 @@ async def approve_accounting_invoice(
     invoice_id: UUID,
     actor_user_id: UUID,
     actor_role: str,
+    sync_shared_review: bool = True,
 ) -> AccountingInvoiceOut:
-    if actor_role not in (Role.reviewer.value, Role.admin.value):
-        raise ForbiddenError("Only reviewer or admin staff may approve invoices for posting.")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="approve invoices for posting",
+        require_staff=True,
+    )
 
+    await acquire_runtime_advisory_lock(
+        session, namespace="review_items", scope_key=str(organization_id)
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     inv = await get_accounting_invoice(
         session, organization_id=organization_id, invoice_id=invoice_id, for_update=True
     )
     if inv is None:
         raise NotFoundError(f"Invoice {invoice_id} was not found.")
     if inv.workflow_status == AccountingInvoiceWorkflowStatus.approved:
+        if sync_shared_review:
+            from backend.tools.bookkeeping.approval import _invoice_payload_snapshot
+
+            await sync_approved_posting_review(
+                session,
+                organization_id=organization_id,
+                action_type="bookkeeping.post_invoice",
+                entity_type="accounting_invoice",
+                entity_id=invoice_id,
+                summary=f"Approve GL posting for invoice {inv.invoice_number}",
+                evidence={
+                    "invoice_id": str(invoice_id),
+                    "invoice_number": inv.invoice_number,
+                    "source": "staff_approval",
+                },
+                proposed_payload=_invoice_payload_snapshot(inv),
+                decided_by=actor_user_id,
+                actor_role=actor_role,
+                notes="Approved via active staff invoice sign-off.",
+            )
         return inv
     if inv.workflow_status in (
         AccountingInvoiceWorkflowStatus.posted,
@@ -562,6 +701,26 @@ async def approve_accounting_invoice(
         decided_by=actor_user_id,
         resolution_notes="Resolved via reviewer invoice approval.",
     )
+    if sync_shared_review:
+        from backend.tools.bookkeeping.approval import _invoice_payload_snapshot
+
+        await sync_approved_posting_review(
+            session,
+            organization_id=organization_id,
+            action_type="bookkeeping.post_invoice",
+            entity_type="accounting_invoice",
+            entity_id=invoice_id,
+            summary=f"Approve GL posting for invoice {approved_inv.invoice_number}",
+            evidence={
+                "invoice_id": str(invoice_id),
+                "invoice_number": approved_inv.invoice_number,
+                "source": "staff_approval",
+            },
+            proposed_payload=_invoice_payload_snapshot(approved_inv),
+            decided_by=actor_user_id,
+            actor_role=actor_role,
+            notes="Approved via active staff invoice sign-off.",
+        )
     return approved_inv
 
 
@@ -592,13 +751,37 @@ async def post_accounting_invoice(
     actor_role: str | None = None,
 ) -> tuple[AccountingInvoiceOut, JournalEntryOut]:
     """Post an approved (or clean valid draft) invoice strictly via double-entry journal engine."""
-    require_staff_role(actor_role, "post accounting invoices to the General Ledger")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="post accounting invoices to the General Ledger",
+        require_staff=True,
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="journal_write", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     req = post_request or AccountingInvoicePostRequest()
     inv = await get_accounting_invoice(
         session, organization_id=organization_id, invoice_id=invoice_id, for_update=True
     )
     if inv is None:
         raise NotFoundError(f"Invoice {invoice_id} was not found.")
+    pending_reviews = await count_pending_reviews_for_entity(
+        session,
+        organization_id=organization_id,
+        entity_type="accounting_invoice",
+        entity_id=inv.id,
+    )
+    if pending_reviews > 0:
+        raise ConflictError(
+            f"Invoice '{inv.invoice_number}' has {pending_reviews} pending review item(s) "
+            "and cannot be posted until resolved."
+        )
     if inv.posted_journal_id is not None:
         raise ConflictError(f"Invoice '{inv.invoice_number}' has already been posted.")
     if inv.workflow_status == AccountingInvoiceWorkflowStatus.needs_review:
@@ -735,6 +918,15 @@ async def create_accounting_expense(
     actor_user_id: UUID | None = None,
     actor_role: str | None = None,
 ) -> ExpenseOut:
+    if actor_user_id is not None or actor_role is not None:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            action="create accounting expenses",
+            require_staff=False,
+        )
     await ensure_active_client_exists(session, organization_id)
     for acct_id in (payload.expense_account_id, payload.payment_account_id):
         if acct_id is not None:
@@ -769,6 +961,25 @@ async def create_expense_from_extraction(
     actor_user_id: UUID | None = None,
     actor_role: str | None = None,
 ) -> ExpenseOut:
+    """Create an accounting expense from a Phase 2 extraction idempotently under org lock."""
+    if actor_user_id is not None or actor_role is not None:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            action="prepare accounting expense from extraction",
+            require_staff=False,
+        )
+    await acquire_org_advisory_lock(
+        session, namespace="extraction_stage", organization_id=organization_id
+    )
+    existing = await get_accounting_expense_by_extraction(
+        session, organization_id=organization_id, extraction_id=request.extraction_id
+    )
+    if existing is not None:
+        return existing
+
     extraction = await get_document_extraction_by_id(
         session, organization_id=organization_id, extraction_id=request.extraction_id
     )
@@ -826,16 +1037,36 @@ async def create_expense_from_extraction(
         is_business_expense=is_business,
         category_confidence=confidence,
     )
-    return await insert_accounting_expense(
-        session,
-        organization_id=organization_id,
-        payload=payload,
-        extraction_id=extraction.id,
-        workflow_status=ExpenseWorkflowStatus(status_str),
-        review_reasons=reasons,
-        actor_user_id=actor_user_id,
-        actor_role=actor_role,
-    )
+    try:
+        if hasattr(session, "begin_nested"):
+            async with session.begin_nested():
+                return await insert_accounting_expense(
+                    session,
+                    organization_id=organization_id,
+                    payload=payload,
+                    extraction_id=extraction.id,
+                    workflow_status=ExpenseWorkflowStatus(status_str),
+                    review_reasons=reasons,
+                    actor_user_id=actor_user_id,
+                    actor_role=actor_role,
+                )
+        return await insert_accounting_expense(
+            session,
+            organization_id=organization_id,
+            payload=payload,
+            extraction_id=extraction.id,
+            workflow_status=ExpenseWorkflowStatus(status_str),
+            review_reasons=reasons,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+        )
+    except IntegrityError:
+        winner = await get_accounting_expense_by_extraction(
+            session, organization_id=organization_id, extraction_id=request.extraction_id
+        )
+        if winner is not None:
+            return winner
+        raise
 
 
 async def approve_accounting_expense(
@@ -847,9 +1078,22 @@ async def approve_accounting_expense(
     actor_role: str,
     classification: ExpenseClassification | None = None,
     expense_account_id: UUID | None = None,
+    sync_shared_review: bool = True,
 ) -> ExpenseOut:
-    if actor_role not in (Role.reviewer.value, Role.admin.value):
-        raise ForbiddenError("Only reviewer or admin staff may approve expenses.")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="approve expenses",
+        require_staff=True,
+    )
+    await acquire_runtime_advisory_lock(
+        session, namespace="review_items", scope_key=str(organization_id)
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     exp = await get_accounting_expense(
         session, organization_id=organization_id, expense_id=expense_id, for_update=True
     )
@@ -898,6 +1142,26 @@ async def approve_accounting_expense(
         decided_by=actor_user_id,
         resolution_notes="Resolved via reviewer expense approval.",
     )
+    if sync_shared_review:
+        from backend.tools.bookkeeping.approval import _expense_payload_snapshot
+
+        await sync_approved_posting_review(
+            session,
+            organization_id=organization_id,
+            action_type="bookkeeping.post_expense",
+            entity_type="accounting_expense",
+            entity_id=expense_id,
+            summary=f"Approve GL posting for expense ({approved_exp.vendor_name})",
+            evidence={
+                "expense_id": str(expense_id),
+                "vendor_name": approved_exp.vendor_name,
+                "source": "staff_approval",
+            },
+            proposed_payload=_expense_payload_snapshot(approved_exp),
+            decided_by=actor_user_id,
+            actor_role=actor_role,
+            notes="Approved via active staff expense sign-off.",
+        )
     return approved_exp
 
 
@@ -910,12 +1174,36 @@ async def post_accounting_expense(
     actor_role: str | None = None,
 ) -> tuple[ExpenseOut, JournalEntryOut]:
     """Post an approved (or clean high-confidence) expense via Double-Entry Journal Engine."""
-    require_staff_role(actor_role, "post accounting expenses to the General Ledger")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="post accounting expenses to the General Ledger",
+        require_staff=True,
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="journal_write", organization_id=organization_id
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     exp = await get_accounting_expense(
         session, organization_id=organization_id, expense_id=expense_id, for_update=True
     )
     if exp is None:
         raise NotFoundError(f"Expense {expense_id} was not found.")
+    pending_reviews = await count_pending_reviews_for_entity(
+        session,
+        organization_id=organization_id,
+        entity_type="accounting_expense",
+        entity_id=exp.id,
+    )
+    if pending_reviews > 0:
+        raise ConflictError(
+            f"Expense '{exp.vendor_name}' has {pending_reviews} pending review item(s) "
+            "and cannot be posted until resolved."
+        )
     if exp.posted_journal_id is not None:
         raise ConflictError("Expense has already been posted.")
     if exp.workflow_status in (
@@ -1051,7 +1339,14 @@ async def reverse_posted_journal(
     actor_user_id: UUID | None = None,
     actor_role: str | None = None,
 ) -> JournalEntryOut:
-    require_staff_role(actor_role, "reverse posted journal entries")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="reverse posted journal entries",
+        require_staff=True,
+    )
     return await reverse_journal_entry(
         session,
         organization_id=organization_id,
@@ -1073,7 +1368,14 @@ async def post_draft_journal(
 ) -> JournalEntryOut:
     from backend.schemas.accounting import JournalStatus
 
-    require_staff_role(actor_role, "post draft journal entries")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="post draft journal entries",
+        require_staff=True,
+    )
     return await transition_journal_status(
         session,
         organization_id=organization_id,
@@ -1093,8 +1395,22 @@ async def void_unposted_invoice(
     actor_user_id: UUID,
     actor_role: str,
 ) -> AccountingInvoiceOut:
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="void unposted invoices",
+        require_staff=True,
+    )
     if not reason or len(reason.strip()) < 3:
         raise BadRequestError("A non-empty reason is required to void an invoice.")
+    await acquire_runtime_advisory_lock(
+        session, namespace="review_items", scope_key=str(organization_id)
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     inv = await get_accounting_invoice(
         session, organization_id=organization_id, invoice_id=invoice_id, for_update=True
     )
@@ -1111,6 +1427,15 @@ async def void_unposted_invoice(
         )
     if inv.workflow_status == AccountingInvoiceWorkflowStatus.voided:
         return inv
+    await invalidate_unconsumed_reviews_for_entity(
+        session,
+        organization_id=organization_id,
+        entity_type="accounting_invoice",
+        entity_id=invoice_id,
+        action_type="bookkeeping.post_invoice",
+        reason="invoice_voided",
+        actor_user_id=actor_user_id,
+    )
     return await update_accounting_invoice_fields(
         session,
         organization_id=organization_id,
@@ -1134,7 +1459,17 @@ async def post_party_opening_balance(
     """Explicitly post a party's opening balance against Owner Capital (never revenue/expense)."""
     from decimal import Decimal
 
-    require_staff_role(actor_role, "post party opening balance journals")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="post party opening balance journals",
+        require_staff=True,
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="journal_write", organization_id=organization_id
+    )
     party = await get_party(session, organization_id=organization_id, party_id=party_id)
     if party is None:
         raise NotFoundError(f"Party {party_id} was not found.")

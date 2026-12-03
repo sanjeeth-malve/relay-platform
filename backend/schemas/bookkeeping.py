@@ -368,6 +368,10 @@ class DocumentExtractionOut(BaseModel):
     attempt_count: int = Field(ge=1)
     error_code: str | None = None
     error_message: str | None = None
+    raw_extracted_payload: dict[str, Any] | None = None
+    correction_history: list[dict[str, Any]] = Field(default_factory=list)
+    corrected_by: UUID | None = None
+    corrected_at: UtcDatetime | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 

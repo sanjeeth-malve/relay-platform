@@ -426,10 +426,40 @@ async def test_financial_period_overlap_close_and_audited_reopen() -> None:
         reason="Month-end audit adjustment required",
     )
     assert reopened.status == FinancialPeriodStatus.open
-    events, _ = await list_audit_events(
+    events, total = await list_audit_events(
         session, organization_id=ORG_A, entity_type="financial_period", entity_id=nov.id
     )
-    assert [e.event_type for e in events] == ["period.reopened", "period.closed", "period.created"]
+    assert total == 3
+    assert len(events) == 3
+    assert {e.event_type for e in events} == {
+        "period.created",
+        "period.closed",
+        "period.reopened",
+    }
+    assert all(
+        e.organization_id == ORG_A
+        and e.entity_type == "financial_period"
+        and e.entity_id == nov.id
+        and e.actor_user_id == REVIEWER
+        and e.actor_role == "reviewer"
+        and e.details.get("period_code") == "2026-11"
+        for e in events
+    )
+    reopened_ev = next(e for e in events if e.event_type == "period.reopened")
+    assert reopened_ev.details["reason"] == "Month-end audit adjustment required"
+
+    # Schema guarantees non-increasing created_at with descending UUID PK tie-breaker
+    # (random UUIDv4 does not establish causal order when sub-millisecond calls tie on created_at)
+    for idx in range(len(events) - 1):
+        assert (events[idx].created_at, events[idx].id) > (
+            events[idx + 1].created_at,
+            events[idx + 1].id,
+        )
+    events_repeat, total_repeat = await list_audit_events(
+        session, organization_id=ORG_A, entity_type="financial_period", entity_id=nov.id
+    )
+    assert total_repeat == 3
+    assert [e.id for e in events_repeat] == [e.id for e in events]
 
 
 async def test_parties_gstin_unregistered_duplicates_and_opening_balance() -> None:
@@ -746,9 +776,17 @@ async def test_journey_a_b_f_extraction_invoice_credit_note_expense_and_ledger_r
     )
     assert inv.workflow_status == AccountingInvoiceWorkflowStatus.needs_review
     assert inv.extracted_snapshot is not None
-    # Posting blocked before review
-    with pytest.raises(ConflictError):
+    # Posting blocked without authenticated staff actor or before review
+    with pytest.raises(ForbiddenError):
         await post_accounting_invoice(session, organization_id=ORG_A, invoice_id=inv.id)
+    with pytest.raises(ConflictError):
+        await post_accounting_invoice(
+            session,
+            organization_id=ORG_A,
+            invoice_id=inv.id,
+            actor_user_id=REVIEWER,
+            actor_role="reviewer",
+        )
 
     # Cross-tenant isolation: ORG_B cannot see or touch ORG_A's invoice
     with pytest.raises(NotFoundError):
@@ -826,7 +864,13 @@ async def test_journey_a_b_f_extraction_invoice_credit_note_expense_and_ledger_r
             grand_total=Decimal("236.00"),
         ),
     )
-    _, dn_journal = await post_accounting_invoice(session, organization_id=ORG_A, invoice_id=dn.id)
+    _, dn_journal = await post_accounting_invoice(
+        session,
+        organization_id=ORG_A,
+        invoice_id=dn.id,
+        actor_user_id=REVIEWER,
+        actor_role="reviewer",
+    )
     dn_map = {line.account_code: (line.debit, line.credit) for line in dn_journal.lines}
     assert dn_map["2010"] == (Decimal("236.00"), Decimal("0.00"))
     assert dn_map["5010"] == (Decimal("0.00"), Decimal("200.00"))
@@ -847,8 +891,16 @@ async def test_journey_a_b_f_extraction_invoice_credit_note_expense_and_ledger_r
         ),
     )
     assert amb_exp.workflow_status == ExpenseWorkflowStatus.needs_review
-    with pytest.raises(ConflictError):
+    with pytest.raises(ForbiddenError):
         await post_accounting_expense(session, organization_id=ORG_A, expense_id=amb_exp.id)
+    with pytest.raises(ConflictError):
+        await post_accounting_expense(
+            session,
+            organization_id=ORG_A,
+            expense_id=amb_exp.id,
+            actor_user_id=REVIEWER,
+            actor_role="reviewer",
+        )
 
     approved_personal = await approve_accounting_expense(
         session,
@@ -859,7 +911,11 @@ async def test_journey_a_b_f_extraction_invoice_credit_note_expense_and_ledger_r
         classification=ExpenseClassification.personal,
     )
     _, exp_journal = await post_accounting_expense(
-        session, organization_id=ORG_A, expense_id=approved_personal.id
+        session,
+        organization_id=ORG_A,
+        expense_id=approved_personal.id,
+        actor_user_id=REVIEWER,
+        actor_role="reviewer",
     )
     assert {line.account_code for line in exp_journal.lines} == {"3010", "1010"}
 
@@ -908,7 +964,11 @@ async def test_journey_a_b_f_extraction_invoice_credit_note_expense_and_ledger_r
         actor_role="reviewer",
     )
     _, rcm_journal = await post_accounting_invoice(
-        session, organization_id=ORG_A, invoice_id=rcm_inv.id
+        session,
+        organization_id=ORG_A,
+        invoice_id=rcm_inv.id,
+        actor_user_id=REVIEWER,
+        actor_role="reviewer",
     )
     rcm_map = {line.account_code: (line.debit, line.credit) for line in rcm_journal.lines}
     assert rcm_map["5010"] == (Decimal("5000.00"), Decimal("0.00"))
@@ -966,7 +1026,13 @@ async def test_journey_a_b_f_extraction_invoice_credit_note_expense_and_ledger_r
     assert bad_inv.validation_status == "invalid"
     assert "TENANT_GSTIN_MISMATCH" in bad_inv.validation_issues
     with pytest.raises(ConflictError):
-        await post_accounting_invoice(session, organization_id=ORG_A, invoice_id=bad_inv.id)
+        await post_accounting_invoice(
+            session,
+            organization_id=ORG_A,
+            invoice_id=bad_inv.id,
+            actor_user_id=REVIEWER,
+            actor_role="reviewer",
+        )
 
     # Non-INR currency segregation in COA, journals, and Trial Balance
     usd_bank = await create_account(
@@ -1011,3 +1077,193 @@ async def test_journey_a_b_f_extraction_invoice_credit_note_expense_and_ledger_r
     assert usd_tb.total_debits == Decimal("100.00")
     assert {row.account_code for row in usd_tb.rows} == {"1015-USD", "4015-USD"}
     assert "1015-USD" not in {row.account_code for row in inr_tb.rows}
+
+
+async def test_audit_events_deterministic_same_timestamp_and_distinct_chronology() -> None:
+    """Verify deterministic (created_at DESC, id DESC) ordering across SQLite & Postgres SQL."""
+    from sqlalchemy.dialects import postgresql
+
+    from backend.db.bookkeeping.masters import build_list_audit_events_query
+    from backend.db.bookkeeping.tables import bookkeeping_audit_events_table
+
+    session = SqliteAsyncSession()
+    try:
+        await _seed_orgs_and_users(session)
+        entity_distinct = uuid4()
+        entity_tied = uuid4()
+
+        # 1. Distinct timestamps (including integer-second .000000 vs .000001 boundary) preserve
+        # chronological descending order even when UUID tie-breaker order opposes chronology.
+        t1 = datetime(2026, 11, 1, 10, 0, 0, 0, tzinfo=UTC)
+        t2 = datetime(2026, 11, 1, 10, 0, 0, 1, tzinfo=UTC)
+        t3 = datetime(2026, 11, 2, 10, 0, 0, 0, tzinfo=UTC)
+        await session.execute(
+            sa.insert(bookkeeping_audit_events_table).values(
+                [
+                    {
+                        "id": UUID("ffffffff-ffff-4fff-8fff-ffffffffffff"),
+                        "organization_id": ORG_A,
+                        "actor_user_id": REVIEWER,
+                        "actor_role": "reviewer",
+                        "event_type": "period.created",
+                        "entity_type": "financial_period",
+                        "entity_id": entity_distinct,
+                        "details": {"period_code": "2026-11"},
+                        "created_at": t1,
+                    },
+                    {
+                        "id": UUID("88888888-8888-4888-8888-888888888888"),
+                        "organization_id": ORG_A,
+                        "actor_user_id": REVIEWER,
+                        "actor_role": "reviewer",
+                        "event_type": "period.closed",
+                        "entity_type": "financial_period",
+                        "entity_id": entity_distinct,
+                        "details": {"period_code": "2026-11"},
+                        "created_at": t2,
+                    },
+                    {
+                        "id": UUID("11111111-1111-4111-8111-111111111111"),
+                        "organization_id": ORG_A,
+                        "actor_user_id": REVIEWER,
+                        "actor_role": "reviewer",
+                        "event_type": "period.reopened",
+                        "entity_type": "financial_period",
+                        "entity_id": entity_distinct,
+                        "details": {"period_code": "2026-11", "reason": "Audit adjustment"},
+                        "created_at": t3,
+                    },
+                ]
+            )
+        )
+        distinct_events, distinct_total = await list_audit_events(
+            session,
+            organization_id=ORG_A,
+            entity_type="financial_period",
+            entity_id=entity_distinct,
+        )
+        assert distinct_total == 3
+        assert [e.event_type for e in distinct_events] == [
+            "period.reopened",
+            "period.closed",
+            "period.created",
+        ]
+
+        # 2. Identical timestamps are returned deterministically via stable id DESC tie-breaker
+        # across repeated reads and paginated slices without drops or duplicates.
+        tied_ts = datetime(2026, 11, 5, 12, 30, 0, 123456, tzinfo=UTC)
+        tied_ids = [
+            UUID("10000000-0000-4000-8000-000000000001"),
+            UUID("30000000-0000-4000-8000-000000000003"),
+            UUID("20000000-0000-4000-8000-000000000002"),
+            UUID("40000000-0000-4000-8000-000000000004"),
+        ]
+        await session.execute(
+            sa.insert(bookkeeping_audit_events_table).values(
+                [
+                    {
+                        "id": eid,
+                        "organization_id": ORG_A,
+                        "actor_user_id": REVIEWER,
+                        "actor_role": "reviewer",
+                        "event_type": f"event.{idx}",
+                        "entity_type": "financial_period",
+                        "entity_id": entity_tied,
+                        "details": {"seq_hint": idx},
+                        "created_at": tied_ts,
+                    }
+                    for idx, eid in enumerate(tied_ids)
+                ]
+            )
+        )
+        full_a, total_a = await list_audit_events(
+            session,
+            organization_id=ORG_A,
+            entity_type="financial_period",
+            entity_id=entity_tied,
+        )
+        full_b, total_b = await list_audit_events(
+            session,
+            organization_id=ORG_A,
+            entity_type="financial_period",
+            entity_id=entity_tied,
+        )
+        assert total_a == 4 and total_b == 4
+        expected_tied_ids = sorted(tied_ids, reverse=True)
+        assert [e.id for e in full_a] == expected_tied_ids
+        assert [e.id for e in full_b] == expected_tied_ids
+
+        page_1, _ = await list_audit_events(
+            session,
+            organization_id=ORG_A,
+            entity_type="financial_period",
+            entity_id=entity_tied,
+            limit=2,
+            offset=0,
+        )
+        page_2, _ = await list_audit_events(
+            session,
+            organization_id=ORG_A,
+            entity_type="financial_period",
+            entity_id=entity_tied,
+            limit=2,
+            offset=2,
+        )
+        assert [e.id for e in page_1 + page_2] == expected_tied_ids
+
+        # 3. Verify PostgreSQL dialect SQL emits the identical deterministic ORDER BY clause.
+        pg_stmt, _ = build_list_audit_events_query(
+            organization_id=ORG_A,
+            entity_type="financial_period",
+            entity_id=entity_tied,
+            limit=50,
+            offset=0,
+        )
+        pg_sql = str(pg_stmt.compile(dialect=postgresql.dialect()))
+        assert (
+            "ORDER BY bookkeeping_audit_events.created_at DESC, bookkeeping_audit_events.id DESC"
+            in pg_sql
+        )
+
+        # 4. Multi-cycle period lifecycle history remains complete even under tied timestamps.
+        nov = await create_financial_period(
+            session,
+            organization_id=ORG_A,
+            payload=FinancialPeriodCreate(period_code="2026-10"),
+            actor_user_id=REVIEWER,
+            actor_role="reviewer",
+        )
+        await close_financial_period(
+            session,
+            organization_id=ORG_A,
+            period_id=nov.id,
+            actor_user_id=REVIEWER,
+            actor_role="reviewer",
+        )
+        await reopen_financial_period(
+            session,
+            organization_id=ORG_A,
+            period_id=nov.id,
+            actor_user_id=REVIEWER,
+            actor_role="reviewer",
+            reason="Correction cycle 1",
+        )
+        await close_financial_period(
+            session,
+            organization_id=ORG_A,
+            period_id=nov.id,
+            actor_user_id=ADMIN,
+            actor_role="admin",
+        )
+        lifecycle_events, lifecycle_total = await list_audit_events(
+            session,
+            organization_id=ORG_A,
+            entity_type="financial_period",
+            entity_id=nov.id,
+        )
+        assert lifecycle_total == 4
+        assert sorted(e.event_type for e in lifecycle_events) == sorted(
+            ["period.created", "period.closed", "period.reopened", "period.closed"]
+        )
+    finally:
+        await session.close()

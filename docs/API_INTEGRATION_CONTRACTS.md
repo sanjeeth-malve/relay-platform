@@ -46,7 +46,7 @@ This document defines the shared HTTP/SSE conventions, core endpoints, internal 
 - `GET /api/v1/tasks` — List tasks (`limit`, `offset`, optional `type`, `status`).
 - `GET /api/v1/tasks/{id}` — Get task details, current status, and summary output.
 - `GET /api/v1/tasks/{id}/events` — Authenticated SSE stream of `task_events`.
-- `POST /api/v1/tasks/{id}/cancel` — Request cancellation (`409` if already terminal).
+- `POST /api/v1/tasks/{id}/cancel` — Request cancellation (active client of the task's organization or active firm `reviewer`/`admin`; `409` if already terminal or cancelling).
 
 #### `POST /api/v1/tasks` Contract
 **Request Body:**
@@ -83,7 +83,7 @@ This document defines the shared HTTP/SSE conventions, core endpoints, internal 
 ### Reviews (Human-in-the-Loop Queue)
 - `GET /api/v1/reviews` — List review items (`limit`, `offset`, optional `status`, `task_id`).
 - `GET /api/v1/reviews/{id}` — Get review item details, evidence, and suggested action.
-- `POST /api/v1/reviews/{id}/decide` — Submit human decision (`ReviewDecision`: `{ "status": "approved | rejected | modified", "decision": { "notes": "...", "edits": {} } | null }`); resumes paused task if all pending reviews are resolved.
+- `POST /api/v1/reviews/{id}/decide` — Submit human decision (`ReviewDecision`: `{ "status": "approved | rejected | modified", "decision": { "notes": "...", "edits": {} } | null }`); resumes paused task if all pending reviews are resolved (`409` if parent task is cancelled/terminal or `cancel_requested`, and `422` if `edits` are supplied on `approved`/`rejected` or fail strict schema validation).
 
 Domain-specific endpoints (e.g., `/api/v1/bookkeeping/*`, `/api/v1/tax/*`, `/api/v1/compliance/*`) are documented in `docs/contracts/<domain>.md`.
 
@@ -199,6 +199,7 @@ All `4xx`/`5xx` API errors return:
 | `403` | Forbidden | Caller lacks required role (`client` vs `reviewer`/`admin`) or tenant access |
 | `404` | Not Found | Resource does not exist or is outside caller's organization |
 | `409` | Conflict | Idempotency conflict or invalid task/review transition |
+| `410` | Gone | Review item or approval token expired, superseded, invalidated, or cancelled (`REVIEW_GONE`) |
 | `422` | Unprocessable Entity | Pydantic validation error |
 | `429` | Too Many Requests | Rate limit or quota exceeded |
 | `500` | Internal Server Error | Unexpected backend failure |
@@ -211,3 +212,19 @@ All `4xx`/`5xx` API errors return:
 
 1. **Contract Changes:** Never modify shared/locked schemas (`docs/API_INTEGRATION_CONTRACTS.md`, `docs/DATA_CONTRACTS.md`, `backend/schemas/shared/`) silently. Append a proposal to [`docs/contracts/CHANGE_REQUESTS.md`](contracts/CHANGE_REQUESTS.md) and wait for the other developer's approval.
 2. **OpenAPI Export & CI Diff Rule:** The backend exports `docs/contracts/openapi.json` via `scripts/export_openapi.py`. CI runs `export_openapi.py` and **fails if `docs/contracts/openapi.json` is stale** (differs from the committed file). The frontend generates TypeScript API types directly from `docs/contracts/openapi.json`.
+
+---
+
+## I. CR-011 Shared Runtime Operational Endpoints & Authentication Status
+
+- **Operational Extensions (Backwards-Compatible with Section C):**
+  - `GET /api/v1/tasks/{id}/runs` — List persisted `agent_runs` traces executed for a tenant task.
+  - `GET /api/v1/tasks/{id}/tools` — List sanitized `tool_executions` records executed for a tenant task.
+  - `GET /api/v1/tasks/{id}/events` — Replays persisted `task_events` (`id > Last-Event-ID`), supports `?follow=true` live tailing with `: keepalive` heartbeats, and enforces header authentication.
+  - `GET /api/v1/reviews/{id}/history` — Inspect full `review_items` metadata, payload hash/versioning, audit trail, and single-use execution consumption record.
+- **Phase 6 HITL Review Lifecycle & Extraction Correction Endpoints (`backend/api/routes/reviews.py`, `backend/api/routes/bookkeeping.py`):**
+  - `GET /api/v1/reviews/queue` — Keyset-paginated rich HITL queue with `category`, `risk_level`, `status`, `assigned_to_me`, `claimed_by_me`, `completed_only`, `date_from`/`date_to` filters.
+  - `GET /api/v1/reviews/{id}/detail`, `/versions`, `/evidence` — Rich review metadata, immutable `review_proposal_versions` lineage, open/responded `review_information_requests`, and redacted evidence bundle (without `storage_path`, signed URLs, or secrets).
+  - `POST /api/v1/reviews/{id}/claim`, `/release`, `/reassign` (admin-only), `/approve`, `/reject`, `/request-changes`, `/request-info`, and `/respond-info` — Exclusive claiming, admin reassignment, version/hash-pinned approvals, category rejection policies, structured change requests triggering worker reprocessing (`v -> v+1`), and `waiting_input` clarification loops.
+  - `POST /api/v1/bookkeeping/extractions/{extraction_id}/correct` — Staff extraction correction endpoint (`ExtractionCorrectionRequest` -> `DocumentExtractionOut`) preserving immutable raw extraction provenance and invalidating prior unconsumed approvals.
+- **Production Auth Boundary:** `AUTH_MODE=prod` remains **fail-closed (`501 NOT_IMPLEMENTED`)** in `backend/auth/dependencies.py` and worker/tool/agent executors until Supabase JWT keys (`SUPABASE_JWKS_URL` / `SUPABASE_JWT_SECRET`) and live JWT claim-to-profile contracts are provisioned and verified.

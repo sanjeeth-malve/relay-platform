@@ -433,3 +433,562 @@ async def list_client_extractions(
         )
     finally:
         await _end_autobegun_read_tx(session, entered_in_tx=entered_in_tx)
+
+
+async def list_document_extractions_for_document(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    document_id: UUID,
+    limit: int = 50,
+    offset: int = 0,
+    settings: Settings | None = None,
+) -> list[DocumentExtractionOut]:
+    """Verify tenant document ownership and list persisted extraction attempts."""
+    cfg = settings or get_settings()
+    entered_in_tx = session.in_transaction()
+    try:
+        doc = await get_document_by_id(
+            session,
+            document_id=document_id,
+            organization_id=organization_id,
+            settings=cfg,
+        )
+        if doc is None:
+            raise NotFoundError("The requested document could not be found.")
+        return await list_document_extractions(
+            session,
+            organization_id=organization_id,
+            document_id=document_id,
+            limit=limit,
+            offset=offset,
+            settings=cfg,
+        )
+    finally:
+        await _end_autobegun_read_tx(session, entered_in_tx=entered_in_tx)
+
+
+async def correct_document_extraction(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    extraction_id: UUID,
+    request: Any,
+    actor_user_id: UUID,
+    actor_role: str,
+    settings: Settings | None = None,
+    exclude_review_id: UUID | None = None,
+) -> DocumentExtractionOut:
+    """Apply staff corrections to an extraction, preserve provenance, and revalidate."""
+    from datetime import UTC
+    from decimal import Decimal
+
+    import sqlalchemy as sa
+    from pydantic import ValidationError as PydanticValidationError
+
+    from backend.core.errors import BadRequestError, ConflictError
+    from backend.db.bookkeeping.masters import (
+        acquire_org_advisory_lock,
+        record_audit_event,
+        verify_active_actor_profile,
+    )
+    from backend.db.bookkeeping.tables import (
+        accounting_expenses_table,
+        accounting_invoices_table,
+        bank_statements_table,
+        bank_transactions_table,
+    )
+    from backend.db.document_extractions import (
+        get_document_extraction_row_for_update,
+        persist_corrected_extraction,
+    )
+    from backend.db.runtime.reviews import invalidate_unconsumed_reviews_for_entity
+    from backend.db.runtime.tables import acquire_runtime_advisory_lock, review_items_table
+    from backend.db.runtime.tools import record_runtime_audit_event
+    from backend.schemas.accounting import AccountingInvoiceWorkflowStatus, ExpenseWorkflowStatus
+    from backend.schemas.bookkeeping import (
+        ExtractedBankStatementPayload,
+        ExtractedInvoicePayload,
+        ExtractedOtherDocumentPayload,
+        ExtractedReceiptPayload,
+        FieldTrace,
+    )
+    from backend.schemas.reviews import ExtractionCorrectionRequest
+
+    cfg = settings or get_settings()
+    corr = (
+        request
+        if isinstance(request, ExtractionCorrectionRequest)
+        else ExtractionCorrectionRequest.model_validate(request)
+    )
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="correct and revalidate document extractions",
+        require_staff=True,
+    )
+    await acquire_runtime_advisory_lock(
+        session, namespace="review_items", scope_key=str(organization_id)
+    )
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
+
+    row = await get_document_extraction_row_for_update(
+        session,
+        extraction_id=extraction_id,
+        organization_id=organization_id,
+        settings=cfg,
+    )
+    if row is None:
+        raise NotFoundError(f"Document extraction {extraction_id} was not found.")
+    if row["status"] in (ExtractionStatus.processing.value, ExtractionStatus.failed.value):
+        raise ConflictError(f"Cannot correct extraction in '{row['status']}' state.")
+
+    inv_row = (
+        (
+            await session.execute(
+                sa.select(accounting_invoices_table)
+                .where(
+                    accounting_invoices_table.c.organization_id == organization_id,
+                    accounting_invoices_table.c.extraction_id == extraction_id,
+                )
+                .with_for_update()
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if inv_row is not None and (
+        inv_row.get("posted_journal_id") is not None
+        or inv_row["workflow_status"]
+        in (
+            AccountingInvoiceWorkflowStatus.posted.value,
+            AccountingInvoiceWorkflowStatus.partially_paid.value,
+            AccountingInvoiceWorkflowStatus.paid.value,
+            AccountingInvoiceWorkflowStatus.voided.value,
+        )
+    ):
+        raise ConflictError(
+            "Cannot correct document extraction because its downstream invoice is "
+            "already posted or voided."
+        )
+
+    exp_row = (
+        (
+            await session.execute(
+                sa.select(accounting_expenses_table)
+                .where(
+                    accounting_expenses_table.c.organization_id == organization_id,
+                    accounting_expenses_table.c.extraction_id == extraction_id,
+                )
+                .with_for_update()
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if exp_row is not None and (
+        exp_row.get("posted_journal_id") is not None
+        or exp_row["workflow_status"]
+        in (ExpenseWorkflowStatus.posted.value, ExpenseWorkflowStatus.voided.value)
+    ):
+        raise ConflictError(
+            "Cannot correct document extraction because its downstream expense is "
+            "already posted or voided."
+        )
+
+    stmt_ids = list(
+        (
+            await session.execute(
+                sa.select(bank_statements_table.c.id).where(
+                    bank_statements_table.c.organization_id == organization_id,
+                    bank_statements_table.c.extraction_id == extraction_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if stmt_ids:
+        locked_txns = (
+            (
+                await session.execute(
+                    sa.select(
+                        bank_transactions_table.c.id,
+                        bank_transactions_table.c.is_reconciled,
+                        bank_transactions_table.c.matched_amount,
+                        bank_transactions_table.c.adjustment_journal_id,
+                    )
+                    .where(
+                        bank_transactions_table.c.organization_id == organization_id,
+                        bank_transactions_table.c.statement_id.in_(stmt_ids),
+                    )
+                    .with_for_update()
+                )
+            )
+            .mappings()
+            .all()
+        )
+        for txn_r in locked_txns:
+            if (
+                bool(txn_r["is_reconciled"])
+                or Decimal(str(txn_r["matched_amount"])) > Decimal("0.00")
+                or txn_r.get("adjustment_journal_id") is not None
+            ):
+                raise ConflictError(
+                    "Cannot correct bank statement extraction because imported transactions "
+                    "already have active matches, adjustments, or reconciliation locks."
+                )
+
+    raw_snapshot = (
+        dict(row["raw_extracted_payload"])
+        if row.get("raw_extracted_payload") is not None
+        else dict(row["extracted_payload"] or {})
+    )
+    current_doc_type = BookkeepingDocType(str(row["doc_type"]))
+    target_doc_type = corr.doc_type or current_doc_type
+    payload = dict(row["extracted_payload"] or {})
+    changed_fields: dict[str, dict[str, Any]] = {}
+    corrected_confidences = {
+        str(k): float(v) for k, v in dict(row["field_confidences"] or {}).items()
+    }
+
+    def _track(path: str, before: Any, after: Any) -> None:
+        changed_fields[path] = {"before": before, "after": after}
+        corrected_confidences[path] = 1.0
+
+    if corr.doc_type is not None and corr.doc_type != current_doc_type:
+        _track("doc_type", current_doc_type.value, corr.doc_type.value)
+
+    if target_doc_type in (
+        BookkeepingDocType.sales_invoice,
+        BookkeepingDocType.purchase_invoice,
+    ):
+        direction_str = (
+            "sales" if target_doc_type == BookkeepingDocType.sales_invoice else "purchase"
+        )
+        if payload.get("direction") != direction_str:
+            _track("direction", payload.get("direction"), direction_str)
+            payload["direction"] = direction_str
+        supplier = dict(payload.get("supplier") or {"name": "Unknown Supplier"})
+        buyer = dict(payload.get("buyer") or {"name": "Unknown Buyer"})
+        if corr.vendor_name is not None:
+            _track("supplier.name", supplier.get("name"), corr.vendor_name)
+            supplier["name"] = corr.vendor_name
+        if corr.customer_name is not None:
+            _track("buyer.name", buyer.get("name"), corr.customer_name)
+            buyer["name"] = corr.customer_name
+        if corr.party_name is not None:
+            if direction_str == "purchase":
+                _track("supplier.name", supplier.get("name"), corr.party_name)
+                supplier["name"] = corr.party_name
+            else:
+                _track("buyer.name", buyer.get("name"), corr.party_name)
+                buyer["name"] = corr.party_name
+        if corr.supplier_gstin is not None:
+            _track("supplier.gstin", supplier.get("gstin"), corr.supplier_gstin)
+            supplier["gstin"] = corr.supplier_gstin
+            if len(corr.supplier_gstin.strip()) >= 2 and corr.supplier_gstin[:2].isdigit():
+                supplier["state_code"] = corr.supplier_gstin[:2]
+        if corr.buyer_gstin is not None:
+            _track("buyer.gstin", buyer.get("gstin"), corr.buyer_gstin)
+            buyer["gstin"] = corr.buyer_gstin
+            if len(corr.buyer_gstin.strip()) >= 2 and corr.buyer_gstin[:2].isdigit():
+                buyer["state_code"] = corr.buyer_gstin[:2]
+        if corr.party_gstin is not None:
+            if direction_str == "purchase":
+                _track("supplier.gstin", supplier.get("gstin"), corr.party_gstin)
+                supplier["gstin"] = corr.party_gstin
+                if len(corr.party_gstin.strip()) >= 2 and corr.party_gstin[:2].isdigit():
+                    supplier["state_code"] = corr.party_gstin[:2]
+            else:
+                _track("buyer.gstin", buyer.get("gstin"), corr.party_gstin)
+                buyer["gstin"] = corr.party_gstin
+                if len(corr.party_gstin.strip()) >= 2 and corr.party_gstin[:2].isdigit():
+                    buyer["state_code"] = corr.party_gstin[:2]
+        payload["supplier"] = supplier
+        payload["buyer"] = buyer
+
+        simple_map: dict[str, Any] = {
+            "invoice_number": corr.invoice_number,
+            "invoice_date": corr.invoice_date.isoformat() if corr.invoice_date else None,
+            "currency": corr.currency.upper() if corr.currency else None,
+            "place_of_supply": corr.place_of_supply,
+            "taxable_total": f"{corr.taxable_amount:.2f}"
+            if corr.taxable_amount is not None
+            else None,
+            "cgst_total": f"{corr.cgst_amount:.2f}" if corr.cgst_amount is not None else None,
+            "sgst_total": f"{corr.sgst_amount:.2f}" if corr.sgst_amount is not None else None,
+            "igst_total": f"{corr.igst_amount:.2f}" if corr.igst_amount is not None else None,
+            "grand_total": f"{corr.total_amount:.2f}" if corr.total_amount is not None else None,
+            "lines": corr.line_items,
+        }
+        for key, new_val in simple_map.items():
+            if new_val is not None:
+                _track(key, payload.get(key), new_val)
+                payload[key] = new_val
+        if corr.invoice_date is not None:
+            payload["period"] = corr.invoice_date.strftime("%Y-%m")
+        try:
+            inv_model = ExtractedInvoicePayload.model_validate(payload)
+        except PydanticValidationError as exc:
+            raise BadRequestError(f"Invalid invoice extraction correction: {exc}") from exc
+        normalized_payload = inv_model.model_dump(mode="json")
+        normalized_payload["direction"] = direction_str
+        gemini_out = GeminiExtractionOutput(
+            doc_type=target_doc_type,
+            classification_confidence=float(row.get("classification_confidence") or 1.0),
+            invoice=inv_model,
+            field_traces=[FieldTrace.model_validate(t) for t in (row.get("source_evidence") or [])],
+        )
+    elif target_doc_type == BookkeepingDocType.expense_receipt:
+        simple_map = {
+            "merchant_name": corr.vendor_name or corr.party_name,
+            "merchant_gstin": corr.supplier_gstin or corr.party_gstin,
+            "receipt_number": corr.invoice_number,
+            "receipt_date": corr.invoice_date.isoformat() if corr.invoice_date else None,
+            "currency": corr.currency.upper() if corr.currency else None,
+            "place_of_supply": corr.place_of_supply,
+            "taxable_total": f"{corr.taxable_amount:.2f}"
+            if corr.taxable_amount is not None
+            else None,
+            "cgst_total": f"{corr.cgst_amount:.2f}" if corr.cgst_amount is not None else None,
+            "sgst_total": f"{corr.sgst_amount:.2f}" if corr.sgst_amount is not None else None,
+            "igst_total": f"{corr.igst_amount:.2f}" if corr.igst_amount is not None else None,
+            "grand_total": f"{corr.total_amount:.2f}" if corr.total_amount is not None else None,
+            "lines": corr.line_items,
+        }
+        for key, new_val in simple_map.items():
+            if new_val is not None:
+                _track(key, payload.get(key), new_val)
+                payload[key] = new_val
+        gstin_src = corr.supplier_gstin or corr.party_gstin
+        if gstin_src and len(gstin_src.strip()) >= 2 and gstin_src[:2].isdigit():
+            payload["merchant_state_code"] = gstin_src[:2]
+        if corr.invoice_date is not None:
+            payload["period"] = corr.invoice_date.strftime("%Y-%m")
+        try:
+            rec_model = ExtractedReceiptPayload.model_validate(payload)
+        except PydanticValidationError as exc:
+            raise BadRequestError(f"Invalid expense extraction correction: {exc}") from exc
+        normalized_payload = rec_model.model_dump(mode="json")
+        gemini_out = GeminiExtractionOutput(
+            doc_type=target_doc_type,
+            classification_confidence=float(row.get("classification_confidence") or 1.0),
+            expense_receipt=rec_model,
+            field_traces=[FieldTrace.model_validate(t) for t in (row.get("source_evidence") or [])],
+        )
+    elif target_doc_type == BookkeepingDocType.bank_statement:
+        simple_map = {
+            "bank_name": corr.bank_name,
+            "account_number_last4": corr.bank_account_number_last4,
+            "statement_period_start": (
+                corr.statement_period_start.isoformat() if corr.statement_period_start else None
+            ),
+            "statement_period_end": (
+                corr.statement_period_end.isoformat() if corr.statement_period_end else None
+            ),
+            "opening_balance": (
+                f"{corr.statement_opening_balance:.2f}"
+                if corr.statement_opening_balance is not None
+                else None
+            ),
+            "closing_balance": (
+                f"{corr.statement_closing_balance:.2f}"
+                if corr.statement_closing_balance is not None
+                else None
+            ),
+            "currency": corr.currency.upper() if corr.currency else None,
+            "transactions": corr.bank_transactions,
+        }
+        for key, new_val in simple_map.items():
+            if new_val is not None:
+                _track(key, payload.get(key), new_val)
+                payload[key] = new_val
+        try:
+            bank_model = ExtractedBankStatementPayload.model_validate(payload)
+        except PydanticValidationError as exc:
+            raise BadRequestError(f"Invalid bank statement extraction correction: {exc}") from exc
+        normalized_payload = bank_model.model_dump(mode="json")
+        gemini_out = GeminiExtractionOutput(
+            doc_type=target_doc_type,
+            classification_confidence=float(row.get("classification_confidence") or 1.0),
+            bank_statement=bank_model,
+            field_traces=[FieldTrace.model_validate(t) for t in (row.get("source_evidence") or [])],
+        )
+    else:
+        if corr.vendor_name or corr.party_name:
+            summary_val = corr.vendor_name or corr.party_name
+            _track("summary", payload.get("summary"), summary_val)
+            payload["summary"] = summary_val
+        try:
+            other_model = ExtractedOtherDocumentPayload.model_validate(payload)
+        except PydanticValidationError as exc:
+            raise BadRequestError(f"Invalid extraction correction: {exc}") from exc
+        normalized_payload = other_model.model_dump(mode="json")
+        gemini_out = GeminiExtractionOutput(
+            doc_type=target_doc_type,
+            classification_confidence=float(row.get("classification_confidence") or 1.0),
+            other=other_model,
+            field_traces=[FieldTrace.model_validate(t) for t in (row.get("source_evidence") or [])],
+        )
+
+    if not changed_fields:
+        raise BadRequestError("Extraction correction must alter at least one field.")
+
+    allowed_entities = {extraction_id, row["document_id"]}
+    if inv_row is not None:
+        allowed_entities.add(inv_row["id"])
+    if exp_row is not None:
+        allowed_entities.add(exp_row["id"])
+    if corr.review_item_id is not None:
+        rev_row = (
+            (
+                await session.execute(
+                    sa.select(review_items_table).where(
+                        review_items_table.c.id == corr.review_item_id,
+                        review_items_table.c.organization_id == organization_id,
+                    )
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if rev_row is None:
+            raise NotFoundError(f"Review item {corr.review_item_id} was not found.")
+        if rev_row["entity_id"] not in allowed_entities:
+            raise BadRequestError(
+                "Supplied review_item_id does not govern this extraction or its draft."
+            )
+
+    client_identity = await get_client_identity(
+        session, organization_id=organization_id, settings=cfg
+    )
+    validation = validate_extracted_document(gemini_out, client=client_identity)
+    effective_doc_type = validation.corrected_doc_type or target_doc_type
+    new_status = (
+        ExtractionStatus.completed
+        if validation.validation_status == ExtractionValidationStatus.valid
+        else ExtractionStatus.needs_review
+    )
+    now = datetime.now(UTC)
+    history = list(row.get("correction_history") or [])
+    history.append(
+        {
+            "corrected_by": str(actor_user_id),
+            "actor_role": actor_role,
+            "reason": corr.reason,
+            "corrected_at": now.isoformat(),
+            "previous_validation_status": str(row["validation_status"]),
+            "new_validation_status": validation.validation_status.value,
+            "changed_fields": changed_fields,
+            "review_item_id": str(corr.review_item_id) if corr.review_item_id else None,
+        }
+    )
+
+    updated_out = await persist_corrected_extraction(
+        session,
+        extraction_id=extraction_id,
+        organization_id=organization_id,
+        doc_type=effective_doc_type,
+        extracted_payload=normalized_payload,
+        raw_extracted_payload=raw_snapshot,
+        field_confidences=corrected_confidences,
+        validation_status=validation.validation_status,
+        validation_errors=validation.errors,
+        validation_warnings=validation.warnings,
+        status=new_status,
+        correction_history=history,
+        corrected_by=actor_user_id,
+        corrected_at=now,
+        settings=cfg,
+    )
+
+    if inv_row is not None:
+        await session.execute(
+            sa.update(accounting_invoices_table)
+            .where(
+                accounting_invoices_table.c.id == inv_row["id"],
+                accounting_invoices_table.c.organization_id == organization_id,
+            )
+            .values(
+                workflow_status=AccountingInvoiceWorkflowStatus.needs_review.value,
+                reviewed_by=None,
+                reviewed_at=None,
+                updated_at=now,
+            )
+        )
+        await invalidate_unconsumed_reviews_for_entity(
+            session,
+            organization_id=organization_id,
+            entity_type="accounting_invoice",
+            entity_id=inv_row["id"],
+            action_type="bookkeeping.post_invoice",
+            reason="source_extraction_corrected",
+            actor_user_id=actor_user_id,
+        )
+    if exp_row is not None:
+        await session.execute(
+            sa.update(accounting_expenses_table)
+            .where(
+                accounting_expenses_table.c.id == exp_row["id"],
+                accounting_expenses_table.c.organization_id == organization_id,
+            )
+            .values(
+                workflow_status=ExpenseWorkflowStatus.needs_review.value,
+                updated_at=now,
+            )
+        )
+        await invalidate_unconsumed_reviews_for_entity(
+            session,
+            organization_id=organization_id,
+            entity_type="accounting_expense",
+            entity_id=exp_row["id"],
+            action_type="bookkeeping.post_expense",
+            reason="source_extraction_corrected",
+            actor_user_id=actor_user_id,
+        )
+
+    await invalidate_unconsumed_reviews_for_entity(
+        session,
+        organization_id=organization_id,
+        entity_type="document_extraction",
+        entity_id=extraction_id,
+        reason="extraction_corrected",
+        actor_user_id=actor_user_id,
+        exclude_review_id=exclude_review_id,
+    )
+
+    await record_audit_event(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        event_type="extraction.corrected",
+        entity_type="document_extraction",
+        entity_id=extraction_id,
+        details={
+            "reason": corr.reason,
+            "changed_fields": sorted(changed_fields.keys()),
+            "validation_status": validation.validation_status.value,
+        },
+    )
+    await record_runtime_audit_event(
+        session,
+        organization_id=organization_id,
+        task_id=updated_out.task_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        event_type="extraction.corrected",
+        entity_type="document_extraction",
+        entity_id=extraction_id,
+        details={
+            "reason": corr.reason,
+            "changed_fields": sorted(changed_fields.keys()),
+            "validation_status": validation.validation_status.value,
+        },
+    )
+    return updated_out

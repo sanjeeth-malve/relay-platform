@@ -1,142 +1,464 @@
-"""Task creation, listing, cancellation, and SSE event stream stub routes."""
+"""Database-backed task creation, listing, cancellation, operational views, and SSE stream."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.stubs.fixtures import (
-    build_stub_task_events,
-    cancel_stub_task,
-    create_or_get_stub_task,
-    get_stub_task,
-    list_stub_tasks,
-)
 from backend.auth.dependencies import AuthContext, get_current_user
-from backend.core.errors import BadRequestError, ConflictError, NotFoundError
-from backend.schemas.shared.enums import TaskStatus, TaskType
-from backend.schemas.shared.pagination import PaginatedResponse
-from backend.schemas.shared.tasks import TaskCreate, TaskOut
+from backend.core.config import Settings, get_settings
+from backend.core.errors import BadRequestError, ForbiddenError, NotFoundError
+from backend.db.bookkeeping.masters import verify_active_actor_profile
+from backend.db.runtime.tasks import (
+    cancel_task as repo_cancel_task,
+)
+from backend.db.runtime.tasks import (
+    create_or_get_task,
+    get_task_row,
+    list_task_events,
+    row_to_task_out,
+)
+from backend.db.runtime.tasks import (
+    list_tasks as repo_list_tasks,
+)
+from backend.db.runtime.tools import (
+    list_agent_runs_for_task,
+    list_simulated_actions_for_task,
+    list_tool_executions_for_task,
+)
+from backend.db.session import get_db_manager, get_db_session
+from backend.schemas.shared.enums import Role, TaskStatus, TaskType
+from backend.schemas.shared.tasks import TaskCreate, TaskEvent, TaskOut
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
-_TERMINAL_STATUSES = {TaskStatus.completed, TaskStatus.failed, TaskStatus.cancelled}
+_TERMINAL_OR_PAUSED_STATUSES: frozenset[str] = frozenset(
+    {
+        TaskStatus.waiting_input.value,
+        TaskStatus.waiting_approval.value,
+        TaskStatus.completed.value,
+        TaskStatus.failed.value,
+        TaskStatus.cancelled.value,
+    }
+)
+
+
+class TaskDetailOut(TaskOut):
+    """Backwards-compatible extension of TaskOut including plan & execution summary."""
+
+    target_period: str | None = None
+    plan: dict[str, Any] | None = None
+    summary_output: dict[str, Any] | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    attempt_count: int = 0
+    cancel_requested: bool = False
+    simulated_actions: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TaskListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[TaskOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class TaskAgentRunOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: UUID
+    organization_id: UUID
+    task_id: UUID
+    agent_name: str
+    step_name: str | None = None
+    status: str
+    llm_mode: str
+    model_id: str | None = None
+    input_summary: dict[str, Any]
+    output_result: dict[str, Any] | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    confidence: float
+    needs_review: bool
+    started_at: datetime
+    completed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TaskToolExecutionOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: UUID
+    organization_id: UUID
+    task_id: UUID | None = None
+    agent_run_id: UUID | None = None
+    actor_user_id: UUID | None = None
+    actor_role: str | None = None
+    agent_name: str | None = None
+    tool_name: str
+    risk_level: str
+    idempotency_key: str | None = None
+    args_hash: str | None = None
+    status: str
+    idempotent_replay: bool
+    review_item_id: UUID | None = None
+    args_sanitized: dict[str, Any]
+    output_summary: dict[str, Any] | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    started_at: datetime
+    completed_at: datetime | None = None
+    created_at: datetime
+
+
+def _resolve_target_org(current_user: AuthContext, requested_organization_id: UUID | None) -> UUID:
+    if requested_organization_id is None:
+        return current_user.organization_id
+    if (
+        current_user.role == Role.client
+        and requested_organization_id != current_user.organization_id
+    ):
+        raise ForbiddenError("Client users cannot access another organization's tasks.")
+    return requested_organization_id
+
+
+async def _end_read_tx_cleanly(session: AsyncSession) -> None:
+    if session.in_transaction():
+        await session.rollback()
+
+
+def _format_sse_event(event: TaskEvent) -> str:
+    payload = event.model_dump_json()
+    return f"id: {event.id}\nevent: {event.type.value}\ndata: {payload}\n\n"
 
 
 @router.post(
     "",
     response_model=TaskOut,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Create a firm task (stub, honors idempotency_key)",
+    status_code=202,
+    summary="Create a firm task (persisted in tasks queue, honors idempotency_key)",
 )
 async def create_task(
     payload: TaskCreate,
     current_user: AuthContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
 ) -> TaskOut:
-    return create_or_get_stub_task(
-        organization_id=current_user.organization_id,
-        payload=payload,
-    )
+    """Enqueue a task for the polling worker (never runs agents in BackgroundTasks)."""
+    secrets = settings.secret_values()
+    if session.in_transaction():
+        task_out, _created = await create_or_get_task(
+            session,
+            organization_id=current_user.organization_id,
+            created_by=current_user.user_id,
+            actor_role=current_user.role,
+            payload=payload,
+            secrets=secrets,
+        )
+        return task_out
+
+    async with session.begin():
+        task_out, _created = await create_or_get_task(
+            session,
+            organization_id=current_user.organization_id,
+            created_by=current_user.user_id,
+            actor_role=current_user.role,
+            payload=payload,
+            secrets=secrets,
+        )
+    return task_out
 
 
 @router.get(
     "",
-    response_model=PaginatedResponse[TaskOut],
-    summary="List tasks for the caller's organization (stub)",
+    response_model=TaskListResponse,
+    summary="List tasks for the authorized organization",
 )
 async def list_tasks(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    task_type: TaskType | None = Query(default=None, alias="type"),
-    task_status: TaskStatus | None = Query(default=None, alias="status"),
+    type: TaskType | None = Query(default=None),
+    status: TaskStatus | None = Query(default=None),
+    organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
-) -> PaginatedResponse[TaskOut]:
-    all_items = list_stub_tasks(
-        organization_id=current_user.organization_id,
-        task_type=task_type,
-        status=task_status,
-    )
-    return PaginatedResponse[TaskOut](
-        items=all_items[offset : offset + limit],
-        total=len(all_items),
-        limit=limit,
-        offset=offset,
-    )
+    session: AsyncSession = Depends(get_db_session),
+) -> TaskListResponse:
+    target_org = _resolve_target_org(current_user, organization_id)
+    try:
+        await verify_active_actor_profile(
+            session,
+            organization_id=target_org,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            action="list tasks",
+            require_staff=False,
+        )
+        items, total = await repo_list_tasks(
+            session,
+            organization_id=target_org,
+            task_type=type,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+    finally:
+        await _end_read_tx_cleanly(session)
+    return TaskListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.get(
     "/{task_id}",
-    response_model=TaskOut,
-    summary="Get task details by ID (stub)",
+    response_model=TaskDetailOut,
+    summary="Get task details, current status, and summary output",
 )
 async def get_task(
     task_id: UUID,
+    organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
-) -> TaskOut:
-    task = get_stub_task(task_id, current_user.organization_id)
-    if task is None:
-        raise NotFoundError("The requested task could not be found.")
-    return task
+    session: AsyncSession = Depends(get_db_session),
+) -> TaskDetailOut:
+    target_org = _resolve_target_org(current_user, organization_id)
+    try:
+        await verify_active_actor_profile(
+            session,
+            organization_id=target_org,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            action="get task details",
+            require_staff=False,
+        )
+        scoped_org = target_org if current_user.role == Role.client else organization_id
+        row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
+        if row is None:
+            raise NotFoundError(f"Task {task_id} was not found.")
+        sim_actions = await list_simulated_actions_for_task(
+            session, organization_id=row["organization_id"], task_id=task_id
+        )
+    finally:
+        await _end_read_tx_cleanly(session)
+
+    base = row_to_task_out(row)
+    return TaskDetailOut(
+        **base.model_dump(),
+        target_period=row.get("target_period"),
+        plan=row.get("plan"),
+        summary_output=row.get("summary_output"),
+        error_code=row.get("error_code"),
+        error_message=row.get("error_message"),
+        attempt_count=int(row.get("attempt_count", 0)),
+        cancel_requested=bool(row.get("cancel_requested", False)),
+        simulated_actions=[a.model_dump(mode="json") for a in sim_actions],
+    )
 
 
 @router.post(
     "/{task_id}/cancel",
     response_model=TaskOut,
-    summary="Cancel a task (stub)",
+    summary="Cancel a queued/active task (409 if already terminal or cancelling)",
 )
 async def cancel_task(
     task_id: UUID,
+    organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ) -> TaskOut:
-    task = get_stub_task(task_id, current_user.organization_id)
-    if task is None:
-        raise NotFoundError("The requested task could not be found.")
-    if task.status in _TERMINAL_STATUSES:
-        raise ConflictError(f"Task in terminal status '{task.status}' cannot be cancelled.")
-    return cancel_stub_task(task)
+    target_org = _resolve_target_org(current_user, organization_id)
+    scoped_org = target_org if current_user.role == Role.client else organization_id
+
+    async def _do_cancel(s: AsyncSession) -> TaskOut:
+        await verify_active_actor_profile(
+            s,
+            organization_id=target_org,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            action="cancel task",
+            require_staff=False,
+        )
+        return await repo_cancel_task(
+            s,
+            organization_id=scoped_org,
+            task_id=task_id,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role,
+        )
+
+    if session.in_transaction():
+        return await _do_cancel(session)
+    async with session.begin():
+        return await _do_cancel(session)
+
+
+@router.get(
+    "/{task_id}/runs",
+    response_model=list[TaskAgentRunOut],
+    summary="List persisted agent_runs for a task",
+)
+async def get_task_agent_runs(
+    task_id: UUID,
+    organization_id: UUID | None = Query(default=None),
+    current_user: AuthContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[TaskAgentRunOut]:
+    target_org = _resolve_target_org(current_user, organization_id)
+    scoped_org = target_org if current_user.role == Role.client else organization_id
+    try:
+        await verify_active_actor_profile(
+            session,
+            organization_id=target_org,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            action="list task agent runs",
+            require_staff=False,
+        )
+        row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
+        if row is None:
+            raise NotFoundError(f"Task {task_id} was not found.")
+        runs = await list_agent_runs_for_task(
+            session, organization_id=row["organization_id"], task_id=task_id
+        )
+    finally:
+        await _end_read_tx_cleanly(session)
+    return [TaskAgentRunOut(**r) for r in runs]
+
+
+@router.get(
+    "/{task_id}/tools",
+    response_model=list[TaskToolExecutionOut],
+    summary="List persisted sanitized tool_executions for a task",
+)
+async def get_task_tool_executions(
+    task_id: UUID,
+    organization_id: UUID | None = Query(default=None),
+    current_user: AuthContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[TaskToolExecutionOut]:
+    target_org = _resolve_target_org(current_user, organization_id)
+    scoped_org = target_org if current_user.role == Role.client else organization_id
+    try:
+        await verify_active_actor_profile(
+            session,
+            organization_id=target_org,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            action="list task tool executions",
+            require_staff=False,
+        )
+        row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
+        if row is None:
+            raise NotFoundError(f"Task {task_id} was not found.")
+        execs = await list_tool_executions_for_task(
+            session, organization_id=row["organization_id"], task_id=task_id
+        )
+    finally:
+        await _end_read_tx_cleanly(session)
+    return [TaskToolExecutionOut(**e) for e in execs]
 
 
 @router.get(
     "/{task_id}/events",
-    summary="Stream task events via SSE (stub, supports Last-Event-ID replay)",
-    responses={
-        200: {
-            "description": "Server-Sent Events stream of TaskEvent payloads",
-            "content": {"text/event-stream": {}},
-        }
-    },
+    summary="Stream persisted task events via authenticated SSE with Last-Event-ID replay",
 )
 async def stream_task_events(
     task_id: UUID,
+    request: Request,
+    organization_id: UUID | None = Query(default=None),
+    follow: bool = Query(default=False),
+    max_follow_seconds: float = Query(default=10.0, ge=0.1, le=120.0),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     current_user: AuthContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
-    task = get_stub_task(task_id, current_user.organization_id)
-    if task is None:
-        raise NotFoundError("The requested task could not be found.")
-
+    """Replay persisted task_events after Last-Event-ID and optionally follow live updates."""
     resume_after = 0
-    if last_event_id is not None and last_event_id.strip() != "":
+    if last_event_id is not None and last_event_id.strip():
         try:
-            resume_after = int(last_event_id.strip())
+            resume_after = int(last_event_id)
         except ValueError as exc:
             raise BadRequestError("Last-Event-ID header must be an integer event id.") from exc
+        if resume_after < 0:
+            raise BadRequestError("Last-Event-ID header must be non-negative.")
 
-    events = [ev for ev in build_stub_task_events(task.id) if ev.id > resume_after]
+    target_org = _resolve_target_org(current_user, organization_id)
+    scoped_org = target_org if current_user.role == Role.client else organization_id
+    try:
+        await verify_active_actor_profile(
+            session,
+            organization_id=target_org,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            action="stream task events",
+            require_staff=False,
+        )
+        task_row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
+        if task_row is None:
+            raise NotFoundError(f"Task {task_id} was not found.")
+        resolved_org = task_row["organization_id"]
+        initial_events = await list_task_events(
+            session,
+            organization_id=resolved_org,
+            task_id=task_id,
+            after_event_id=resume_after,
+        )
+        initial_status = str(task_row["status"])
+    finally:
+        await _end_read_tx_cleanly(session)
 
-    async def event_generator() -> AsyncIterator[str]:
-        for ev in events:
-            payload = ev.model_dump_json()
-            yield f"id: {ev.id}\nevent: {ev.type.value}\ndata: {payload}\n\n"
+    db_manager = get_db_manager(request.app)
+
+    async def _event_stream() -> AsyncIterator[str]:
+        cursor = resume_after
+        for ev in initial_events:
+            cursor = max(cursor, ev.id)
+            yield _format_sse_event(ev)
+
+        if not follow or initial_status in _TERMINAL_OR_PAUSED_STATUSES:
+            return
+
+        if db_manager.session_factory is None:
+            return
+
+        elapsed = 0.0
+        poll_interval = 0.5
+        heartbeat_counter = 0
+        while elapsed < max_follow_seconds:
+            if await request.is_disconnected():
+                return
+            await asyncio.sleep(poll_interval)
+            elapsed += poll_interval
+            heartbeat_counter += 1
+            async with db_manager.session() as poll_sess:
+                new_events = await list_task_events(
+                    poll_sess,
+                    organization_id=resolved_org,
+                    task_id=task_id,
+                    after_event_id=cursor,
+                )
+                row = await get_task_row(poll_sess, task_id=task_id, organization_id=resolved_org)
+            for ev in new_events:
+                cursor = max(cursor, ev.id)
+                yield _format_sse_event(ev)
+            if row is not None and row["status"] in _TERMINAL_OR_PAUSED_STATUSES:
+                return
+            if heartbeat_counter % 4 == 0:
+                yield ": keepalive\n\n"
 
     return StreamingResponse(
-        event_generator(),
+        _event_stream(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
         },
     )

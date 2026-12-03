@@ -719,6 +719,7 @@ class BookkeepingReviewDecisionRequest(BaseModel):
     status: Literal["approved", "rejected", "modified"]
     notes: str | None = Field(default=None, max_length=1000)
     edits: dict[str, Any] = Field(default_factory=dict)
+    disposition: str | None = Field(default=None, max_length=64)
 
 
 class BookkeepingAuditEventOut(BaseModel):

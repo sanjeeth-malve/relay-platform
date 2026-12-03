@@ -112,7 +112,7 @@ def _error_response(
     details: dict[str, Any] | None = None,
 ) -> JSONResponse:
     envelope = ErrorEnvelope(error=ErrorDetail(code=code, message=message, details=details or {}))
-    return JSONResponse(status_code=status_code, content=envelope.model_dump())
+    return JSONResponse(status_code=status_code, content=envelope.model_dump(mode="json"))
 
 
 async def _handle_relay_error(_request: Request, exc: RelayError) -> JSONResponse:
@@ -129,6 +129,11 @@ async def _handle_validation_error(_request: Request, exc: RequestValidationErro
     for err in exc.errors():
         cleaned = dict(err)
         cleaned.pop("input", None)
+        ctx = cleaned.get("ctx")
+        if isinstance(ctx, dict):
+            cleaned["ctx"] = {
+                k: str(v) if isinstance(v, BaseException) else v for k, v in ctx.items()
+            }
         sanitized_errors.append(cleaned)
     return _error_response(
         status_code=422,

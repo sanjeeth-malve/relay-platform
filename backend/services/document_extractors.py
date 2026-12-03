@@ -13,9 +13,6 @@ from decimal import Decimal
 from typing import Any, Protocol
 
 import httpx
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types as genai_types
 from pydantic import ValidationError
 
 from backend.core.config import Settings, get_settings
@@ -553,6 +550,8 @@ def _build_gemini_contents(
                 f'<{tag} page="{page.page_number}" method="pdf_text">\n{escaped}\n</{tag}>'
             )
         elif page.image_png_bytes is not None:
+            from google.genai import types as genai_types
+
             parts.append(
                 f'<{tag} page="{page.page_number}" method="ocr_vision">'
                 "See attached sanitized page image."
@@ -570,6 +569,8 @@ def _build_gemini_contents(
 def _is_transient_gemini_error(exc: Exception) -> bool:
     if isinstance(exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)):
         return True
+    from google.genai import errors as genai_errors
+
     if isinstance(exc, genai_errors.APIError):
         code = getattr(exc, "code", None)
         if isinstance(code, int) and code in _TRANSIENT_HTTP_CODES:
@@ -650,11 +651,11 @@ class GeminiDocumentExtractor:
             await _close_genai_client(client)
 
     def _build_client(self, api_key: str) -> Any:
-        return (
-            self._client_factory(api_key)
-            if self._client_factory is not None
-            else genai.Client(api_key=api_key)
-        )
+        if self._client_factory is not None:
+            return self._client_factory(api_key)
+        from google import genai
+
+        return genai.Client(api_key=api_key)
 
     @asynccontextmanager
     async def _use_client(self, api_key: str) -> AsyncIterator[Any]:
@@ -689,6 +690,8 @@ class GeminiDocumentExtractor:
         client_context: Client | None = None,
     ) -> RawExtractionProviderResult:
         api_key, model_id, secrets_list = self._resolve_credentials()
+        from google.genai import types as genai_types
+
         contents = _build_gemini_contents(
             parsed,
             document=document,

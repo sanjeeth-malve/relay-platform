@@ -1,9 +1,18 @@
-"""Repositories for COA, Financial Periods, Parties, Review Items, and Audit Events."""
+"""Repositories for COA, Financial Periods, Parties, Review Items, and Audit Events.
+
+Global Bookkeeping Lock Acquisition Order (Level 1-2 advisory locks precede Level 3 row locks):
+  1. Domain coordination: extraction_stage, bank_statement_import, reconciliation_match,
+     financial_periods, accounts, bank_accounts, parties
+  2a. journal_write
+  2b. review_items
+  3. Row locks (journal_entries -> financial_periods FOR SHARE -> accounting_invoices ->
+     accounting_expenses -> accounting_parties -> bank_transactions -> bookkeeping_review_items)
+"""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -30,6 +39,7 @@ from backend.db.bookkeeping.tables import (
     ledger_entries_table,
     utcnow,
 )
+from backend.db.documents import user_profiles_table
 from backend.rules.bookkeeping.accounting_rules import (
     default_month_bounds,
     detect_potential_duplicate_parties,
@@ -218,6 +228,41 @@ async def record_audit_event(
     return _row_to_audit(row)
 
 
+def build_list_audit_events_query(
+    *,
+    organization_id: UUID,
+    entity_type: str | None = None,
+    entity_id: UUID | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> tuple[sa.Select[Any], list[sa.ColumnElement[bool]]]:
+    """Build deterministic newest-first audit query (created_at DESC, id DESC).
+
+    Note: ``id`` (random UUIDv4 PK) is a stable tie-breaker for deterministic retrieval
+    and pagination when ``created_at`` values collide; it does not establish causal order
+    among events sharing the same timestamp because the schema has no sequence column.
+    """
+    where_clauses: list[sa.ColumnElement[bool]] = [
+        bookkeeping_audit_events_table.c.organization_id == organization_id
+    ]
+    if entity_type is not None:
+        where_clauses.append(bookkeeping_audit_events_table.c.entity_type == entity_type)
+    if entity_id is not None:
+        where_clauses.append(bookkeeping_audit_events_table.c.entity_id == entity_id)
+
+    stmt = (
+        sa.select(bookkeeping_audit_events_table)
+        .where(*where_clauses)
+        .order_by(
+            bookkeeping_audit_events_table.c.created_at.desc(),
+            bookkeeping_audit_events_table.c.id.desc(),
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    return stmt, where_clauses
+
+
 async def list_audit_events(
     session: AsyncSession,
     *,
@@ -227,11 +272,14 @@ async def list_audit_events(
     limit: int = 100,
     offset: int = 0,
 ) -> tuple[list[BookkeepingAuditEventOut], int]:
-    where_clauses = [bookkeeping_audit_events_table.c.organization_id == organization_id]
-    if entity_type is not None:
-        where_clauses.append(bookkeeping_audit_events_table.c.entity_type == entity_type)
-    if entity_id is not None:
-        where_clauses.append(bookkeeping_audit_events_table.c.entity_id == entity_id)
+    """Retrieve immutable audit events ordered by (created_at DESC, id DESC)."""
+    stmt, where_clauses = build_list_audit_events_query(
+        organization_id=organization_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        limit=limit,
+        offset=offset,
+    )
 
     total = int(
         (
@@ -242,22 +290,7 @@ async def list_audit_events(
             )
         ).scalar_one()
     )
-    rows = (
-        (
-            await session.execute(
-                sa.select(bookkeeping_audit_events_table)
-                .where(*where_clauses)
-                .order_by(
-                    bookkeeping_audit_events_table.c.created_at.desc(),
-                    bookkeeping_audit_events_table.c.id.desc(),
-                )
-                .limit(limit)
-                .offset(offset)
-            )
-        )
-        .mappings()
-        .all()
-    )
+    rows = (await session.execute(stmt)).mappings().all()
     return [_row_to_audit(row) for row in rows], total
 
 
@@ -906,20 +939,19 @@ async def get_financial_period(
 
 
 async def get_financial_period_by_code(
-    session: AsyncSession, *, organization_id: UUID, period_code: str
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    period_code: str,
+    lock_for_share: bool = False,
 ) -> FinancialPeriodOut | None:
-    row = (
-        (
-            await session.execute(
-                sa.select(financial_periods_table).where(
-                    financial_periods_table.c.organization_id == organization_id,
-                    financial_periods_table.c.period_code == period_code,
-                )
-            )
-        )
-        .mappings()
-        .first()
+    stmt = sa.select(financial_periods_table).where(
+        financial_periods_table.c.organization_id == organization_id,
+        financial_periods_table.c.period_code == period_code,
     )
+    if lock_for_share:
+        stmt = stmt.with_for_update(read=True)
+    row = (await session.execute(stmt)).mappings().first()
     return _row_to_period(row) if row is not None else None
 
 
@@ -966,7 +998,14 @@ async def close_financial_period(
     actor_user_id: UUID,
     actor_role: str,
 ) -> FinancialPeriodOut:
-    require_staff_role(actor_role, "close a financial period")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="close a financial period",
+        require_staff=True,
+    )
     row = (
         (
             await session.execute(
@@ -1087,8 +1126,14 @@ async def reopen_financial_period(
     actor_role: str,
     reason: str,
 ) -> FinancialPeriodOut:
-    if actor_role not in (Role.reviewer.value, Role.admin.value):
-        raise ForbiddenError("Only reviewer or admin staff may reopen a closed financial period.")
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="reopen a closed financial period",
+        require_staff=True,
+    )
     if not reason or len(reason.strip()) < 3:
         raise BadRequestError("A non-empty reason is required to reopen a financial period.")
 
@@ -1458,6 +1503,23 @@ async def create_review_item(
     suggested_action: str,
     task_id: UUID | None = None,
 ) -> BookkeepingReviewItemOut:
+    """Idempotently create or reuse a pending review item under org advisory lock.
+
+    Lock order: acquires `2b: review_items` before inspecting `accounting_invoices` or
+    `accounting_expenses` with `FOR SHARE`, ensuring deadlock freedom against journal
+    posting (`2a: journal_write -> 2b: review_items -> FOR UPDATE`).
+
+    Late post-posting policy (PostgreSQL READ COMMITTED):
+    If an invoice or expense has already been posted (`posted_journal_id IS NOT NULL`)
+    before a non-reversal review item is created, the review is NOT dropped silently;
+    instead it is created and flagged as a post-posting anomaly (`posted_before_review=True`,
+    `requires_journal_reversal_check=True`) with an explicit `review.flagged_after_posting`
+    audit event so close readiness remains blocked until a reviewer inspects or reverses
+    the posted journal.
+    """
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     existing = (
         (
             await session.execute(
@@ -1477,35 +1539,183 @@ async def create_review_item(
     if existing is not None:
         return _row_to_review(existing)
 
+    effective_evidence = dict(evidence)
+    effective_suggested_action = suggested_action
+    posted_journal_id: UUID | None = None
+    if (
+        entity_type in ("accounting_invoice", "accounting_expense")
+        and kind != "journal_reversed_review"
+    ):
+        target_table = (
+            accounting_invoices_table
+            if entity_type == "accounting_invoice"
+            else accounting_expenses_table
+        )
+        posted_row = (
+            (
+                await session.execute(
+                    sa.select(
+                        target_table.c.posted_journal_id,
+                        target_table.c.workflow_status,
+                    )
+                    .where(
+                        target_table.c.id == entity_id,
+                        target_table.c.organization_id == organization_id,
+                    )
+                    .with_for_update(read=True)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if posted_row is not None and posted_row["posted_journal_id"] is not None:
+            posted_journal_id = posted_row["posted_journal_id"]
+            effective_evidence.update(
+                {
+                    "posted_before_review": True,
+                    "posted_journal_id": str(posted_journal_id),
+                    "requires_journal_reversal_check": True,
+                }
+            )
+            prefix = "[POST-POSTING ANOMALY — verify posted journal and reverse if invalid] "
+            if not effective_suggested_action.startswith(prefix):
+                effective_suggested_action = f"{prefix}{effective_suggested_action}"
+
     now = utcnow()
+    insert_stmt = (
+        sa.insert(bookkeeping_review_items_table)
+        .values(
+            id=uuid4(),
+            organization_id=organization_id,
+            task_id=task_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            kind=kind,
+            summary=summary,
+            evidence=effective_evidence,
+            suggested_action=effective_suggested_action,
+            status=BookkeepingReviewStatus.pending.value,
+            decision=None,
+            decided_by=None,
+            decided_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+        .returning(bookkeeping_review_items_table)
+    )
+    try:
+        if hasattr(session, "begin_nested"):
+            async with session.begin_nested():
+                row = (await session.execute(insert_stmt)).mappings().one()
+        else:
+            row = (await session.execute(insert_stmt)).mappings().one()
+    except IntegrityError:
+        winner = (
+            (
+                await session.execute(
+                    sa.select(bookkeeping_review_items_table).where(
+                        bookkeeping_review_items_table.c.organization_id == organization_id,
+                        bookkeeping_review_items_table.c.entity_type == entity_type,
+                        bookkeeping_review_items_table.c.entity_id == entity_id,
+                        bookkeeping_review_items_table.c.kind == kind,
+                        bookkeeping_review_items_table.c.status
+                        == BookkeepingReviewStatus.pending.value,
+                    )
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if winner is not None:
+            return _row_to_review(winner)
+        raise
+    out = _row_to_review(row)
+    if posted_journal_id is not None:
+        await record_audit_event(
+            session,
+            organization_id=organization_id,
+            actor_user_id=None,
+            actor_role=None,
+            event_type="review.flagged_after_posting",
+            entity_type=entity_type,
+            entity_id=entity_id,
+            details={
+                "review_item_id": str(out.id),
+                "kind": kind,
+                "posted_journal_id": str(posted_journal_id),
+                "requires_journal_reversal_check": True,
+            },
+        )
+    return out
+
+
+async def get_latest_review_for_entity_kind(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    entity_type: str,
+    entity_id: UUID,
+    kind: str,
+) -> BookkeepingReviewItemOut | None:
+    """Return the most recent review item (any status) for deterministic re-review gating."""
     row = (
         (
             await session.execute(
-                sa.insert(bookkeeping_review_items_table)
-                .values(
-                    id=uuid4(),
-                    organization_id=organization_id,
-                    task_id=task_id,
-                    entity_type=entity_type,
-                    entity_id=entity_id,
-                    kind=kind,
-                    summary=summary,
-                    evidence=dict(evidence),
-                    suggested_action=suggested_action,
-                    status=BookkeepingReviewStatus.pending.value,
-                    decision=None,
-                    decided_by=None,
-                    decided_at=None,
-                    created_at=now,
-                    updated_at=now,
+                sa.select(bookkeeping_review_items_table)
+                .where(
+                    bookkeeping_review_items_table.c.organization_id == organization_id,
+                    bookkeeping_review_items_table.c.entity_type == entity_type,
+                    bookkeeping_review_items_table.c.entity_id == entity_id,
+                    bookkeeping_review_items_table.c.kind == kind,
                 )
-                .returning(bookkeeping_review_items_table)
+                .order_by(
+                    bookkeeping_review_items_table.c.created_at.desc(),
+                    bookkeeping_review_items_table.c.id.desc(),
+                )
+                .limit(1)
             )
         )
         .mappings()
-        .one()
+        .first()
     )
-    return _row_to_review(row)
+    return _row_to_review(row) if row is not None else None
+
+
+async def verify_active_actor_profile(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    actor_user_id: UUID | None,
+    actor_role: str | None,
+    action: str,
+    require_staff: bool = True,
+) -> None:
+    """Verify actor credentials against persisted user_profiles (never trust bare IDs/roles)."""
+    if actor_user_id is None or actor_role is None:
+        raise ForbiddenError(
+            f"Authenticated actor_user_id and actor_role are required to {action}."
+        )
+
+    if require_staff:
+        require_staff_role(actor_role, action, allow_none=False, allow_system=False)
+    elif actor_role not in (Role.client.value, Role.reviewer.value, Role.admin.value):
+        raise ForbiddenError(f"Role '{actor_role}' is not authorized to {action}.")
+
+    profile = (
+        (
+            await session.execute(
+                sa.select(user_profiles_table).where(user_profiles_table.c.id == actor_user_id)
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if profile is None or not bool(profile["is_active"]):
+        raise ForbiddenError(f"Active user profile is required to {action}.")
+    if profile["role"] != actor_role:
+        raise ForbiddenError(f"Actor role does not match verified profile to {action}.")
+    if profile["role"] == Role.client.value and profile["organization_id"] != organization_id:
+        raise ForbiddenError("Client actor does not belong to the target organization.")
 
 
 async def resolve_pending_reviews_for_entity(
@@ -1518,6 +1728,9 @@ async def resolve_pending_reviews_for_entity(
     resolution_notes: str,
     kind: str | None = None,
 ) -> None:
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
     now = utcnow()
     clauses = [
         bookkeeping_review_items_table.c.organization_id == organization_id,
@@ -1601,6 +1814,54 @@ async def list_review_items(
     return [_row_to_review(r) for r in rows], total
 
 
+async def list_review_items_keyset(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    status: BookkeepingReviewStatus | None = None,
+    entity_type: str | None = None,
+    entity_id: UUID | None = None,
+    cursor_created_at: datetime | None = None,
+    cursor_id: UUID | None = None,
+    limit: int = 200,
+) -> list[BookkeepingReviewItemOut]:
+    """Cursor-paginated review item scan avoiding OFFSET pagination."""
+    clauses: list[Any] = [bookkeeping_review_items_table.c.organization_id == organization_id]
+    if status is not None:
+        clauses.append(bookkeeping_review_items_table.c.status == status.value)
+    if entity_type is not None:
+        clauses.append(bookkeeping_review_items_table.c.entity_type == entity_type)
+    if entity_id is not None:
+        clauses.append(bookkeeping_review_items_table.c.entity_id == entity_id)
+    if cursor_created_at is not None and cursor_id is not None:
+        clauses.append(
+            sa.or_(
+                bookkeeping_review_items_table.c.created_at < cursor_created_at,
+                sa.and_(
+                    bookkeeping_review_items_table.c.created_at == cursor_created_at,
+                    bookkeeping_review_items_table.c.id < cursor_id,
+                ),
+            )
+        )
+    capped_limit = min(max(limit, 1), 500)
+    rows = (
+        (
+            await session.execute(
+                sa.select(bookkeeping_review_items_table)
+                .where(*clauses)
+                .order_by(
+                    bookkeeping_review_items_table.c.created_at.desc(),
+                    bookkeeping_review_items_table.c.id.desc(),
+                )
+                .limit(capped_limit)
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [_row_to_review(r) for r in rows]
+
+
 async def decide_review_item(
     session: AsyncSession,
     *,
@@ -1610,8 +1871,76 @@ async def decide_review_item(
     actor_role: str,
     payload: BookkeepingReviewDecisionRequest,
 ) -> BookkeepingReviewItemOut:
-    if actor_role not in (Role.reviewer.value, Role.admin.value):
-        raise ForbiddenError("Only reviewer or admin staff may decide bookkeeping review items.")
+    from backend.db.runtime.tables import (
+        acquire_runtime_advisory_lock,
+        review_items_table,
+        tasks_table,
+    )
+    from backend.schemas.shared.enums import ReviewStatus, TaskStatus
+    from backend.schemas.shared.reviews import ReviewDecision
+
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=decided_by,
+        actor_role=actor_role,
+        action="decide bookkeeping review items",
+        require_staff=True,
+    )
+
+    await acquire_runtime_advisory_lock(
+        session, namespace="review_items", scope_key=str(organization_id)
+    )
+
+    linked_shared = (
+        (
+            await session.execute(
+                sa.select(review_items_table.c.id)
+                .where(
+                    review_items_table.c.organization_id == organization_id,
+                    review_items_table.c.bookkeeping_review_item_id == review_id,
+                    review_items_table.c.status.in_((ReviewStatus.pending.value, "claimed")),
+                )
+                .limit(1)
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if linked_shared is not None:
+        from backend.db.runtime.reviews import decide_review_item as decide_shared_review_item
+
+        dec_dict: dict[str, Any] = {"notes": payload.notes, "edits": payload.edits}
+        if payload.disposition is not None:
+            dec_dict["disposition"] = payload.disposition
+        await decide_shared_review_item(
+            session,
+            organization_id=organization_id,
+            review_id=linked_shared["id"],
+            decided_by=decided_by,
+            actor_role=actor_role,
+            decision=ReviewDecision(
+                status=ReviewStatus(payload.status),
+                decision=dec_dict,
+            ),
+        )
+        synced = (
+            (
+                await session.execute(
+                    sa.select(bookkeeping_review_items_table).where(
+                        bookkeeping_review_items_table.c.id == review_id,
+                        bookkeeping_review_items_table.c.organization_id == organization_id,
+                    )
+                )
+            )
+            .mappings()
+            .one()
+        )
+        return _row_to_review(synced)
+
+    await acquire_org_advisory_lock(
+        session, namespace="review_items", organization_id=organization_id
+    )
 
     row = (
         (
@@ -1632,8 +1961,41 @@ async def decide_review_item(
     if row["status"] != BookkeepingReviewStatus.pending.value:
         raise ConflictError(f"Review item {review_id} has already been decided ({row['status']}).")
 
+    bk_task_id: UUID | None = row.get("task_id")
+    if bk_task_id is not None:
+        t_row = (
+            (
+                await session.execute(
+                    sa.select(tasks_table.c.status, tasks_table.c.cancel_requested)
+                    .where(
+                        tasks_table.c.id == bk_task_id,
+                        tasks_table.c.organization_id == organization_id,
+                    )
+                    .with_for_update()
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if (
+            t_row is None
+            or t_row["status"]
+            in (
+                TaskStatus.completed.value,
+                TaskStatus.failed.value,
+                TaskStatus.cancelled.value,
+            )
+            or bool(t_row["cancel_requested"])
+        ):
+            raise ConflictError(
+                "Cannot decide bookkeeping review item because its parent task "
+                "is cancelled or terminal."
+            )
+
     now = utcnow()
-    decision_payload = {"notes": payload.notes, "edits": payload.edits}
+    decision_payload: dict[str, Any] = {"notes": payload.notes, "edits": payload.edits}
+    if payload.disposition is not None:
+        decision_payload["disposition"] = payload.disposition
     updated = (
         (
             await session.execute(
