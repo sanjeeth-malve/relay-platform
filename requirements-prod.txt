@@ -68,7 +68,9 @@ jiter==0.19.0
 openai==3.63.0
     # via relay-backend (pyproject.toml)
 opentelemetry-api==1.45.3
-    # via fastapi
+    # via
+    #   relay-backend (pyproject.toml)
+    #   fastapi
 pillow==13.0.0
     # via relay-backend (pyproject.toml)
 pyasn1==0.6.5

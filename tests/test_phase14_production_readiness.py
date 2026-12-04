@@ -852,8 +852,27 @@ def test_production_dependencies_separated_and_pinned() -> None:
     assert "USER relay" in backend_df
 
     ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert 'pip install -e ".[dev]"' in ci_yml
+    assert 'pip install -c requirements-prod.txt -e ".[dev]"' in ci_yml
     assert "pip check" in ci_yml
+
+    # Guard against FastAPI / opentelemetry-api 1.46+ get_logger() signature mismatch
+    otel_specs = [d for d in runtime_deps if _pkg_name(d) == "opentelemetry-api"]
+    assert otel_specs and "<1.46.0" in otel_specs[0]
+    otel_ver = tuple(int(p) for p in pinned_versions["opentelemetry-api"].split(".")[:3])
+    assert (1, 44, 0) <= otel_ver < (1, 46, 0)
+
+    import inspect
+
+    import opentelemetry._logs as otel_logs
+
+    sig = inspect.signature(otel_logs.get_logger)
+    pos_params = [
+        p
+        for p in sig.parameters.values()
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    assert len(pos_params) >= 3
+    assert "schema_url" in sig.parameters
 
 
 def test_caddy_compose_and_cloudflare_pages_ingress_hardened() -> None:
@@ -867,6 +886,8 @@ def test_caddy_compose_and_cloudflare_pages_ingress_hardened() -> None:
     assert "ports" not in services["api"]
     assert "ports" not in services["worker"]
     assert services["caddy"]["ports"] == ["80:80", "443:443"]
+    assert "/api/v1/health/live" in " ".join(services["api"]["healthcheck"]["test"])
+    assert services["worker"]["healthcheck"] == {"disable": True}
     assert "caddy_data" in compose_data["volumes"]
     assert "caddy_config" in compose_data["volumes"]
     assert compose_data["networks"]["relay_internal"]["internal"] is True
