@@ -23,6 +23,8 @@ When any work requires modifying a **locked path** (`backend/core/`, `backend/db
 | CR-009 | 2026-12-03 | Sanjeeth | `pyproject.toml`, `backend/db/` (extraction repository), `backend/tools/framework/`, `backend/agents/framework/`, shared Migration 2 (`tasks`, `agent_runs`, `tool_executions`, `review_items`), `docs/contracts/bookkeeping.md` | **APPROVED (Bookkeeping Scope Covered by Prior Blanket Approval) — Bookkeeping Phase 2 Document Intelligence:** Bookkeeping-owned implementation (`pypdf`/`pypdfium2` in `pyproject.toml`, `backend/db/document_extractions.py` while Base persistence remains active under `AGENTS.md` Section 6, `SupabaseStorageClient.download_object`, Bookkeeping extraction schemas/services/deterministic GST & financial validation rules/migration/tests) is authorized to proceed independently. Shared Lead-owned interfaces (`ToolSpec`/Tool Executor, `AgentSpec`/agent runner, `Supervisor`/`Verifier`, `execute_task`/polling worker, shared Migration 2 tables) remain Lead dependencies with unconfirmed framework delivery dates (see `CR-009` details below). | RESOLVED | Lead (previously granted blanket approval, reconfirmed by project owner; date not specified) |
 | CR-010 | 2026-12-03 | Sanjeeth | `backend/tools/framework/`, `backend/agents/framework/`, `backend/core/` (LLM/runtime/events interfaces), `frontend/src/features/bookkeeping/`, `supabase/migrations/` (Migration 2 coordination), `AGENTS.md`, `docs/TEAM_TASKBOOK.md` | **APPROVED (Project-Owner-Confirmed) — Bookkeeping Phase 5 Runtime Framework & UI Ownership Transfer:** Transfer implementation ownership to Sanjeeth for `backend/tools/framework/`, `backend/agents/framework/`, shared LLM/runtime/events interfaces in `backend/core/`, and `frontend/src/features/bookkeeping/` (+ tests) while preserving frozen API/data contracts; retain `Supervisor`, `Verifier`, polling worker/`backend/workflows/`, shared `/tasks`, `/reviews`, `/auth/me` stub replacements & SSE infrastructure, `AUTH_MODE=prod`, and shared Migration 2 coordination with Lead (see `CR-010` details below). | APPROVED | Project-owner-confirmed Lead approval on 2026-12-03 (Lead identity & exact approval timestamp not recorded) |
 | CR-011 | 2026-12-03 | Sanjeeth | `backend/db/runtime/`, `supabase/migrations/20261203050000_sanjeet_shared_platform_runtime.sql`, `backend/core/errors.py`, `backend/agents/{supervisor,verifier}/`, `backend/workflows/`, `backend/workers/`, `backend/api/routes/{tasks,reviews}.py`, `AGENTS.md`, `docs/TEAM_TASKBOOK.md` | **APPROVED (Project-Owner-Confirmed) — Full Shared Platform Orchestration & Persistence Transfer:** Transfer remaining platform runtime responsibility (Task 5.3 + 5.4) to complete Migration 8, DB-backed `/tasks`, `/reviews` & SSE replay, `Supervisor`, independent `Verifier`, durable checkpointed workflow orchestration, and `FOR UPDATE SKIP LOCKED` polling worker, plus the non-breaking `ErrorEnvelope` JSON fix in `backend/core/errors.py`; keep `backend/schemas/shared/`, `backend/core/{config,logging}.py`, and `AUTH_MODE=prod` fail-closed (`501`) intact (see `CR-011` details below). | APPROVED | Project-owner-confirmed Lead transfer on 2026-12-03 (Lead identity & exact approval timestamp not recorded) |
+| CR-012 | 2026-12-04 | Sanjeeth | `supabase/migrations/20261204073500_sanjeet_staff_organization_memberships.sql`, `backend/db/tenancy.py`, `docs/DECISIONS.md` (Decision 3), `docs/API_INTEGRATION_CONTRACTS.md`, `docs/contracts/openapi.json`, `backend/auth/dependencies.py`, `backend/api/routes/{auth,bookkeeping,bookkeeping_reports,documents,reviews,tasks,tax}.py`, `backend/tools/framework/{models,executor}.py`, `backend/agents/framework/runner.py`, `backend/workflows/`, `backend/workers/` | **APPROVED (Project-Owner + Lead Approved):** Migration 13 `staff_organization_memberships`, explicit admin membership, validated `X-Organization-Id`, nullable `AuthContext.organization_id`, DB-backed `/auth/me`, restricted task-scoped worker system context. | RESOLVED | Project-owner + Lead approved 2026-12-04 |
+| CR-013 | 2026-12-04 | Sanjeeth | `supabase/migrations/20261204100000_sanjeet_self_service_business_onboarding.sql`, `backend/auth/dependencies.py`, `backend/db/{documents,onboarding}.py`, `backend/schemas/onboarding.py`, `backend/api/routes/onboarding.py`, `docs/API_INTEGRATION_CONTRACTS.md`, `docs/DECISIONS.md`, `docs/contracts/openapi.json`, `frontend/src/types/api.generated.ts` | **Phase 11D Self-Service Business Registration & Organization Provisioning:** Add forward-only Migration 14 (`business_registrations` + `clients.owner_user_id` unique ownership index), `get_verified_jwt_identity` dependency for authenticated-unregistered onboarding routes without weakening fail-closed `get_current_user` (`403` on `/api/v1/auth/me` & workspace routes), deterministic GSTIN/PAN/PIN/state rules, atomic 1-account-1-business provisioning into existing `clients` + `user_profiles` + initial COA/period setup, and frontend onboarding state machine + multi-step registration UI. | APPROVED | Requested & authorized under Phase 11D master implementation (`2026-12-04`) |
 
 ---
 
@@ -222,3 +224,70 @@ Full platform orchestration responsibility remains with **Lead**, with `CR-010` 
   - Zero breaking changes to frozen `backend/schemas/shared/` models/enums (`TaskCreate`, `TaskOut`, `TaskEvent`, `ReviewItem`, `ReviewDecision`, `AgentResult`, `SimulatedAction`, `TaskStatus`, `TaskType`, `EventType`, `ReviewStatus`, `Role`) or `AGENTS.md` Section 4 Hard Rules (`Decimal`, untrusted-text isolation, centralized Tool Executor, `LLM_MODE=fake` in tests, `simulated_actions` for external side effects, no `BackgroundTasks` for agent execution).
   - `AUTH_MODE=prod` remains fail-closed (`501`) until Supabase JWT verification secrets/JWKS and live token claims contract are explicitly provisioned.
   - Zero edits to Migrations 1–8 (`20261202165043_*` through `20261203050000_*`).
+
+---
+
+### CR-012 — Staff Organization Authorization, Server-Side Org Selection & Prod Auth Contract (`APPROVED`)
+
+- **Date:** 2026-12-04
+- **Requester:** Sanjeeth (`WP-11B` governance & ownership boundary)
+- **Status:** **`APPROVED`** — Five architectural decisions explicitly approved by the **project owner** on `2026-12-04`; Lead approval confirmed for updating previously restricted authentication and shared-contract boundaries (`backend/auth/dependencies.py`, `backend/api/routes/auth.py`, `docs/DECISIONS.md`, `docs/API_INTEGRATION_CONTRACTS.md`, `docs/contracts/openapi.json` and generated API types, and production authorization guards across routes, tools, agents, workflows, and workers).
+
+#### Approved Decisions (2026-12-04)
+1. **Migration 13 (`20261204073500_sanjeet_staff_organization_memberships.sql`, unapplied in DB until scheduled migration execution):** Defines `staff_organization_memberships` (`id`, `user_id`, `staff_role`, `organization_id`, `is_active`, `granted_by`, `created_at`, `updated_at`, `UNIQUE (user_id, organization_id)`) enforcing composite FK `(user_id, staff_role) -> user_profiles(id, role)` (`staff_role IN ('reviewer', 'admin')`) so clients can never hold memberships and memberships cannot be bypassed.
+2. **Explicit Admin & Reviewer Memberships:** Both `reviewer` and `admin` require explicit active `staff_organization_memberships` rows; implicit global staff access is removed.
+3. **Validated `X-Organization-Id` Header Selection:** Organization-scoped staff requests require a valid UUID in `X-Organization-Id`, verified against active `staff_organization_memberships` on every request in `AUTH_MODE=prod` (`400` if missing/malformed, `403` if unauthorized/revoked); query parameters are never trusted as a substitute. Clients always remain locked to their DB `user_profiles.organization_id`.
+4. **Nullable `AuthContext.organization_id` & DB-Backed `/api/v1/auth/me`:** `AuthContext.organization_id` becomes `UUID | None`; `/api/v1/auth/me` removes `STUB_CLIENT` and returns DB-backed `{ user_id, organization_id, role, is_active, client, authorized_organizations }` (strictly active authorized clients for staff).
+5. **Restricted Task-Scoped System Execution Context:** Background workers inherit only the originating task's `organization_id` under an explicit restricted system execution context (`allow_system_execution`), retaining originating user audit attribution and never creating an unrestricted global system actor.
+
+#### Authorized Implementation Scope (`CR-012`)
+- [`supabase/migrations/20261204073500_sanjeet_staff_organization_memberships.sql`](../../supabase/migrations/20261204073500_sanjeet_staff_organization_memberships.sql) (forward-only Migration 13 DDL; **not applied** during WP-11B).
+- [`backend/db/tenancy.py`](../../backend/db/tenancy.py) (membership & `X-Organization-Id` verification repository).
+- [`backend/auth/dependencies.py`](../../backend/auth/dependencies.py) (`ES256` JWKS verification, cached JWKS fetcher with single-refresh on unknown `kid`, strict issuer/audience/claims validation, active `user_profiles` resolution, nullable `AuthContext.organization_id`, central request org-scope resolution).
+- [`backend/api/routes/auth.py`](../../backend/api/routes/auth.py) and domain/runtime routes (`documents`, `bookkeeping`, `bookkeeping_reports`, `tax`, `reviews`, `tasks`).
+- Production guards across `backend/tools/framework/`, `backend/agents/framework/`, `backend/workflows/`, and `backend/workers/`, plus `docs/DECISIONS.md`, `docs/API_INTEGRATION_CONTRACTS.md`, `docs/contracts/openapi.json`, and `frontend/src/types/api.generated.ts`.
+
+---
+
+### CR-013 — Self-Service Business Registration & One-Account-One-Business Provisioning (`Phase 11D`)
+
+- **Date:** 2026-12-04
+- **Requester:** Sanjeeth (Phase 11D self-service onboarding)
+- **Status:** **APPROVED** (within Phase 11D Master Implementation authorization; Migration 14 DDL unapplied on live schemas pending separate rollout authorization).
+- **Schema & Conflict Resolution:**
+  1. Existing codebase uses `clients` as the single canonical organization table (`1 organization = 1 client business`, referenced by `user_profiles.organization_id` and all tenant-scoped tables); no duplicate `organizations` table is created.
+  2. Existing `get_current_user` and `GET /api/v1/auth/me` continue to fail closed (`403 ForbiddenError`) when no `user_profiles` row exists so unregistered users cannot enter client or staff workspaces.
+  3. A dedicated `get_verified_jwt_identity` dependency strictly verifies Supabase ES256 JWKS tokens (without reading JWT role/org metadata or bypassing `user_profiles`) strictly for `/api/v1/onboarding/*` draft, status, submission, detail, and recovery endpoints.
+  4. Forward-only Migration 14 ([`20261204100000_sanjeet_self_service_business_onboarding.sql`](../../supabase/migrations/20261204100000_sanjeet_self_service_business_onboarding.sql)) adds nullable `clients.owner_user_id` with partial unique index `uq_clients_owner_user_id`, plus `business_registrations` (`UNIQUE (user_id)`, `UNIQUE (organization_id)`, unique partial `(user_id, submission_idempotency_key)`), enforcing **1 account = 1 business** at the PostgreSQL constraint layer alongside per-user transaction advisory serialization.
+  5. **GSTIN Duplicate Policy:** `clients` retains `uq_clients_gstin_not_null UNIQUE (gstin) WHERE gstin IS NOT NULL`; self-service registration normalizes GSTINs and rejects duplicate claims against an existing active/registered business (`409 Conflict` with clear ownership policy guidance) rather than merging businesses automatically.
+  6. **Rollback Considerations:** Forward-only DDL only; in an emergency prior to data creation, `business_registrations` and `clients.owner_user_id` are additive and non-destructive to Migrations 1–13.
+
+---
+
+### CR-014 — LLM Provider Abstraction & Production DB Pool Settings in `backend/core/config.py` (`APPROVED`)
+
+- **Date:** 2026-12-04
+- **Requester:** Sanjeeth (`sanjeeth/bookkeeping-agent-foundation`)
+- **Status:** **`APPROVED`** — Lead/project-owner explicitly authorized `CR-014` for consolidation into `main` (no fabricated reviewer identity or separate timestamp is asserted beyond the explicit Lead/project-owner approval).
+- **Exact Affected File:**
+  - `backend/core/config.py`
+- **Reason for Change:**
+  1. **Phase 15 Multi-Provider LLM Configuration:** Support explicit provider selection (`openai`, `gemini`, `openrouter`) with safe fail-closed startup/runtime validation while preserving `LLM_MODE=fake` as the application default.
+  2. **Deployment Hardening Batch 1 DB Pool Sizing:** Make SQLAlchemy `pool_size` and `max_overflow` configurable via `Settings` for resource-constrained Oracle Always Free + Supabase Free deployments.
+- **Scope of Change (Relative to `HEAD` `157b81b`):**
+  - Added module defaults: `DEFAULT_OPENAI_MODEL = "gpt-5.4-mini"`, `DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"`, `DEFAULT_DB_POOL_SIZE = 5`, and `DEFAULT_DB_MAX_OVERFLOW = 10`.
+  - Expanded `Settings.LLM_MODE` literal from `Literal["fake", "real"] = "fake"` to `Literal["fake", "openai", "gemini", "openrouter", "real"] = "fake"` and added `Settings.LLM_PROVIDER: Literal["openai", "gemini", "openrouter"] = "openai"`.
+  - Added `DB_POOL_SIZE: int = Field(default=DEFAULT_DB_POOL_SIZE, ge=1, le=50)` and `DB_MAX_OVERFLOW: int = Field(default=DEFAULT_DB_MAX_OVERFLOW, ge=0, le=100)`.
+  - Added OpenAI and OpenRouter configuration fields (`OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`, `OPENROUTER_HTTP_REFERER`, `OPENROUTER_APP_TITLE`).
+  - Extended `Settings.secret_values()` to include `OPENAI_API_KEY` and `OPENROUTER_API_KEY` for central log and error redaction.
+- **Compatibility Implications:**
+  - Strictly additive and backwards-compatible: preserves `AUTH_MODE="dev"`, `LLM_MODE="fake"`, all existing field names/defaults, `DB_SCHEMA` validation, `CORS_ORIGINS` parsing, and `GEMINI_*` settings.
+  - Zero wire-contract (`backend/schemas/shared/`) or API-breaking modifications.
+- **Tests & Validation:**
+  - `tests/test_phase15_openai_and_provider_abstraction.py`
+  - `tests/test_phase15_openrouter_and_free_eval.py`
+  - `tests/test_db_engine_and_session.py`
+  - `tests/test_phase14_production_readiness.py`
+  - `tests/test_core_and_schemas.py`
+- **Ownership & Approval Status:**
+  - `backend/core/config.py` remains **Lead-owned / LOCKED**; this additive change is authorized under approved **`CR-014`**.

@@ -37,6 +37,8 @@ PARSING_TIMEOUT_SECONDS = 20.0
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _MULTI_BLANK_LINES_RE = re.compile(r"\n{3,}")
 _LONG_DIGIT_SEQ_RE = re.compile(r"\b\d{9,18}\b")
+_GROUPED_DIGIT_SEQ_RE = re.compile(r"\b(?:\d{4}[-\s]){2,3}\d{4}\b")
+_STANDALONE_PAN_RE = re.compile(r"(?<![0-9A-Z])[A-Z]{5}[0-9]{4}[A-Z](?![0-9A-Z])")
 
 
 class UnreadableDocumentError(BadRequestError):
@@ -88,8 +90,11 @@ def sanitize_extracted_text(raw_text: str, *, max_chars: int = MAX_TEXT_CHARS_PE
 
 
 def mask_sensitive_numeric_sequences(text: str) -> str:
-    """Mask long standalone digit runs (9-18 digits, e.g. bank account/card numbers) to last 4."""
-    return _LONG_DIGIT_SEQ_RE.sub(lambda match: f"****{match.group(0)[-4:]}", text)
+    """Mask bank/card digit runs (9-18 digits or 4-digit groups) and standalone PANs."""
+    masked = _LONG_DIGIT_SEQ_RE.sub(lambda match: f"****{match.group(0)[-4:]}", text)
+    masked = _GROUPED_DIGIT_SEQ_RE.sub(lambda match: f"****{match.group(0)[-4:]}", masked)
+    masked = _STANDALONE_PAN_RE.sub(lambda match: f"******{match.group(0)[-4:]}", masked)
+    return masked
 
 
 def _is_usable_digital_text(text: str) -> bool:

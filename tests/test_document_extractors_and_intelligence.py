@@ -623,7 +623,7 @@ async def test_gemini_extractor_requires_config_escapes_injection_retries_and_re
         sleep_fn=_fake_sleep,
     )
     res = await extractor.extract(parsed, document=doc)  # type: ignore[arg-type]
-    assert sleeps == [0.5]
+    assert len(sleeps) == 1 and 0.375 <= sleeps[0] <= 0.625
     assert len(captured_calls) == 2
     assert captured_calls[0]["config"].max_output_tokens == 4096
     assert "aio.aclose" in close_events

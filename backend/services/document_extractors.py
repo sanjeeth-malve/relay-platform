@@ -1,8 +1,9 @@
-"""Document classification and structured extraction providers (fake and Google GenAI)."""
+"""Document classification and structured extraction providers (fake, OpenAI, and Google GenAI)."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import secrets
@@ -12,12 +13,49 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Protocol
 
-import httpx
 from pydantic import ValidationError
 
 from backend.core.config import Settings, get_settings
-from backend.core.errors import BadGatewayError, ServiceUnavailableError
-from backend.core.logging import redact_secrets
+from backend.core.errors import BadGatewayError, BadRequestError, ServiceUnavailableError
+from backend.core.events import sanitize_text
+from backend.core.llm import (
+    DEFAULT_AGENT_GEMINI_MAX_BACKOFF_SECONDS,
+    DEFAULT_AGENT_GEMINI_MAX_TOTAL_SECONDS,
+    DEFAULT_AGENT_GEMINI_RETRY_JITTER_RATIO,
+    LLMConfigurationError,
+    LLMInvocationError,
+    _close_genai_client,
+    _extract_usage_dict,
+    adapt_response_schema_for_gemini,
+    build_gemini_client,
+    build_gemini_http_options,
+    classify_gemini_error,
+    execute_with_bounded_retries,
+    format_pydantic_validation_error,
+    resolve_active_model_id,
+    resolve_llm_provider,
+    resolve_persisted_llm_mode,
+    strip_markdown_json_fences,
+)
+from backend.core.openai_provider import (
+    _close_openai_client,
+    adapt_response_schema_for_openai,
+    build_openai_client,
+    classify_openai_error,
+    extract_openai_usage_dict,
+    model_supports_temperature,
+    parse_openai_response,
+)
+from backend.core.openrouter_provider import (
+    DEFAULT_OPENROUTER_BASE_URL,
+    _build_openrouter_headers,
+    adapt_response_schema_for_openrouter,
+    build_openrouter_client,
+    classify_openrouter_error,
+    extract_openrouter_usage_dict,
+    parse_openrouter_chat_response,
+    validate_openrouter_explicit_model,
+)
 from backend.db.connection import collect_redaction_secrets
 from backend.rules.gst.india_gst import compute_gstin_check_digit
 from backend.schemas.bookkeeping import (
@@ -46,9 +84,21 @@ PROMPT_VERSION = "bookkeeping_extract_v1"
 DEFAULT_GEMINI_TIMEOUT_SECONDS = 45.0
 DEFAULT_GEMINI_MAX_RETRIES = 2
 DEFAULT_RETRY_BACKOFF_SECONDS = 0.5
+DEFAULT_GEMINI_MAX_BACKOFF_SECONDS = DEFAULT_AGENT_GEMINI_MAX_BACKOFF_SECONDS
+DEFAULT_GEMINI_MAX_TOTAL_SECONDS = DEFAULT_AGENT_GEMINI_MAX_TOTAL_SECONDS
+DEFAULT_GEMINI_RETRY_JITTER_RATIO = DEFAULT_AGENT_GEMINI_RETRY_JITTER_RATIO
 DEFAULT_GEMINI_MAX_OUTPUT_TOKENS = 8192
 
-_TRANSIENT_HTTP_CODES: frozenset[int] = frozenset({408, 429, 500, 502, 503, 504})
+ALLOWED_EXTRACTION_MIME_TYPES: frozenset[str] = frozenset(
+    {
+        "application/pdf",
+        "image/jpeg",
+        "image/jpg",
+        "image/png",
+        "image/webp",
+    }
+)
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _UNTRUSTED_TAG_RE = re.compile(
     r"<\s*(/?)\s*(untrusted_doc(?:ument_page|_[0-9a-f]+))\b([^>]*)>",
     re.IGNORECASE,
@@ -84,8 +134,23 @@ class ExtractionConfigurationError(ServiceUnavailableError):
     """Raised when LLM_MODE=real lacks required GEMINI_API_KEY or GEMINI_MODEL configuration."""
 
 
+class ExtractionInputValidationError(BadRequestError):
+    """Raised when document bytes, pages, or MIME type fail pre-call validation."""
+
+
 class ExtractionProviderError(BadGatewayError):
     """Raised when an extraction provider fails or returns malformed structured output."""
+
+    def __init__(
+        self,
+        message: str = "Extraction provider failed.",
+        *,
+        retryable: bool = True,
+        error_category: str = "provider_error",
+    ) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.error_category = error_category
 
 
 class DocumentExtractor(Protocol):
@@ -195,13 +260,7 @@ def _sanitize_extracted_output(output: GeminiExtractionOutput) -> GeminiExtracti
 
 def _format_pydantic_validation_error(exc: ValidationError, secrets_list: list[str]) -> str:
     """Format ValidationError using only schema locations/messages without leaking input_value."""
-    parts: list[str] = []
-    for err in exc.errors(include_url=False, include_context=False, include_input=False)[:3]:
-        loc = ".".join(str(segment) for segment in err.get("loc", ())) or "root"
-        msg = str(err.get("msg", "validation error"))
-        parts.append(f"{loc}: {msg}")
-    summary = "; ".join(parts) or "schema validation error"
-    return redact_secrets(summary, secrets_list)[:240]
+    return format_pydantic_validation_error(exc, extra_secrets=secrets_list, max_len=240)
 
 
 def _collect_page_corpus(parsed: ParsedDocument, document: DocumentOut) -> str:
@@ -513,10 +572,121 @@ class FakeDocumentExtractor:
         return RawExtractionProviderResult(
             output=_sanitize_extracted_output(output),
             llm_mode="fake",
+            provider="fake",
             model_id="fake-bookkeeping-extractor",
             prompt_version=self._prompt_version,
             token_usage={"prompt_tokens": 0, "candidates_tokens": 0, "total_tokens": 0},
         )
+
+
+def _sanitize_client_name(client_context: Client | None) -> str:
+    if client_context is None or not client_context.name:
+        return "unknown"
+    single_line = " ".join(client_context.name.splitlines()).strip()
+    return mask_sensitive_numeric_sequences(single_line)[:120] or "unknown"
+
+
+def _sanitize_state_code(client_context: Client | None) -> str:
+    if client_context is None or not client_context.state_code:
+        return "unknown"
+    code = client_context.state_code.strip()
+    return code[:10] if code.isalnum() else "unknown"
+
+
+def _validate_extraction_inputs(parsed: ParsedDocument, document: DocumentOut) -> None:
+    """Reject unsupported MIME types, invalid page payloads, or mismatched formats pre-call."""
+    from backend.services.document_validation import DocumentFormat
+
+    if not parsed.pages:
+        raise ExtractionInputValidationError("Document contains no parsed pages for extraction.")
+    if parsed.format not in tuple(DocumentFormat):
+        raise ExtractionInputValidationError(f"Unsupported document format '{parsed.format}'.")
+
+    raw_ct = getattr(document, "content_type", None)
+    if raw_ct is not None:
+        normalized_ct = str(raw_ct).split(";", 1)[0].strip().lower()
+        if normalized_ct:
+            if normalized_ct not in ALLOWED_EXTRACTION_MIME_TYPES:
+                raise ExtractionInputValidationError(
+                    f"Unsupported document MIME type '{normalized_ct}'."
+                )
+            expected_by_format = {
+                DocumentFormat.pdf: {"application/pdf"},
+                DocumentFormat.jpeg: {"image/jpeg", "image/jpg"},
+                DocumentFormat.png: {"image/png"},
+                DocumentFormat.webp: {"image/webp"},
+            }
+            if normalized_ct not in expected_by_format[parsed.format]:
+                raise ExtractionInputValidationError(
+                    f"Document MIME type '{normalized_ct}' does not match '{parsed.format.value}'."
+                )
+
+    for page in parsed.pages:
+        if page.source_method == "pdf_text":
+            if not isinstance(page.text, str) or not page.text.strip():
+                raise ExtractionInputValidationError(
+                    f"Parsed digital page {page.page_number} contains no extractable text."
+                )
+        elif page.source_method == "ocr_vision":
+            if not isinstance(page.image_png_bytes, bytes) or not page.image_png_bytes.startswith(
+                _PNG_MAGIC
+            ):
+                raise ExtractionInputValidationError(
+                    f"Parsed vision page {page.page_number} is missing valid PNG image bytes."
+                )
+        else:
+            raise ExtractionInputValidationError(
+                f"Unsupported parsed page source method '{page.source_method}'."
+            )
+
+
+def _build_extraction_segments(
+    parsed: ParsedDocument,
+    *,
+    document: DocumentOut,
+    client_context: Client | None,
+    boundary_tag: str | None = None,
+) -> list[tuple[str, str | bytes]]:
+    """Build sanitized text and PNG vision segments shared by Gemini and OpenAI extractors."""
+    tag = boundary_tag or f"untrusted_doc_{secrets.token_hex(8)}"
+    truncation_note = (
+        f"true (pages {parsed.truncated_page_numbers})" if parsed.text_truncated else "false"
+    )
+    # Never include client GSTIN/PAN/bank numbers in metadata prompts.
+    segments: list[tuple[str, str | bytes]] = [
+        (
+            "text",
+            "Task metadata:\n"
+            f"- declared_kind: {document.kind.value}\n"
+            f"- page_count: {parsed.page_count}\n"
+            f"- text_truncated: {truncation_note}\n"
+            f"- untrusted_boundary_tag: {tag}\n"
+            f"- client_business_name: {_sanitize_client_name(client_context)}\n"
+            f"- client_state_code: {_sanitize_state_code(client_context)}\n"
+            f"Extract structured bookkeeping fields strictly from pages wrapped in <{tag}>.",
+        )
+    ]
+    for page in parsed.pages:
+        if page.source_method == "pdf_text" and page.text is not None:
+            masked = mask_sensitive_numeric_sequences(page.text)
+            escaped = _escape_untrusted_delimiters(masked, boundary_tag=tag)
+            segments.append(
+                (
+                    "text",
+                    f'<{tag} page="{page.page_number}" method="pdf_text">\n{escaped}\n</{tag}>',
+                )
+            )
+        elif page.image_png_bytes is not None:
+            segments.append(
+                (
+                    "text",
+                    f'<{tag} page="{page.page_number}" method="ocr_vision">'
+                    "See attached sanitized page image."
+                    f"</{tag}>",
+                )
+            )
+            segments.append(("image", page.image_png_bytes))
+    return segments
 
 
 def _build_gemini_contents(
@@ -526,91 +696,123 @@ def _build_gemini_contents(
     client_context: Client | None,
     boundary_tag: str | None = None,
 ) -> list[Any]:
-    tag = boundary_tag or f"untrusted_doc_{secrets.token_hex(8)}"
-    truncation_note = (
-        f"true (pages {parsed.truncated_page_numbers})" if parsed.text_truncated else "false"
-    )
-    parts: list[Any] = [
-        (
-            "Task metadata:\n"
-            f"- declared_kind: {document.kind.value}\n"
-            f"- page_count: {parsed.page_count}\n"
-            f"- text_truncated: {truncation_note}\n"
-            f"- untrusted_boundary_tag: {tag}\n"
-            f"- client_business_name: {client_context.name if client_context else 'unknown'}\n"
-            f"- client_state_code: {client_context.state_code if client_context else 'unknown'}\n"
-            f"Extract structured bookkeeping fields strictly from pages wrapped in <{tag}>."
-        )
-    ]
-    for page in parsed.pages:
-        if page.source_method == "pdf_text" and page.text is not None:
-            masked = mask_sensitive_numeric_sequences(page.text)
-            escaped = _escape_untrusted_delimiters(masked, boundary_tag=tag)
-            parts.append(
-                f'<{tag} page="{page.page_number}" method="pdf_text">\n{escaped}\n</{tag}>'
-            )
-        elif page.image_png_bytes is not None:
+    parts: list[Any] = []
+    for kind, payload in _build_extraction_segments(
+        parsed,
+        document=document,
+        client_context=client_context,
+        boundary_tag=boundary_tag,
+    ):
+        if kind == "text":
+            parts.append(payload)
+        else:
             from google.genai import types as genai_types
 
-            parts.append(
-                f'<{tag} page="{page.page_number}" method="ocr_vision">'
-                "See attached sanitized page image."
-                f"</{tag}>"
-            )
-            parts.append(
-                genai_types.Part.from_bytes(
-                    data=page.image_png_bytes,
-                    mime_type="image/png",
-                )
-            )
+            assert isinstance(payload, bytes)
+            parts.append(genai_types.Part.from_bytes(data=payload, mime_type="image/png"))
     return parts
 
 
-def _is_transient_gemini_error(exc: Exception) -> bool:
-    if isinstance(exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)):
-        return True
-    from google.genai import errors as genai_errors
-
-    if isinstance(exc, genai_errors.APIError):
-        code = getattr(exc, "code", None)
-        if isinstance(code, int) and code in _TRANSIENT_HTTP_CODES:
-            return True
-    return False
-
-
-def _extract_usage_dict(response: Any) -> dict[str, int] | None:
-    usage = getattr(response, "usage_metadata", None)
-    if usage is None:
-        return None
-    result: dict[str, int] = {}
-    for key, target in (
-        ("prompt_token_count", "prompt_tokens"),
-        ("candidates_token_count", "candidates_tokens"),
-        ("total_token_count", "total_tokens"),
+def _build_openai_extraction_input(
+    parsed: ParsedDocument,
+    *,
+    document: DocumentOut,
+    client_context: Client | None,
+    boundary_tag: str | None = None,
+) -> list[dict[str, Any]]:
+    content_blocks: list[dict[str, Any]] = []
+    for kind, payload in _build_extraction_segments(
+        parsed,
+        document=document,
+        client_context=client_context,
+        boundary_tag=boundary_tag,
     ):
-        val = getattr(usage, key, None)
-        if isinstance(val, int):
-            result[target] = val
-    return result or None
+        if kind == "text":
+            content_blocks.append({"type": "input_text", "text": str(payload)})
+        else:
+            assert isinstance(payload, bytes)
+            b64 = base64.b64encode(payload).decode("ascii")
+            content_blocks.append(
+                {
+                    "type": "input_image",
+                    "image_url": f"data:image/png;base64,{b64}",
+                    "detail": "high",
+                }
+            )
+    return [{"role": "user", "content": content_blocks}]
 
 
-async def _close_genai_client(client: Any) -> None:
-    """Close Google GenAI async and sync transports safely."""
+def _build_openrouter_extraction_messages(
+    parsed: ParsedDocument,
+    *,
+    document: DocumentOut,
+    client_context: Client | None,
+    boundary_tag: str | None = None,
+) -> list[dict[str, Any]]:
+    content_blocks: list[dict[str, Any]] = []
+    for kind, payload in _build_extraction_segments(
+        parsed,
+        document=document,
+        client_context=client_context,
+        boundary_tag=boundary_tag,
+    ):
+        if kind == "text":
+            content_blocks.append({"type": "text", "text": str(payload)})
+        else:
+            assert isinstance(payload, bytes)
+            b64 = base64.b64encode(payload).decode("ascii")
+            content_blocks.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:image/png;base64,{b64}",
+                        "detail": "high",
+                    },
+                }
+            )
+    return [
+        {"role": "system", "content": _EXTRACTION_SYSTEM_INSTRUCTION},
+        {"role": "user", "content": content_blocks},
+    ]
+
+
+def _validate_and_sanitize_extraction_json(
+    raw_text: str,
+    *,
+    provider_label: str,
+    settings: Settings | None,
+    secrets_list: list[str],
+    strip_fences: bool = False,
+) -> GeminiExtractionOutput:
+    cleaned = strip_markdown_json_fences(raw_text) if (raw_text and strip_fences) else raw_text
+    if not cleaned:
+        raise ExtractionProviderError(
+            f"{provider_label} extraction returned an empty payload.",
+            retryable=False,
+            error_category="empty_output",
+        )
     try:
-        aio_client = getattr(client, "aio", None)
-        aclose = getattr(aio_client, "aclose", None)
-        if callable(aclose):
-            result = aclose()
-            if asyncio.iscoroutine(result):
-                await result
-    finally:
-        sync_close = getattr(client, "close", None)
-        if callable(sync_close):
-            sync_close()
+        decoded = json.loads(cleaned)
+        validated = GeminiExtractionOutput.model_validate(decoded)
+    except ValidationError as exc:
+        safe_msg = _format_pydantic_validation_error(exc, secrets_list)
+        raise ExtractionProviderError(
+            f"{provider_label} extraction returned invalid structured JSON ({safe_msg}).",
+            retryable=False,
+            error_category="schema_validation",
+        ) from None
+    except ValueError as exc:
+        safe_msg = sanitize_text(str(exc), settings=settings, extra_secrets=secrets_list)
+        raise ExtractionProviderError(
+            f"{provider_label} extraction returned malformed JSON ({safe_msg}).",
+            retryable=False,
+            error_category="malformed_json",
+        ) from None
+    return _sanitize_extracted_output(validated)
 
 
 class GeminiDocumentExtractor:
-    """Live Google GenAI SDK extractor enforcing structured output, timeouts, and cleanup."""
+    """Live Google GenAI SDK extractor enforcing HttpOptions timeouts, retries, and cleanup."""
 
     def __init__(
         self,
@@ -620,6 +822,10 @@ class GeminiDocumentExtractor:
         timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
         max_retries: int = DEFAULT_GEMINI_MAX_RETRIES,
         retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
+        max_backoff_seconds: float = DEFAULT_GEMINI_MAX_BACKOFF_SECONDS,
+        max_total_duration_seconds: float = DEFAULT_GEMINI_MAX_TOTAL_SECONDS,
+        retry_jitter_ratio: float = DEFAULT_GEMINI_RETRY_JITTER_RATIO,
+        jitter_fn: Callable[[float, float], float] | None = None,
         max_output_tokens: int = DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
         prompt_version: str = PROMPT_VERSION,
@@ -629,6 +835,10 @@ class GeminiDocumentExtractor:
         self._timeout_seconds = timeout_seconds
         self._max_retries = max_retries
         self._retry_backoff_seconds = retry_backoff_seconds
+        self._max_backoff_seconds = max_backoff_seconds
+        self._max_total_duration_seconds = max_total_duration_seconds
+        self._retry_jitter_ratio = retry_jitter_ratio
+        self._jitter_fn = jitter_fn
         self._max_output_tokens = max_output_tokens
         self._sleep_fn = sleep_fn
         self._prompt_version = prompt_version
@@ -651,11 +861,11 @@ class GeminiDocumentExtractor:
             await _close_genai_client(client)
 
     def _build_client(self, api_key: str) -> Any:
-        if self._client_factory is not None:
-            return self._client_factory(api_key)
-        from google import genai
-
-        return genai.Client(api_key=api_key)
+        return build_gemini_client(
+            api_key,
+            timeout_seconds=self._timeout_seconds,
+            client_factory=self._client_factory,
+        )
 
     @asynccontextmanager
     async def _use_client(self, api_key: str) -> AsyncIterator[Any]:
@@ -689,6 +899,7 @@ class GeminiDocumentExtractor:
         document: DocumentOut,
         client_context: Client | None = None,
     ) -> RawExtractionProviderResult:
+        _validate_extraction_inputs(parsed, document)
         api_key, model_id, secrets_list = self._resolve_credentials()
         from google.genai import types as genai_types
 
@@ -697,74 +908,423 @@ class GeminiDocumentExtractor:
             document=document,
             client_context=client_context,
         )
+        adapted_schema, _schema_decoder = adapt_response_schema_for_gemini(GeminiExtractionOutput)
         config = genai_types.GenerateContentConfig(
             system_instruction=_EXTRACTION_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
-            response_schema=GeminiExtractionOutput,
+            response_schema=adapted_schema,
             temperature=0.0,
             max_output_tokens=self._max_output_tokens,
+            http_options=build_gemini_http_options(self._timeout_seconds),
         )
 
-        last_exc: Exception | None = None
-        response: Any = None
+        doc_corr = str(getattr(document, "id", "") or "") or None
         async with self._use_client(api_key) as client:
-            for attempt in range(self._max_retries + 1):
-                try:
-                    response = await asyncio.wait_for(
-                        client.aio.models.generate_content(
-                            model=model_id,
-                            contents=contents,
-                            config=config,
-                        ),
-                        timeout=self._timeout_seconds,
-                    )
-                    break
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    last_exc = exc
-                    if attempt < self._max_retries and _is_transient_gemini_error(exc):
-                        await self._sleep_fn(self._retry_backoff_seconds * (2**attempt))
-                        continue
-                    safe_msg = redact_secrets(
-                        str(exc) or exc.__class__.__name__,
-                        secrets_list,
-                    )[:300]
-                    raise ExtractionProviderError(
-                        f"Gemini extraction failed ({safe_msg})."
-                    ) from None
-
-        if response is None:
-            safe_msg = redact_secrets(
-                str(last_exc) if last_exc else "empty response",
-                secrets_list,
-            )[:300]
-            raise ExtractionProviderError(f"Gemini extraction failed ({safe_msg}).")
+            response, _elapsed_ms = await execute_with_bounded_retries(
+                lambda _attempt: client.aio.models.generate_content(
+                    model=model_id,
+                    contents=contents,
+                    config=config,
+                ),
+                provider="gemini",
+                component="gemini_extractor",
+                model_id=model_id,
+                classify_error=classify_gemini_error,
+                build_failure=lambda _exc, cls, safe_msg: ExtractionProviderError(
+                    f"Gemini extraction failed [{cls.category}] ({safe_msg}).",
+                    retryable=cls.retryable,
+                    error_category=cls.category,
+                ),
+                timeout_seconds=self._timeout_seconds,
+                max_retries=self._max_retries,
+                retry_backoff_seconds=self._retry_backoff_seconds,
+                max_backoff_seconds=self._max_backoff_seconds,
+                max_total_duration_seconds=self._max_total_duration_seconds,
+                retry_jitter_ratio=self._retry_jitter_ratio,
+                jitter_fn=self._jitter_fn,
+                sleep_fn=self._sleep_fn,
+                correlation_id=doc_corr,
+                settings=self._settings,
+                extra_secrets=secrets_list,
+            )
 
         raw_text = (getattr(response, "text", None) or "").strip()
-        if not raw_text:
-            raise ExtractionProviderError("Gemini extraction returned an empty payload.")
-        try:
-            decoded = json.loads(raw_text)
-            validated = GeminiExtractionOutput.model_validate(decoded)
-        except ValidationError as exc:
-            safe_msg = _format_pydantic_validation_error(exc, secrets_list)
-            raise ExtractionProviderError(
-                f"Gemini extraction returned invalid structured JSON ({safe_msg})."
-            ) from None
-        except ValueError as exc:
-            safe_msg = redact_secrets(str(exc), secrets_list)[:240]
-            raise ExtractionProviderError(
-                f"Gemini extraction returned malformed JSON ({safe_msg})."
-            ) from None
+        sanitized_out = _validate_and_sanitize_extraction_json(
+            raw_text,
+            provider_label="Gemini",
+            settings=self._settings,
+            secrets_list=secrets_list,
+        )
 
         return RawExtractionProviderResult(
-            output=_sanitize_extracted_output(validated),
+            output=sanitized_out,
             llm_mode="real",
+            provider="gemini",
             model_id=model_id,
             prompt_version=self._prompt_version,
             token_usage=_extract_usage_dict(response),
         )
+
+
+class OpenAIDocumentExtractor:
+    """Live OpenAI Responses API structured/vision document extractor."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        client_factory: Callable[[str], Any] | None = None,
+        timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
+        max_retries: int = DEFAULT_GEMINI_MAX_RETRIES,
+        retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
+        max_backoff_seconds: float = DEFAULT_GEMINI_MAX_BACKOFF_SECONDS,
+        max_total_duration_seconds: float = DEFAULT_GEMINI_MAX_TOTAL_SECONDS,
+        retry_jitter_ratio: float = DEFAULT_GEMINI_RETRY_JITTER_RATIO,
+        jitter_fn: Callable[[float, float], float] | None = None,
+        max_output_tokens: int = DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
+        sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        prompt_version: str = PROMPT_VERSION,
+    ) -> None:
+        self._settings = settings
+        self._client_factory = client_factory
+        self._timeout_seconds = timeout_seconds
+        self._max_retries = max_retries
+        self._retry_backoff_seconds = retry_backoff_seconds
+        self._max_backoff_seconds = max_backoff_seconds
+        self._max_total_duration_seconds = max_total_duration_seconds
+        self._retry_jitter_ratio = retry_jitter_ratio
+        self._jitter_fn = jitter_fn
+        self._max_output_tokens = max_output_tokens
+        self._sleep_fn = sleep_fn
+        self._prompt_version = prompt_version
+        self._owned_client: Any = None
+
+    async def __aenter__(self) -> OpenAIDocumentExtractor:
+        if self._owned_client is None:
+            api_key, _model_id, _secrets = self._resolve_credentials()
+            self._owned_client = self._build_client(api_key)
+        return self
+
+    async def __aexit__(self, *_exc_info: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._owned_client is not None:
+            client = self._owned_client
+            self._owned_client = None
+            await _close_openai_client(client)
+
+    def _build_client(self, api_key: str) -> Any:
+        return build_openai_client(
+            api_key,
+            timeout_seconds=self._timeout_seconds,
+            client_factory=self._client_factory,
+        )
+
+    @asynccontextmanager
+    async def _use_client(self, api_key: str) -> AsyncIterator[Any]:
+        if self._owned_client is not None:
+            yield self._owned_client
+            return
+        client = self._build_client(api_key)
+        try:
+            yield client
+        finally:
+            with suppress(Exception):
+                await asyncio.shield(_close_openai_client(client))
+
+    def _resolve_credentials(self) -> tuple[str, str, list[str]]:
+        cfg = self._settings or get_settings()
+        api_key = cfg.OPENAI_API_KEY.get_secret_value().strip() if cfg.OPENAI_API_KEY else ""
+        model_id = cfg.OPENAI_MODEL.strip()
+        if not api_key or not model_id:
+            raise ExtractionConfigurationError(
+                "OpenAI extraction requires both OPENAI_API_KEY and OPENAI_MODEL."
+            )
+        collected = collect_redaction_secrets(cfg)
+        if api_key not in collected:
+            collected.append(api_key)
+        return api_key, model_id, collected
+
+    async def extract(
+        self,
+        parsed: ParsedDocument,
+        *,
+        document: DocumentOut,
+        client_context: Client | None = None,
+    ) -> RawExtractionProviderResult:
+        _validate_extraction_inputs(parsed, document)
+        api_key, model_id, secrets_list = self._resolve_credentials()
+        strict_schema, _decoder = adapt_response_schema_for_openai(GeminiExtractionOutput)
+        input_items = _build_openai_extraction_input(
+            parsed,
+            document=document,
+            client_context=client_context,
+        )
+        request_kwargs: dict[str, Any] = {
+            "model": model_id,
+            "instructions": _EXTRACTION_SYSTEM_INSTRUCTION,
+            "input": input_items,
+            "max_output_tokens": self._max_output_tokens,
+            "store": False,
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": GeminiExtractionOutput.__name__,
+                    "strict": True,
+                    "schema": strict_schema,
+                }
+            },
+        }
+        if model_supports_temperature(model_id):
+            request_kwargs["temperature"] = 0.0
+
+        doc_corr = str(getattr(document, "id", "") or "") or None
+        async with self._use_client(api_key) as client:
+            response, _elapsed_ms = await execute_with_bounded_retries(
+                lambda _attempt: client.responses.create(**request_kwargs),
+                provider="openai",
+                component="openai_extractor",
+                model_id=model_id,
+                classify_error=classify_openai_error,
+                build_failure=lambda _exc, cls, safe_msg: ExtractionProviderError(
+                    f"OpenAI extraction failed [{cls.category}] ({safe_msg}).",
+                    retryable=cls.retryable,
+                    error_category=cls.category,
+                ),
+                timeout_seconds=self._timeout_seconds,
+                max_retries=self._max_retries,
+                retry_backoff_seconds=self._retry_backoff_seconds,
+                max_backoff_seconds=self._max_backoff_seconds,
+                max_total_duration_seconds=self._max_total_duration_seconds,
+                retry_jitter_ratio=self._retry_jitter_ratio,
+                jitter_fn=self._jitter_fn,
+                sleep_fn=self._sleep_fn,
+                correlation_id=doc_corr,
+                settings=self._settings,
+                extra_secrets=secrets_list,
+            )
+
+        try:
+            raw_text, _calls = parse_openai_response(
+                response,
+                settings=self._settings,
+                secrets_list=secrets_list,
+            )
+        except LLMInvocationError as exc:
+            raise ExtractionProviderError(
+                sanitize_text(str(exc), settings=self._settings, extra_secrets=secrets_list),
+                retryable=exc.retryable,
+                error_category=exc.error_category,
+            ) from None
+
+        sanitized_out = _validate_and_sanitize_extraction_json(
+            (raw_text or "").strip(),
+            provider_label="OpenAI",
+            settings=self._settings,
+            secrets_list=secrets_list,
+        )
+
+        return RawExtractionProviderResult(
+            output=sanitized_out,
+            llm_mode="real",
+            provider="openai",
+            model_id=model_id,
+            prompt_version=self._prompt_version,
+            token_usage=extract_openai_usage_dict(response),
+        )
+
+
+class OpenRouterDocumentExtractor:
+    """Isolated OpenRouter Chat Completions structured/vision document extractor."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        client_factory: Callable[[str], Any] | None = None,
+        timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
+        max_retries: int = DEFAULT_GEMINI_MAX_RETRIES,
+        retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
+        max_backoff_seconds: float = DEFAULT_GEMINI_MAX_BACKOFF_SECONDS,
+        max_total_duration_seconds: float = DEFAULT_GEMINI_MAX_TOTAL_SECONDS,
+        retry_jitter_ratio: float = DEFAULT_GEMINI_RETRY_JITTER_RATIO,
+        jitter_fn: Callable[[float, float], float] | None = None,
+        max_output_tokens: int = DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
+        sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        prompt_version: str = PROMPT_VERSION,
+        disallow_random_router: bool = True,
+    ) -> None:
+        self._settings = settings
+        self._client_factory = client_factory
+        self._timeout_seconds = timeout_seconds
+        self._max_retries = max_retries
+        self._retry_backoff_seconds = retry_backoff_seconds
+        self._max_backoff_seconds = max_backoff_seconds
+        self._max_total_duration_seconds = max_total_duration_seconds
+        self._retry_jitter_ratio = retry_jitter_ratio
+        self._jitter_fn = jitter_fn
+        self._max_output_tokens = max_output_tokens
+        self._sleep_fn = sleep_fn
+        self._prompt_version = prompt_version
+        self._disallow_random_router = disallow_random_router
+        self._owned_client: Any = None
+
+    async def __aenter__(self) -> OpenRouterDocumentExtractor:
+        if self._owned_client is None:
+            api_key, _model_id, base_url, headers, _secrets = self._resolve_credentials()
+            self._owned_client = self._build_client(api_key, base_url=base_url, headers=headers)
+        return self
+
+    async def __aexit__(self, *_exc_info: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._owned_client is not None:
+            client = self._owned_client
+            self._owned_client = None
+            await _close_openai_client(client)
+
+    def _build_client(self, api_key: str, *, base_url: str, headers: dict[str, str]) -> Any:
+        return build_openrouter_client(
+            api_key,
+            base_url=base_url,
+            timeout_seconds=self._timeout_seconds,
+            default_headers=headers,
+            client_factory=self._client_factory,
+        )
+
+    @asynccontextmanager
+    async def _use_client(
+        self, api_key: str, base_url: str, headers: dict[str, str]
+    ) -> AsyncIterator[Any]:
+        if self._owned_client is not None:
+            yield self._owned_client
+            return
+        client = self._build_client(api_key, base_url=base_url, headers=headers)
+        try:
+            yield client
+        finally:
+            with suppress(Exception):
+                await asyncio.shield(_close_openai_client(client))
+
+    def _resolve_credentials(self) -> tuple[str, str, str, dict[str, str], list[str]]:
+        cfg = self._settings or get_settings()
+        api_key = (
+            cfg.OPENROUTER_API_KEY.get_secret_value().strip() if cfg.OPENROUTER_API_KEY else ""
+        )
+        raw_model = cfg.OPENROUTER_MODEL.strip()
+        base_url = cfg.OPENROUTER_BASE_URL.strip() or DEFAULT_OPENROUTER_BASE_URL
+        if not api_key or not raw_model:
+            raise ExtractionConfigurationError(
+                "OpenRouter extraction requires both OPENROUTER_API_KEY and OPENROUTER_MODEL."
+            )
+        if not base_url.startswith(("https://", "http://")):
+            raise ExtractionConfigurationError(
+                "OPENROUTER_BASE_URL must start with https:// or http://."
+            )
+        try:
+            model_id = validate_openrouter_explicit_model(
+                raw_model, disallow_random_router=self._disallow_random_router
+            )
+        except Exception as exc:
+            raise ExtractionConfigurationError(str(exc)) from None
+        collected = collect_redaction_secrets(cfg)
+        if api_key not in collected:
+            collected.append(api_key)
+        return api_key, model_id, base_url, _build_openrouter_headers(cfg), collected
+
+    async def extract(
+        self,
+        parsed: ParsedDocument,
+        *,
+        document: DocumentOut,
+        client_context: Client | None = None,
+    ) -> RawExtractionProviderResult:
+        _validate_extraction_inputs(parsed, document)
+        api_key, model_id, base_url, headers, secrets_list = self._resolve_credentials()
+        strict_schema, _decoder = adapt_response_schema_for_openrouter(GeminiExtractionOutput)
+        messages = _build_openrouter_extraction_messages(
+            parsed,
+            document=document,
+            client_context=client_context,
+        )
+        request_kwargs: dict[str, Any] = {
+            "model": model_id,
+            "messages": messages,
+            "temperature": 0.0,
+            "max_tokens": self._max_output_tokens,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": GeminiExtractionOutput.__name__,
+                    "strict": True,
+                    "schema": strict_schema,
+                },
+            },
+        }
+
+        doc_corr = str(getattr(document, "id", "") or "") or None
+        async with self._use_client(api_key, base_url, headers) as client:
+            response, _elapsed_ms = await execute_with_bounded_retries(
+                lambda _attempt: client.chat.completions.create(**request_kwargs),
+                provider="openrouter",
+                component="openrouter_extractor",
+                model_id=model_id,
+                classify_error=classify_openrouter_error,
+                build_failure=lambda _exc, cls, safe_msg: ExtractionProviderError(
+                    f"OpenRouter extraction failed [{cls.category}] ({safe_msg}).",
+                    retryable=cls.retryable,
+                    error_category=cls.category,
+                ),
+                timeout_seconds=self._timeout_seconds,
+                max_retries=self._max_retries,
+                retry_backoff_seconds=self._retry_backoff_seconds,
+                max_backoff_seconds=self._max_backoff_seconds,
+                max_total_duration_seconds=self._max_total_duration_seconds,
+                retry_jitter_ratio=self._retry_jitter_ratio,
+                jitter_fn=self._jitter_fn,
+                sleep_fn=self._sleep_fn,
+                correlation_id=doc_corr,
+                settings=self._settings,
+                extra_secrets=secrets_list,
+            )
+
+        try:
+            raw_text, _calls = parse_openrouter_chat_response(
+                response,
+                settings=self._settings,
+                secrets_list=secrets_list,
+            )
+        except LLMInvocationError as exc:
+            raise ExtractionProviderError(
+                sanitize_text(str(exc), settings=self._settings, extra_secrets=secrets_list),
+                retryable=exc.retryable,
+                error_category=exc.error_category,
+            ) from None
+
+        sanitized_out = _validate_and_sanitize_extraction_json(
+            (raw_text or "").strip(),
+            provider_label="OpenRouter",
+            settings=self._settings,
+            secrets_list=secrets_list,
+            strip_fences=True,
+        )
+        resolved_model = str(getattr(response, "model", None) or "").strip() or model_id
+
+        return RawExtractionProviderResult(
+            output=sanitized_out,
+            llm_mode="real",
+            provider="openrouter",
+            model_id=resolved_model,
+            prompt_version=self._prompt_version,
+            token_usage=extract_openrouter_usage_dict(response),
+        )
+
+
+def _safe_str_attr(cfg: Any, attr: str) -> str | None:
+    raw = getattr(cfg, attr, None)
+    return raw.strip() or None if isinstance(raw, str) else None
 
 
 def resolve_document_extractor(
@@ -772,22 +1332,44 @@ def resolve_document_extractor(
     *,
     extractor: DocumentExtractor | None = None,
 ) -> tuple[DocumentExtractor, str, str | None, str]:
-    """Select the configured extraction provider strictly honoring LLM_MODE."""
-    if extractor is not None:
-        cfg = settings or get_settings()
-        return extractor, cfg.LLM_MODE, cfg.GEMINI_MODEL.strip() or None, PROMPT_VERSION
-
+    """Select the configured extraction provider strictly honoring LLM_MODE and LLM_PROVIDER."""
     cfg = settings or get_settings()
-    if cfg.LLM_MODE == "fake":
+    try:
+        provider = resolve_llm_provider(cfg)
+    except LLMConfigurationError as exc:
+        raise ExtractionConfigurationError(str(exc)) from None
+
+    persisted_mode = resolve_persisted_llm_mode(cfg)
+    active_model = resolve_active_model_id(cfg)
+    if extractor is not None:
+        return extractor, persisted_mode, active_model, PROMPT_VERSION
+
+    if provider == "fake":
         return (
             FakeDocumentExtractor(prompt_version=PROMPT_VERSION),
             "fake",
             "fake-bookkeeping-extractor",
             PROMPT_VERSION,
         )
-    return (
-        GeminiDocumentExtractor(cfg, prompt_version=PROMPT_VERSION),
-        "real",
-        cfg.GEMINI_MODEL.strip() or None,
-        PROMPT_VERSION,
-    )
+    if provider == "openai":
+        return (
+            OpenAIDocumentExtractor(cfg, prompt_version=PROMPT_VERSION),
+            "real",
+            _safe_str_attr(cfg, "OPENAI_MODEL"),
+            PROMPT_VERSION,
+        )
+    if provider == "openrouter":
+        return (
+            OpenRouterDocumentExtractor(cfg, prompt_version=PROMPT_VERSION),
+            "real",
+            _safe_str_attr(cfg, "OPENROUTER_MODEL"),
+            PROMPT_VERSION,
+        )
+    if provider == "gemini":
+        return (
+            GeminiDocumentExtractor(cfg, prompt_version=PROMPT_VERSION),
+            "real",
+            _safe_str_attr(cfg, "GEMINI_MODEL"),
+            PROMPT_VERSION,
+        )
+    raise ExtractionConfigurationError(f"Unsupported LLM provider '{provider}'.")
