@@ -392,6 +392,8 @@ def test_deployment_and_backup_artifacts_present_and_hardened() -> None:
 
     assert "USER relay" in backend_df
     assert "/api/v1/health/live" in backend_df
+    assert "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}" in backend_df
+    assert "os.environ.get('PORT') or '8000'" in backend_df
     assert "nginx-unprivileged" in frontend_df
     assert "proxy_buffering off;" in nginx_conf
     assert "client_max_body_size 12m;" in nginx_conf
