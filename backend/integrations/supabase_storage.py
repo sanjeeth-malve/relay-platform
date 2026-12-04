@@ -130,19 +130,99 @@ def _encode_object_path(clean_path: str) -> str:
     return "/".join(quote(segment, safe="") for segment in clean_path.split("/"))
 
 
-def _validate_base_url(raw_url: str) -> tuple[str, str, str]:
-    cleaned = raw_url.strip().rstrip("/")
-    parsed = urlsplit(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+def _extract_secret_key(settings: Settings) -> str:
+    """Safely extract and trim SUPABASE_SECRET_KEY from Settings."""
+    raw_secret = getattr(settings, "SUPABASE_SECRET_KEY", None)
+    if raw_secret is None:
+        return ""
+    if hasattr(raw_secret, "get_secret_value"):
+        return str(raw_secret.get_secret_value()).strip()
+    return str(raw_secret).strip()
+
+
+def _validate_base_url(
+    raw_url: str,
+    *,
+    require_https: bool = False,
+) -> tuple[str, str, str]:
+    cleaned = raw_url.strip().rstrip("/") if isinstance(raw_url, str) else ""
+    try:
+        parsed = urlsplit(cleaned)
+        _ = parsed.port
+    except ValueError:
+        raise StorageConfigurationError("SUPABASE_URL is not a valid URL.") from None
+
+    scheme = parsed.scheme.lower()
+    if require_https:
+        if scheme == "http":
+            raise StorageConfigurationError("SUPABASE_URL must use https:// when AUTH_MODE=prod.")
+        if (
+            scheme != "https"
+            or not parsed.netloc
+            or not parsed.hostname
+            or any(ch.isspace() for ch in parsed.netloc)
+        ):
+            raise StorageConfigurationError(
+                "SUPABASE_URL must be configured as an https:// URL when AUTH_MODE=prod."
+            )
+    elif (
+        scheme not in ("http", "https")
+        or not parsed.netloc
+        or not parsed.hostname
+        or any(ch.isspace() for ch in parsed.netloc)
+    ):
         raise StorageConfigurationError(
             "SUPABASE_URL must be configured as an http(s) URL before using Storage."
         )
+
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise StorageConfigurationError(
             "SUPABASE_URL must not contain credentials, query parameters, or fragments."
         )
-    normalized = f"{parsed.scheme}://{parsed.netloc}{parsed.path}".rstrip("/")
-    return normalized, parsed.scheme, parsed.netloc
+    normalized = f"{scheme}://{parsed.netloc}{parsed.path}".rstrip("/")
+    return normalized, scheme, parsed.netloc
+
+
+def validate_production_storage_config(settings: Settings | None = None) -> list[str]:
+    """Validate required Supabase Storage settings for AUTH_MODE=prod without network I/O."""
+    cfg = settings or get_settings()
+    if getattr(cfg, "AUTH_MODE", "dev") != "prod":
+        return []
+
+    issues: list[str] = []
+    secrets = collect_redaction_secrets(cfg) if hasattr(cfg, "secret_values") else []
+    secret = _extract_secret_key(cfg)
+    if secret and secret not in secrets:
+        secrets.append(secret)
+
+    try:
+        _validate_base_url(getattr(cfg, "SUPABASE_URL", ""), require_https=True)
+    except StorageConfigurationError as exc:
+        issues.append(redact_secrets(exc.message, secrets))
+
+    if not secret:
+        issues.append("SUPABASE_SECRET_KEY must be configured when AUTH_MODE=prod.")
+
+    try:
+        validate_bucket_name(getattr(cfg, "STORAGE_BUCKET", ""))
+    except StorageConfigurationError as exc:
+        issues.append(redact_secrets(exc.message, secrets))
+
+    return issues
+
+
+def is_storage_configured(settings: Settings | None = None) -> bool:
+    """Return True when Supabase Storage settings satisfy current runtime requirements."""
+    cfg = settings or get_settings()
+    try:
+        require_https = getattr(cfg, "AUTH_MODE", "dev") == "prod"
+        _validate_base_url(getattr(cfg, "SUPABASE_URL", ""), require_https=require_https)
+        if not _extract_secret_key(cfg):
+            return False
+        validate_bucket_name(getattr(cfg, "STORAGE_BUCKET", ""))
+    except StorageConfigurationError:
+        return False
+    return True
 
 
 class SupabaseStorageClient:
@@ -185,18 +265,18 @@ class SupabaseStorageClient:
 
     def _resolve_config(self) -> tuple[str, str, str, str, str, list[str]]:
         cfg = self._settings or get_settings()
-        base_url, scheme, netloc = _validate_base_url(cfg.SUPABASE_URL)
-        secret = (
-            cfg.SUPABASE_SECRET_KEY.get_secret_value().strip()
-            if cfg.SUPABASE_SECRET_KEY is not None
-            else ""
+        require_https = getattr(cfg, "AUTH_MODE", "dev") == "prod"
+        base_url, scheme, netloc = _validate_base_url(
+            getattr(cfg, "SUPABASE_URL", ""),
+            require_https=require_https,
         )
+        secret = _extract_secret_key(cfg)
         if not secret:
             raise StorageConfigurationError(
                 "SUPABASE_SECRET_KEY must be configured before using Storage."
             )
-        bucket = validate_bucket_name(cfg.STORAGE_BUCKET)
-        secrets = collect_redaction_secrets(cfg)
+        bucket = validate_bucket_name(getattr(cfg, "STORAGE_BUCKET", ""))
+        secrets = collect_redaction_secrets(cfg) if hasattr(cfg, "secret_values") else []
         if secret not in secrets:
             secrets.append(secret)
         return base_url, scheme, netloc, secret, bucket, secrets

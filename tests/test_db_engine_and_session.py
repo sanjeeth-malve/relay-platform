@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 import backend.db.connection as conn_module
@@ -27,6 +28,7 @@ from backend.db import (
     normalize_asyncpg_url,
     resolve_database_url,
 )
+from backend.db.connection import validate_production_database_config
 from backend.main import create_app
 
 
@@ -294,3 +296,141 @@ def test_no_database_connection_or_engine_created_on_module_import() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"stderr={proc.stderr!r}\nstdout={proc.stdout!r}"
+
+
+@pytest.mark.parametrize(
+    "bad_query",
+    [
+        "",
+        "?sslmode=disable",
+        "?sslmode=allow",
+        "?sslmode=prefer",
+        "?sslmode=invalidmode",
+    ],
+)
+def test_remote_prod_rejects_missing_or_insecure_sslmode_without_leaking_secret(
+    bad_query: str,
+) -> None:
+    secret_pw = "SuperSecretRemotePgPw42!"
+    dsn = (
+        f"postgresql://postgres:{secret_pw}@db.supabase-remote.example.com:6543/postgres{bad_query}"
+    )
+    cfg = Settings(
+        AUTH_MODE="prod",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_sanjeet",
+        DATABASE_URL=dsn,
+        _env_file=None,
+    )
+    issues = validate_production_database_config(cfg)
+    assert len(issues) == 1
+    assert "sslmode=" in issues[0]
+    assert secret_pw not in issues[0]
+    assert dsn not in issues[0]
+
+    with pytest.raises(DatabaseConfigurationError) as exc_info:
+        create_db_engine(cfg)
+    assert secret_pw not in str(exc_info.value)
+    assert "sslmode=" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("good_ssl", ["require", "verify-ca", "verify-full"])
+async def test_remote_prod_accepts_strong_ssl_and_blocks_connect_args_downgrade(
+    good_ssl: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def _spy_engine(url: Any, **kwargs: Any) -> str:
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return "fake-prod-engine"
+
+    monkeypatch.setattr(conn_module, "create_async_engine", _spy_engine)
+
+    cfg_port_6543 = Settings(
+        AUTH_MODE="prod",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_sanjeet",
+        DATABASE_URL=f"postgresql://u:pw@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode={good_ssl}",
+        _env_file=None,
+    )
+    assert validate_production_database_config(cfg_port_6543) == []
+    assert create_db_engine(cfg_port_6543) == "fake-prod-engine"
+    assert captured["kwargs"]["connect_args"]["ssl"] == good_ssl
+    assert captured["kwargs"]["connect_args"]["statement_cache_size"] == 0
+
+    cfg_query_pgb = Settings(
+        AUTH_MODE="prod",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_sanjeet",
+        DATABASE_URL=f"postgresql://u:pw@db.remote.example.com:5432/postgres?pgbouncer=true&sslmode={good_ssl}",
+        _env_file=None,
+    )
+    assert validate_production_database_config(cfg_query_pgb) == []
+    assert create_db_engine(cfg_query_pgb) == "fake-prod-engine"
+    assert captured["kwargs"]["connect_args"]["ssl"] == good_ssl
+    assert captured["kwargs"]["connect_args"]["statement_cache_size"] == 0
+
+    for downgrade in (False, None, "prefer", "allow", "disable"):
+        with pytest.raises(DatabaseConfigurationError):
+            create_db_engine(cfg_port_6543, connect_args={"ssl": downgrade})
+
+
+@pytest.mark.parametrize(
+    "local_host",
+    ["localhost", "127.0.0.1", "[::1]", "postgres", "db"],
+)
+async def test_local_hosts_remain_compatible_without_sslmode(local_host: str) -> None:
+    cfg = Settings(
+        AUTH_MODE="prod",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_sanjeet",
+        DATABASE_URL=f"postgresql://postgres:localpw@{local_host}:5432/postgres",
+        _env_file=None,
+    )
+    assert validate_production_database_config(cfg) == []
+    engine = create_db_engine(cfg)
+    try:
+        assert isinstance(engine, AsyncEngine)
+    finally:
+        await dispose_db_engine(engine)
+
+
+async def test_custom_pool_size_and_max_overflow_configuration_and_validation() -> None:
+    cfg = Settings(
+        AUTH_MODE="dev",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_sanjeet",
+        DATABASE_URL="postgresql://postgres:localpw@localhost:5432/postgres",
+        DB_POOL_SIZE=3,
+        DB_MAX_OVERFLOW=2,
+        _env_file=None,
+    )
+    engine = create_db_engine(cfg)
+    try:
+        assert engine.pool.size() == 3  # type: ignore[attr-defined]
+        assert engine.pool._max_overflow == 2  # type: ignore[attr-defined]
+    finally:
+        await dispose_db_engine(engine)
+
+    with pytest.raises(ValidationError):
+        Settings(DB_POOL_SIZE=0, _env_file=None)
+    with pytest.raises(ValidationError):
+        Settings(DB_POOL_SIZE=-1, _env_file=None)
+    with pytest.raises(ValidationError):
+        Settings(DB_MAX_OVERFLOW=-1, _env_file=None)
+
+    bad_constructed = Settings.model_construct(
+        AUTH_MODE="prod",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_sanjeet",
+        DATABASE_URL=cfg.DATABASE_URL,
+        DB_POOL_SIZE=0,
+        DB_MAX_OVERFLOW=-2,
+    )
+    issues = validate_production_database_config(bad_constructed)
+    assert any("DB_POOL_SIZE" in msg for msg in issues)
+    assert any("DB_MAX_OVERFLOW" in msg for msg in issues)
+    with pytest.raises(DatabaseConfigurationError, match="DB_POOL_SIZE"):
+        create_db_engine(bad_constructed)

@@ -9,7 +9,13 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from backend.core.config import Settings, get_settings, validate_db_schema
+from backend.core.config import (
+    DEFAULT_DB_MAX_OVERFLOW,
+    DEFAULT_DB_POOL_SIZE,
+    Settings,
+    get_settings,
+    validate_db_schema,
+)
 from backend.core.errors import ServiceUnavailableError
 from backend.core.logging import redact_secrets
 
@@ -20,6 +26,8 @@ _ALLOWED_POSTGRES_DRIVERS: frozenset[str] = frozenset(
         "postgresql+asyncpg",
     }
 )
+_LOCAL_DB_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "postgres", "db"})
+_REQUIRED_PROD_SSL_MODES: frozenset[str] = frozenset({"require", "verify-ca", "verify-full"})
 
 
 class DatabaseConfigurationError(ServiceUnavailableError):
@@ -56,8 +64,50 @@ def engine_connect_args(settings: Settings | None = None) -> dict[str, Any]:
     return {"server_settings": {"search_path": schema}}
 
 
-def _parse_asyncpg_url(raw_url: str) -> tuple[URL, str | None]:
-    """Parse and validate a PostgreSQL DSN, extracting any sslmode query parameter."""
+DEFAULT_DB_POOL_RECYCLE_SECONDS = 1800
+DEFAULT_DB_POOL_TIMEOUT_SECONDS = 30
+
+
+def is_local_db_host(host: str | None) -> bool:
+    """Return True only for explicit local/Docker-internal database hostnames."""
+    cleaned = (host or "").strip().strip("[]").lower()
+    return cleaned in _LOCAL_DB_HOSTS
+
+
+def _validate_remote_prod_sslmode(
+    host: str | None,
+    sslmode: str | None,
+    *,
+    auth_mode: str,
+) -> str | None:
+    """Enforce verified SSL mode on remote Postgres hosts in AUTH_MODE=prod."""
+    normalized = sslmode.strip().lower() if isinstance(sslmode, str) and sslmode.strip() else None
+    if auth_mode == "prod" and not is_local_db_host(host):
+        if normalized is None:
+            raise DatabaseConfigurationError(
+                "Production DATABASE_URL for remote hosts must explicitly specify "
+                "sslmode=require, verify-ca, or verify-full."
+            )
+        if normalized not in _REQUIRED_PROD_SSL_MODES:
+            raise DatabaseConfigurationError(
+                "Production DATABASE_URL for remote hosts must use "
+                f"sslmode=require, verify-ca, or verify-full (sslmode={normalized} is forbidden)."
+            )
+    return normalized
+
+
+def _is_pgbouncer_pooler(parsed_url: URL, raw_query: dict[str, Any]) -> bool:
+    """Detect Supabase transaction pooler (port 6543 or pgbouncer=true query param)."""
+    if parsed_url.port == 6543:
+        return True
+    pgb_flag = raw_query.get("pgbouncer")
+    if isinstance(pgb_flag, (list, tuple)):
+        pgb_flag = pgb_flag[0] if pgb_flag else None
+    return str(pgb_flag or "").strip().lower() in ("1", "true", "yes")
+
+
+def _parse_asyncpg_url(raw_url: str) -> tuple[URL, str | None, bool]:
+    """Parse and validate a PostgreSQL DSN, extracting any sslmode/pgbouncer params."""
     cleaned = raw_url.strip()
     if not cleaned:
         raise DatabaseConfigurationError(
@@ -82,16 +132,18 @@ def _parse_asyncpg_url(raw_url: str) -> tuple[URL, str | None]:
         raise DatabaseConfigurationError("DATABASE_URL must specify a PostgreSQL host.")
 
     query = dict(parsed.query)
+    is_pgbouncer = _is_pgbouncer_pooler(parsed, query)
+    query.pop("pgbouncer", None)
     raw_sslmode = query.pop("sslmode", None)
     sslmode = raw_sslmode[0] if isinstance(raw_sslmode, (list, tuple)) else raw_sslmode
 
     normalized = parsed.set(drivername="postgresql+asyncpg", query=query)
-    return normalized, sslmode
+    return normalized, sslmode, is_pgbouncer
 
 
 def normalize_asyncpg_url(database_url: str) -> str:
     """Validate and normalize a PostgreSQL connection URL to use the asyncpg driver."""
-    parsed, _ = _parse_asyncpg_url(database_url)
+    parsed, _, _ = _parse_asyncpg_url(database_url)
     return parsed.render_as_string(hide_password=False)
 
 
@@ -103,17 +155,54 @@ def resolve_database_url(settings: Settings | None = None) -> str:
         raise DatabaseConfigurationError(
             "DATABASE_URL is not configured. Set DATABASE_URL in the environment or .env."
         )
-    parsed, _ = _parse_asyncpg_url(raw_url)
+    parsed, _, _ = _parse_asyncpg_url(raw_url)
     return parsed.render_as_string(hide_password=False)
+
+
+def validate_production_database_config(settings: Settings | None = None) -> list[str]:
+    """Return blocking production DB configuration issues (empty when safe)."""
+    cfg = settings or get_settings()
+    issues: list[str] = []
+    try:
+        validate_db_schema(cfg.DB_SCHEMA)
+    except ValueError as exc:
+        issues.append(str(exc))
+
+    raw_url = cfg.DATABASE_URL.get_secret_value().strip() if cfg.DATABASE_URL else ""
+    if not raw_url:
+        issues.append("DATABASE_URL is required.")
+        return issues
+
+    try:
+        parsed, sslmode, _ = _parse_asyncpg_url(raw_url)
+    except DatabaseConfigurationError as exc:
+        issues.append(exc.message)
+        return issues
+
+    try:
+        _validate_remote_prod_sslmode(parsed.host, sslmode, auth_mode=cfg.AUTH_MODE)
+    except DatabaseConfigurationError as exc:
+        issues.append(exc.message)
+
+    pool_size = getattr(cfg, "DB_POOL_SIZE", DEFAULT_DB_POOL_SIZE)
+    max_overflow = getattr(cfg, "DB_MAX_OVERFLOW", DEFAULT_DB_MAX_OVERFLOW)
+    if not isinstance(pool_size, int) or isinstance(pool_size, bool) or pool_size < 1:
+        issues.append("DB_POOL_SIZE must be an integer >= 1.")
+    if not isinstance(max_overflow, int) or isinstance(max_overflow, bool) or max_overflow < 0:
+        issues.append("DB_MAX_OVERFLOW must be an integer >= 0.")
+
+    return issues
 
 
 def _merge_connect_args(
     cfg: Settings,
     *,
+    host: str | None,
     sslmode: str | None,
+    is_pgbouncer: bool = False,
     extra_connect_args: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Merge engine_connect_args(cfg) with optional caller/SSL settings safely."""
+    """Merge engine_connect_args(cfg) with optional caller/SSL/pooler settings safely."""
     base_args = engine_connect_args(cfg)
     merged: dict[str, Any] = dict(extra_connect_args or {})
 
@@ -129,9 +218,27 @@ def _merge_connect_args(
 
     merged["server_settings"] = combined_server_settings
 
-    # asyncpg expects `ssl` rather than libpq `sslmode`.
-    if sslmode is not None and "ssl" not in merged:
-        merged["ssl"] = sslmode
+    # Disable asyncpg prepared-statement cache for PgBouncer / Supabase transaction pooler (6543).
+    if is_pgbouncer:
+        merged.setdefault("statement_cache_size", 0)
+
+    enforced_ssl = _validate_remote_prod_sslmode(host, sslmode, auth_mode=cfg.AUTH_MODE)
+    if "ssl" in merged:
+        caller_ssl = merged["ssl"]
+        if cfg.AUTH_MODE == "prod" and not is_local_db_host(host):
+            if caller_ssl is False or caller_ssl is None:
+                raise DatabaseConfigurationError(
+                    "Production remote PostgreSQL connections cannot disable TLS via connect_args."
+                )
+            if (
+                isinstance(caller_ssl, str)
+                and caller_ssl.strip().lower() not in _REQUIRED_PROD_SSL_MODES
+            ):
+                raise DatabaseConfigurationError(
+                    "Production remote PostgreSQL connect_args['ssl'] cannot downgrade TLS."
+                )
+    elif enforced_ssl is not None:
+        merged["ssl"] = enforced_ssl
 
     return merged
 
@@ -151,16 +258,29 @@ def create_db_engine(
         )
 
     secrets = collect_redaction_secrets(cfg)
-    parsed_url, sslmode = _parse_asyncpg_url(raw_url)
+    parsed_url, sslmode, is_pgbouncer = _parse_asyncpg_url(raw_url)
     extra_connect_args = engine_kwargs.pop("connect_args", None)
     connect_args = _merge_connect_args(
         cfg,
+        host=parsed_url.host,
         sslmode=sslmode,
+        is_pgbouncer=is_pgbouncer,
         extra_connect_args=extra_connect_args if isinstance(extra_connect_args, dict) else None,
     )
 
+    pool_size = getattr(cfg, "DB_POOL_SIZE", DEFAULT_DB_POOL_SIZE)
+    max_overflow = getattr(cfg, "DB_MAX_OVERFLOW", DEFAULT_DB_MAX_OVERFLOW)
+    if not isinstance(pool_size, int) or isinstance(pool_size, bool) or pool_size < 1:
+        raise DatabaseConfigurationError("DB_POOL_SIZE must be an integer >= 1.")
+    if not isinstance(max_overflow, int) or isinstance(max_overflow, bool) or max_overflow < 0:
+        raise DatabaseConfigurationError("DB_MAX_OVERFLOW must be an integer >= 0.")
+
     # Never enable SQL echo by default so literals/parameters are not leaked to stdout.
     engine_kwargs.setdefault("echo", False)
+    engine_kwargs.setdefault("pool_size", pool_size)
+    engine_kwargs.setdefault("max_overflow", max_overflow)
+    engine_kwargs.setdefault("pool_recycle", DEFAULT_DB_POOL_RECYCLE_SECONDS)
+    engine_kwargs.setdefault("pool_timeout", DEFAULT_DB_POOL_TIMEOUT_SECONDS)
 
     try:
         return create_async_engine(

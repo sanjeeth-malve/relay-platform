@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
 import os
 import socket
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -12,17 +15,21 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy.exc import OperationalError
+from asyncpg import PostgresError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from backend.core.config import Settings, get_settings
-from backend.core.errors import BadGatewayError, ForbiddenError
+from backend.core.errors import BadGatewayError
 from backend.core.events import sanitize_text
+from backend.core.logging import redact_secrets
+from backend.db.connection import collect_redaction_secrets
 from backend.db.runtime.reviews import expire_overdue_reviews
 from backend.db.runtime.tables import utcnow
 from backend.db.runtime.tasks import (
     StaleTaskLeaseError,
     claim_next_task,
     heartbeat_task_lease,
+    reconcile_expired_task_leases,
     record_task_event,
     update_task_progress,
 )
@@ -30,17 +37,57 @@ from backend.db.runtime.tools import record_runtime_audit_event
 from backend.schemas.shared.enums import EventType, TaskStatus, TaskType
 from backend.workflows.execute_task import execute_task
 
+logger = logging.getLogger(__name__)
+
+DEFAULT_WORKER_POLL_INTERVAL_SECONDS = 3.0
+DEFAULT_WORKER_MAINTENANCE_INTERVAL_SECONDS = 30.0
+_MAX_POLL_INTERVAL_SECONDS = 3600.0
+_MAX_MAINTENANCE_INTERVAL_SECONDS = 86400.0
+
+
+def _validate_interval(value: float, *, name: str, max_seconds: float | None = None) -> float:
+    """Validate that an interval is a finite positive number within sensible bounds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a positive number of seconds.")
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0:
+        raise ValueError(f"{name} must be greater than 0 seconds.")
+    if max_seconds is not None and numeric > max_seconds:
+        raise ValueError(f"{name} must not exceed {max_seconds:g} seconds.")
+    return numeric
+
 
 @dataclass(frozen=True)
 class WorkerConfig:
     worker_id: str = field(
         default_factory=lambda: f"worker-{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:8]}"
     )
-    poll_interval_seconds: float = 0.25
+    poll_interval_seconds: float = DEFAULT_WORKER_POLL_INTERVAL_SECONDS
+    maintenance_interval_seconds: float = DEFAULT_WORKER_MAINTENANCE_INTERVAL_SECONDS
     lease_seconds: float = 120.0
     heartbeat_interval_seconds: float = 15.0
     retry_base_seconds: float = 1.0
     retry_max_seconds: float = 60.0
+
+    def __post_init__(self) -> None:
+        _validate_interval(
+            self.poll_interval_seconds,
+            name="poll_interval_seconds",
+            max_seconds=_MAX_POLL_INTERVAL_SECONDS,
+        )
+        _validate_interval(
+            self.maintenance_interval_seconds,
+            name="maintenance_interval_seconds",
+            max_seconds=_MAX_MAINTENANCE_INTERVAL_SECONDS,
+        )
+        _validate_interval(self.lease_seconds, name="lease_seconds")
+        _validate_interval(self.heartbeat_interval_seconds, name="heartbeat_interval_seconds")
+        _validate_interval(self.retry_base_seconds, name="retry_base_seconds")
+        _validate_interval(self.retry_max_seconds, name="retry_max_seconds")
+        if self.retry_max_seconds < self.retry_base_seconds:
+            raise ValueError(
+                "retry_max_seconds must be greater than or equal to retry_base_seconds."
+            )
 
 
 async def run_worker_once(
@@ -49,18 +96,19 @@ async def run_worker_once(
     config: WorkerConfig | None = None,
     settings: Settings | None = None,
     storage_client: Any = None,
+    model_client: Any = None,
+    extractor: Any = None,
     fault_injector: Callable[[str], None] | None = None,
+    run_maintenance: bool = True,
 ) -> bool:
     """Claim at most one runnable/expired-lease task and execute with lease heartbeats."""
     cfg_worker = config or WorkerConfig()
     cfg_app = settings or get_settings()
-    if cfg_app.AUTH_MODE == "prod":
-        raise ForbiddenError(
-            "Polling worker cannot execute in AUTH_MODE=prod until verified JWT auth lands."
-        )
 
-    async with session_factory() as sweep_session, sweep_session.begin():
-        await expire_overdue_reviews(sweep_session)
+    if run_maintenance:
+        async with session_factory() as sweep_session, sweep_session.begin():
+            await expire_overdue_reviews(sweep_session)
+            await reconcile_expired_task_leases(sweep_session)
 
     async with session_factory() as claim_session, claim_session.begin():
         claimed = await claim_next_task(
@@ -101,6 +149,8 @@ async def run_worker_once(
             session_factory=session_factory,
             settings=cfg_app,
             storage_client=storage_client,
+            model_client=model_client,
+            extractor=extractor,
             fault_injector=fault_injector,
         )
     )
@@ -261,6 +311,12 @@ async def run_worker_once(
     return True
 
 
+async def _wait_for_stop(stop_event: asyncio.Event, timeout: float) -> None:
+    """Sleep up to timeout seconds unless stop_event is signaled."""
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop_event.wait(), timeout=timeout)
+
+
 async def run_worker_loop(
     session_factory: Callable[[], Any],
     *,
@@ -268,16 +324,56 @@ async def run_worker_loop(
     config: WorkerConfig | None = None,
     settings: Settings | None = None,
     storage_client: Any = None,
+    model_client: Any = None,
+    extractor: Any = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Continuously poll for queued/stale-lease tasks until stop_event is set."""
     cfg_worker = config or WorkerConfig()
+    cfg_app = settings or get_settings()
+    consecutive_errors = 0
+    last_maintenance_at: float | None = None
+
     while not stop_event.is_set():
-        did_work = await run_worker_once(
-            session_factory,
-            config=cfg_worker,
-            settings=settings,
-            storage_client=storage_client,
+        iter_started_at = clock()
+        should_run_maintenance = (
+            last_maintenance_at is None
+            or (iter_started_at - last_maintenance_at) >= cfg_worker.maintenance_interval_seconds
         )
+        try:
+            did_work = await run_worker_once(
+                session_factory,
+                config=cfg_worker,
+                settings=cfg_app,
+                storage_client=storage_client,
+                model_client=model_client,
+                extractor=extractor,
+                run_maintenance=should_run_maintenance,
+            )
+            if should_run_maintenance:
+                last_maintenance_at = iter_started_at
+            consecutive_errors = 0
+        except asyncio.CancelledError:
+            raise
+        except (OperationalError, SQLAlchemyError, PostgresError, TimeoutError, OSError) as exc:
+            consecutive_errors += 1
+            safe_detail = redact_secrets(
+                f"{exc.__class__.__name__}: {exc}",
+                collect_redaction_secrets(cfg_app),
+            )[:300]
+            logger.warning(
+                "Worker polling iteration encountered transient DB/IO failure "
+                "(worker_id=%s consecutive_errors=%d): %s",
+                cfg_worker.worker_id,
+                consecutive_errors,
+                safe_detail,
+            )
+            backoff = min(
+                cfg_worker.retry_max_seconds,
+                cfg_worker.retry_base_seconds * (2 ** min(6, consecutive_errors - 1)),
+            )
+            await _wait_for_stop(stop_event, backoff)
+            continue
+
         if not did_work:
-            with suppress(TimeoutError):
-                await asyncio.wait_for(stop_event.wait(), timeout=cfg_worker.poll_interval_seconds)
+            await _wait_for_stop(stop_event, cfg_worker.poll_interval_seconds)

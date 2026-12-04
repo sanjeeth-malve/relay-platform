@@ -25,7 +25,8 @@ jobs:
       - name: Install backend package and dev tools
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
+          pip install -e ".[dev]"
+          python -m pip check
 
       - name: Run ruff lint
         run: ruff check .
@@ -36,22 +37,37 @@ jobs:
       - name: Run pytest (offline, fake LLM, dev auth)
         run: pytest -q
 
-  # Placeholder for Phase 1 frontend CI (uncomment or enable once frontend/package.json exists)
-  # frontend:
-  #   name: Frontend Typecheck & Build
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - name: Check if frontend/package.json exists
-  #       id: check_fe
-  #       run: test -f frontend/package.json && echo "exists=true" >> "$GITHUB_OUTPUT" || echo "exists=false" >> "$GITHUB_OUTPUT"
-  #     - uses: actions/setup-node@v4
-  #       if: steps.check_fe.outputs.exists == 'true'
-  #       with:
-  #         node-version: "20"
-  #     - name: Install and build frontend
-  #       if: steps.check_fe.outputs.exists == 'true'
-  #       working-directory: frontend
-  #       run: |
-  #         npm ci
-  #         npm run build
+  frontend:
+    name: Frontend Checks & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Verify generated OpenAPI types match contract
+        working-directory: frontend
+        run: npm run gen:api:check
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+      - name: Check formatting
+        working-directory: frontend
+        run: npm run format:check
+      - name: Typecheck frontend
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Run Vitest unit & workflow suite
+        working-directory: frontend
+        run: npm run test
+      - name: Run Node security & utility tests
+        working-directory: frontend
+        run: node --test tests/*.test.mjs
+      - name: Build production bundle
+        working-directory: frontend
+        run: npm run build

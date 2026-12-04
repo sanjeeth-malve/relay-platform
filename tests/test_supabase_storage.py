@@ -17,7 +17,9 @@ from backend.integrations.supabase_storage import (
     StorageUploadError,
     SupabaseStorageClient,
     build_storage_headers,
+    is_storage_configured,
     normalize_object_path,
+    validate_production_storage_config,
 )
 
 SB_SECRET = "sb_secret_test_top_secret_key_123456"
@@ -353,3 +355,89 @@ async def test_download_object_authenticated_bounds_and_redacted_errors() -> Non
         "relay_sanjeet/22222222-2222-4222-8222-222222222222/3333/inv.pdf"
     )
     assert first_req.headers["apikey"] == SB_SECRET
+
+
+def test_validate_production_storage_config_and_dev_compatibility() -> None:
+    valid_prod = Settings(
+        AUTH_MODE="prod",
+        SUPABASE_URL="https://projref.supabase.co",
+        SUPABASE_SECRET_KEY=SB_SECRET,
+        STORAGE_BUCKET="documents",
+        DATABASE_URL=DB_URL + "?sslmode=require",
+        _env_file=None,
+    )
+    assert validate_production_storage_config(valid_prod) == []
+    assert is_storage_configured(valid_prod) is True
+
+    # Dev mode stays permissive for startup validation even without Storage credentials,
+    # while local HTTP mock URLs remain supported in SupabaseStorageClient.
+    dev_missing = Settings(
+        AUTH_MODE="dev",
+        SUPABASE_URL="",
+        SUPABASE_SECRET_KEY=None,
+        STORAGE_BUCKET="documents",
+        _env_file=None,
+    )
+    assert validate_production_storage_config(dev_missing) == []
+    assert is_storage_configured(dev_missing) is False
+
+    dev_http = Settings(
+        AUTH_MODE="dev",
+        SUPABASE_URL="http://localhost:54321",
+        SUPABASE_SECRET_KEY=SB_SECRET,
+        STORAGE_BUCKET="documents",
+        _env_file=None,
+    )
+    assert validate_production_storage_config(dev_http) == []
+    assert is_storage_configured(dev_http) is True
+
+
+@pytest.mark.parametrize(
+    ("url", "secret", "bucket", "expected_fragment"),
+    [
+        ("", SB_SECRET, "documents", "https:// URL"),
+        ("   ", SB_SECRET, "documents", "https:// URL"),
+        ("http://projref.supabase.co", SB_SECRET, "documents", "must use https://"),
+        ("not-a-url", SB_SECRET, "documents", "https:// URL"),
+        ("ftp://projref.supabase.co", SB_SECRET, "documents", "https:// URL"),
+        ("https://bad host.supabase.co", SB_SECRET, "documents", "https:// URL"),
+        ("https://[::1", SB_SECRET, "documents", "not a valid URL"),
+        ("https://projref.supabase.co:badport", SB_SECRET, "documents", "not a valid URL"),
+        ("https://user:url_secret_pw@projref.supabase.co", SB_SECRET, "documents", "credentials"),
+        ("https://projref.supabase.co?token=abc", SB_SECRET, "documents", "credentials"),
+        ("https://projref.supabase.co", None, "documents", "SUPABASE_SECRET_KEY"),
+        ("https://projref.supabase.co", "", "documents", "SUPABASE_SECRET_KEY"),
+        ("https://projref.supabase.co", "   ", "documents", "SUPABASE_SECRET_KEY"),
+        ("https://projref.supabase.co", SB_SECRET, "", "STORAGE_BUCKET"),
+        ("https://projref.supabase.co", SB_SECRET, "   ", "STORAGE_BUCKET"),
+        ("https://projref.supabase.co", SB_SECRET, "../evil", "STORAGE_BUCKET"),
+        ("https://projref.supabase.co", SB_SECRET, "docs/nested", "STORAGE_BUCKET"),
+    ],
+)
+async def test_validate_production_storage_config_rejects_invalid_prod_settings_without_leaks(
+    url: str,
+    secret: str | None,
+    bucket: str,
+    expected_fragment: str,
+) -> None:
+    prod_cfg = Settings(
+        AUTH_MODE="prod",
+        SUPABASE_URL=url,
+        SUPABASE_SECRET_KEY=secret,
+        STORAGE_BUCKET=bucket,
+        DATABASE_URL=DB_URL + "?sslmode=require",
+        _env_file=None,
+    )
+    issues = validate_production_storage_config(prod_cfg)
+    assert issues
+    joined = "; ".join(issues)
+    assert expected_fragment in joined
+    assert is_storage_configured(prod_cfg) is False
+    assert SB_SECRET not in joined
+    assert "url_secret_pw" not in joined
+    assert "dbpassword_secret" not in joined
+
+    if url == "http://projref.supabase.co":
+        client = SupabaseStorageClient(prod_cfg)
+        with pytest.raises(StorageConfigurationError, match="https://"):
+            await client.upload_object("a/b.pdf", b"%PDF-1.4\n", "application/pdf")

@@ -1,0 +1,147 @@
+# Production-reference multi-service topology for RELAY (inject real values via env / secret manager).
+# Primary deployment: Oracle ARM64 VM runs `caddy` + `api` + `worker`; Cloudflare Pages serves `frontend`.
+services:
+  caddy:
+    image: caddy:2.9-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: "${API_DOMAIN:?Set verified HTTPS API domain for Caddy TLS}"
+      ACME_EMAIL: "${ACME_EMAIL:?Set operator email for Let's Encrypt ACME}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - relay_egress
+      - relay_internal
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 80 && nc -z 127.0.0.1 443"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+    environment:
+      AUTH_MODE: "${AUTH_MODE:-prod}"
+      LLM_MODE: "${LLM_MODE:-fake}"
+      DB_SCHEMA: "${DB_SCHEMA:?Set isolated production Postgres schema}"
+      DATABASE_URL: "${DATABASE_URL:?Set PostgreSQL asyncpg/postgres DSN with sslmode=require}"
+      DB_POOL_SIZE: "${DB_POOL_SIZE:-3}"
+      DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-2}"
+      SUPABASE_URL: "${SUPABASE_URL:?Set https:// Supabase project URL}"
+      SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:-}"
+      SUPABASE_SECRET_KEY: "${SUPABASE_SECRET_KEY:?Set Supabase service-role/secret key}"
+      SUPABASE_JWKS_URL: "${SUPABASE_JWKS_URL:-}"
+      STORAGE_BUCKET: "${STORAGE_BUCKET:-documents}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-}"
+      CORS_ORIGINS: "${CORS_ORIGINS:?Set explicit https:// frontend origins}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    expose:
+      - "8000"
+    networks:
+      - relay_internal
+      - relay_egress
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "backend.workers"]
+    environment:
+      AUTH_MODE: "${AUTH_MODE:-prod}"
+      LLM_MODE: "${LLM_MODE:-fake}"
+      DB_SCHEMA: "${DB_SCHEMA:?Set isolated production Postgres schema}"
+      DATABASE_URL: "${DATABASE_URL:?Set PostgreSQL asyncpg/postgres DSN with sslmode=require}"
+      DB_POOL_SIZE: "${DB_POOL_SIZE:-3}"
+      DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-2}"
+      SUPABASE_URL: "${SUPABASE_URL:?Set https:// Supabase project URL}"
+      SUPABASE_SECRET_KEY: "${SUPABASE_SECRET_KEY:?Set Supabase service-role/secret key}"
+      STORAGE_BUCKET: "${STORAGE_BUCKET:-documents}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - relay_egress
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # Optional local/self-hosted container UI profile; production serves static assets via Cloudflare Pages.
+  frontend:
+    profiles: ["self-hosted-frontend"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_SUPABASE_URL: "${VITE_SUPABASE_URL:-}"
+        VITE_SUPABASE_PUBLISHABLE_KEY: "${VITE_SUPABASE_PUBLISHABLE_KEY:-}"
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost:8080}"
+        VITE_USE_MOCKS: "false"
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - relay_internal
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  relay_internal:
+    driver: bridge
+    internal: true
+  relay_egress:
+    driver: bridge
