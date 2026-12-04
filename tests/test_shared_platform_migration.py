@@ -11,6 +11,9 @@ from tests.helpers.fake_pg_session import SqliteAsyncSession
 EXPECTED_MIGRATION_8_NAME = "20261203050000_sanjeet_shared_platform_runtime.sql"
 EXPECTED_MIGRATION_9_NAME = "20261203060000_sanjeet_shared_platform_hardening.sql"
 EXPECTED_MIGRATION_10_NAME = "20261203070000_sanjeet_phase6_hitl_reviews.sql"
+EXPECTED_MIGRATION_11_NAME = "20261203090000_sanjeet_tax_gst_compliance.sql"
+EXPECTED_MIGRATION_12_NAME = "20261203100000_sanjeet_tax_gst_hardening.sql"
+EXPECTED_MIGRATION_13_NAME = "20261204073500_sanjeet_staff_organization_memberships.sql"
 
 
 def _migration_sql() -> str:
@@ -29,13 +32,24 @@ def test_migration_8_discovery_and_schema_agnostic_ddl() -> None:
     validate_migration_filename(EXPECTED_MIGRATION_8_NAME)
     validate_migration_filename(EXPECTED_MIGRATION_9_NAME)
     validate_migration_filename(EXPECTED_MIGRATION_10_NAME)
+    validate_migration_filename(EXPECTED_MIGRATION_11_NAME)
+    validate_migration_filename(EXPECTED_MIGRATION_12_NAME)
+    validate_migration_filename(EXPECTED_MIGRATION_13_NAME)
     discovered = [p.name for p in discover_migrations(DEFAULT_MIGRATIONS_DIR)]
-    assert len(discovered) == 10
-    assert discovered[-3:] == [
+    assert len(discovered) >= 13
+    assert discovered[7:13] == [
         EXPECTED_MIGRATION_8_NAME,
         EXPECTED_MIGRATION_9_NAME,
         EXPECTED_MIGRATION_10_NAME,
+        EXPECTED_MIGRATION_11_NAME,
+        EXPECTED_MIGRATION_12_NAME,
+        EXPECTED_MIGRATION_13_NAME,
     ]
+    sql_12 = (DEFAULT_MIGRATIONS_DIR / EXPECTED_MIGRATION_12_NAME).read_text(encoding="utf-8")
+    assert "CREATE SCHEMA" not in sql_12.upper()
+    assert "relay_sanjeet." not in sql_12
+    assert "public." not in sql_12
+    assert "relay_test_integration." not in sql_12
 
     sql = _migration_sql()
     assert "CREATE SCHEMA" not in sql.upper()

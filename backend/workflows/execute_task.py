@@ -10,23 +10,31 @@ Note on orchestration engine:
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
-from typing import Any
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.agents.bookkeeping import AGENT as BOOKKEEPING_AGENT
 from backend.agents.bookkeeping import BOOKKEEPING_ALLOWED_TOOL_NAMES
+from backend.agents.framework import run_agent
 from backend.agents.supervisor.planner import build_execution_plan, emit_supervisor_plan_event
 from backend.agents.verifier.verifier import verify_task_execution
 from backend.core.config import Settings, get_settings
-from backend.core.errors import ForbiddenError, NotFoundError
+from backend.core.errors import BadGatewayError, ForbiddenError, NotFoundError
 from backend.core.events import (
     RuntimeEventSink,
     emit_runtime_event,
     sanitize_event_data,
+    sanitize_text,
+)
+from backend.core.llm import (
+    resolve_active_model_id,
+    resolve_llm_provider,
+    resolve_persisted_llm_mode,
 )
 from backend.db.bookkeeping.accounting import (
     get_accounting_expense,
@@ -59,19 +67,39 @@ from backend.db.runtime.tools import (
     record_runtime_audit_event,
     record_simulated_action,
 )
+from backend.db.tenancy import get_client_summary_by_id, verify_staff_org_membership
 from backend.rules.bookkeeping.monthly_close_rules import extract_extraction_period_hint
 from backend.schemas.accounting import BookkeepingReviewStatus, FinancialPeriodStatus
 from backend.schemas.bookkeeping import DocumentExtractionOut
-from backend.schemas.shared.enums import EventType, Role, TaskStatus, TaskType
+from backend.schemas.shared.enums import AgentResultStatus, EventType, Role, TaskStatus, TaskType
+from backend.services.document_extractors import resolve_document_extractor
 from backend.tools.bookkeeping import use_bookkeeping_tool_deps
 from backend.tools.bookkeeping.approval import (
     _expense_payload_snapshot,
     _invoice_payload_snapshot,
 )
 from backend.tools.framework import ExecutionContext, ToolExecutionStatus, execute_tool
+from backend.workflows.gst_return_prep import execute_gst_return_prep_workflow
 from backend.workflows.hitl_reprocessing import (
     evaluate_task_review_rows,
     reprocess_single_change_requested_review,
+)
+
+_BOOKKEEPING_STEP2_SAFE_TOOLS: frozenset[str] = frozenset(
+    {
+        "bookkeeping.get_document_extractions",
+        "bookkeeping.list_accounts",
+        "bookkeeping.list_parties",
+        "bookkeeping.list_financial_periods",
+        "bookkeeping.prepare_invoice_from_extraction",
+        "bookkeeping.prepare_expense_from_extraction",
+        "bookkeeping.list_invoices",
+        "bookkeeping.list_expenses",
+        "bookkeeping.get_invoice_validation_status",
+        "bookkeeping.get_expense_validation_status",
+        "bookkeeping.list_reviews",
+        "bookkeeping.get_period_close_status",
+    }
 )
 
 
@@ -124,7 +152,14 @@ async def _resolve_active_profile(
     *,
     user_id: UUID,
     organization_id: UUID,
+    auth_mode: Literal["dev", "prod"] = "dev",
 ) -> tuple[UUID, Role]:
+    if auth_mode == "prod":
+        client_obj = await get_client_summary_by_id(
+            session, organization_id=organization_id, require_active=True
+        )
+        if client_obj is None:
+            raise ForbiddenError("Target task organization does not exist or is inactive.")
     row = (
         (
             await session.execute(
@@ -139,6 +174,16 @@ async def _resolve_active_profile(
     role = Role(row["role"])
     if role == Role.client and row["organization_id"] != organization_id:
         raise ForbiddenError("Client user does not belong to target task organization.")
+    if role in (Role.reviewer, Role.admin):
+        if row["organization_id"] is not None:
+            raise ForbiddenError("Staff user profiles must remain organization-unscoped.")
+        if auth_mode == "prod":
+            await verify_staff_org_membership(
+                session,
+                user_id=user_id,
+                expected_role=role,
+                organization_id=organization_id,
+            )
     return user_id, role
 
 
@@ -149,6 +194,7 @@ async def _resolve_staff_execution_actor(
     task_id: UUID,
     fallback_user_id: UUID,
     fallback_role: Role,
+    auth_mode: Literal["dev", "prod"] = "dev",
 ) -> tuple[UUID, Role] | None:
     """Resolve an active staff (reviewer/admin) actor from approved reviews or staff initiator."""
     rev_rows = (
@@ -185,9 +231,30 @@ async def _resolve_staff_execution_actor(
             and bool(prof["is_active"])
             and prof["role"] in (Role.reviewer.value, Role.admin.value)
         ):
-            return prof["id"], Role(prof["role"])
+            approver_role = Role(prof["role"])
+            if auth_mode == "prod":
+                try:
+                    await verify_staff_org_membership(
+                        session,
+                        user_id=prof["id"],
+                        expected_role=approver_role,
+                        organization_id=organization_id,
+                    )
+                except ForbiddenError:
+                    continue
+            return prof["id"], approver_role
 
     if fallback_role in (Role.reviewer, Role.admin):
+        if auth_mode == "prod":
+            try:
+                await verify_staff_org_membership(
+                    session,
+                    user_id=fallback_user_id,
+                    expected_role=fallback_role,
+                    organization_id=organization_id,
+                )
+            except ForbiddenError:
+                return None
         return fallback_user_id, fallback_role
     return None
 
@@ -207,16 +274,12 @@ async def execute_task(
     settings: Settings | None = None,
     storage_client: Any = None,
     model_client: Any = None,
+    extractor: Any = None,
     event_sink: RuntimeEventSink | None = None,
     fault_injector: Callable[[str], None] | None = None,
 ) -> TaskWorkflowOutcome:
-    """Execute a queued/resumed task deterministically across persisted checkpoints."""
-    del model_client
+    """Execute a queued/resumed task with checkpointed rules and injected LLM providers."""
     cfg = settings or get_settings()
-    if cfg.AUTH_MODE == "prod":
-        raise ForbiddenError(
-            "AUTH_MODE=prod task execution is blocked until verified Supabase JWT auth lands."
-        )
 
     if session_factory is None:
         if session is None:
@@ -374,7 +437,7 @@ async def execute_task(
                 f"on task {task_id}."
             )
         actor_uid, actor_role = await _resolve_active_profile(
-            s, user_id=user_id, organization_id=organization_id
+            s, user_id=user_id, organization_id=organization_id, auth_mode=cfg.AUTH_MODE
         )
         cp = await get_latest_workflow_checkpoint(
             s, organization_id=organization_id, task_id=task_id
@@ -435,8 +498,8 @@ async def execute_task(
                 task_id=task_id,
                 agent_name="supervisor",
                 step_name="plan",
-                llm_mode=cfg.LLM_MODE,
-                model_id=cfg.GEMINI_MODEL or None,
+                llm_mode=resolve_persisted_llm_mode(cfg),
+                model_id=resolve_active_model_id(cfg),
                 input_summary={"type": task_type.value, "document_count": len(document_ids)},
                 secrets=cfg.secret_values(),
             )
@@ -528,6 +591,27 @@ async def execute_task(
         if fault_injector is not None:
             fault_injector("after_plan")
 
+    if task_type == TaskType.gst_return_prep:
+        return await execute_gst_return_prep_workflow(
+            task_id=task_id,
+            organization_id=organization_id,
+            actor_uid=actor_uid,
+            actor_role=actor_role,
+            message=message,
+            target_period=target_period,
+            factory=factory,
+            cfg=cfg,
+            persistent_sink=persistent_sink,
+            lease_holder=lease_holder,
+            state=state,
+            last_step=last_step,
+            with_tx=_with_tx,
+            abort_if_cancelled_or_rejected=_abort_if_cancelled_or_rejected,
+            resolve_staff_execution_actor=_resolve_staff_execution_actor,
+            model_client=model_client,
+            fault_injector=fault_injector,
+        )
+
     # ------------------------------------------------------------------
     # Step 1: Intake & Document Extraction (initial + newly linked info docs)
     # ------------------------------------------------------------------
@@ -568,8 +652,8 @@ async def execute_task(
                 task_id=task_id,
                 agent_name="intake",
                 step_name="intake_and_extract",
-                llm_mode=cfg.LLM_MODE,
-                model_id=cfg.GEMINI_MODEL or None,
+                llm_mode=resolve_persisted_llm_mode(cfg),
+                model_id=resolve_active_model_id(cfg),
                 input_summary={"document_ids": [str(d) for d in docs_to_extract]},
                 secrets=cfg.secret_values(),
             ),
@@ -594,6 +678,7 @@ async def execute_task(
             agent_run_id=intake_run_id,
             agent_name="intake",
             allowed_tools=frozenset({"bookkeeping.extract_document"}),
+            auth_mode=cfg.AUTH_MODE,
         )
 
         extractions: list[dict[str, Any]] = list(existing_extractions)
@@ -601,39 +686,59 @@ async def execute_task(
 
         async def _extract_docs(s: AsyncSession) -> None:
             nonlocal target_period
-            with use_bookkeeping_tool_deps(storage_client=storage_client, settings=cfg):
-                for doc_id in docs_to_extract:
-                    res = await execute_tool(
-                        "bookkeeping.extract_document",
-                        {
-                            "document_id": str(doc_id),
-                            "idempotency_key": f"task-{task_id}-extract-{doc_id}",
-                        },
-                        intake_ctx,
-                        session=s,
-                        event_sink=persistent_sink,
-                        settings=cfg,
-                    )
-                    if res.status not in (
-                        ToolExecutionStatus.succeeded,
-                        ToolExecutionStatus.replayed,
-                    ):
-                        raise RuntimeError(
-                            f"Extraction failed for document {doc_id}: {res.error_message}"
+            async with AsyncExitStack() as ext_stack:
+                active_extractor = extractor
+                if active_extractor is None and resolve_llm_provider(cfg) != "fake":
+                    resolved_ext, _mode, _mid, _pv = resolve_document_extractor(cfg)
+                    if hasattr(resolved_ext, "__aenter__") and hasattr(resolved_ext, "__aexit__"):
+                        active_extractor = await ext_stack.enter_async_context(resolved_ext)  # type: ignore[arg-type]
+                    else:
+                        active_extractor = resolved_ext
+                with use_bookkeeping_tool_deps(
+                    storage_client=storage_client,
+                    extractor=active_extractor,
+                    settings=cfg,
+                ):
+                    for doc_id in docs_to_extract:
+                        res = await execute_tool(
+                            "bookkeeping.extract_document",
+                            {
+                                "document_id": str(doc_id),
+                                "idempotency_key": f"task-{task_id}-extract-{doc_id}",
+                            },
+                            intake_ctx,
+                            session=s,
+                            event_sink=persistent_sink,
+                            settings=cfg,
                         )
-                    ext = dict((res.output or {}).get("extraction") or {})
-                    if ext and str(ext.get("id")) not in known_ext_ids:
-                        known_ext_ids.add(str(ext.get("id")))
-                        extractions.append(ext)
-                        newly_added_extractions.append(ext)
-                    if target_period is None and ext:
-                        try:
-                            ext_obj = DocumentExtractionOut.model_validate(ext)
-                            hint = extract_extraction_period_hint(ext_obj)
-                            if hint:
-                                target_period = hint
-                        except Exception:
-                            pass
+                        if res.status not in (
+                            ToolExecutionStatus.succeeded,
+                            ToolExecutionStatus.replayed,
+                        ):
+                            err_msg = sanitize_text(
+                                f"Extraction failed for document {doc_id}: {res.error_message}",
+                                settings=cfg,
+                            )
+                            if res.error_code in (
+                                "BAD_GATEWAY",
+                                "SERVICE_UNAVAILABLE",
+                                "TIMEOUT",
+                            ):
+                                raise BadGatewayError(err_msg)
+                            raise RuntimeError(err_msg)
+                        ext = dict((res.output or {}).get("extraction") or {})
+                        if ext and str(ext.get("id")) not in known_ext_ids:
+                            known_ext_ids.add(str(ext.get("id")))
+                            extractions.append(ext)
+                            newly_added_extractions.append(ext)
+                        if target_period is None and ext:
+                            try:
+                                ext_obj = DocumentExtractionOut.model_validate(ext)
+                                hint = extract_extraction_period_hint(ext_obj)
+                                if hint:
+                                    target_period = hint
+                            except Exception:
+                                pass
 
         async def _commit_intake_cp(s: AsyncSession) -> None:
             await update_task_progress(
@@ -708,8 +813,8 @@ async def execute_task(
                 task_id=task_id,
                 agent_name="bookkeeping",
                 step_name="bookkeeping_prepare",
-                llm_mode=cfg.LLM_MODE,
-                model_id=cfg.GEMINI_MODEL or None,
+                llm_mode=resolve_persisted_llm_mode(cfg),
+                model_id=resolve_active_model_id(cfg),
                 input_summary={"extractions_count": len(state.get("extractions") or [])},
                 secrets=cfg.secret_values(),
             ),
@@ -722,6 +827,7 @@ async def execute_task(
             agent_run_id=bk_prep_run_id,
             agent_name="bookkeeping",
             allowed_tools=BOOKKEEPING_ALLOWED_TOOL_NAMES,
+            auth_mode=cfg.AUTH_MODE,
         )
 
         prepared_invoices: list[dict[str, Any]] = []
@@ -778,6 +884,100 @@ async def execute_task(
                         )
                     exp_dict = dict((res.output or {}).get("expense") or {})
                     prepared_expenses.append(exp_dict)
+
+        # When LLM_MODE=real or an explicit model_client is injected, execute a bounded
+        # Bookkeeping agent planning/staging turn with consequential posting tools stripped;
+        # deterministic staging + mandatory HITL review creation remain authoritative below.
+        if resolve_llm_provider(cfg) != "fake" or model_client is not None:
+            bk_agent_ctx = ExecutionContext(
+                organization_id=organization_id,
+                user_id=actor_uid,
+                role=actor_role,
+                task_id=task_id,
+                agent_name="bookkeeping",
+                allowed_tools=_BOOKKEEPING_STEP2_SAFE_TOOLS,
+                auth_mode=cfg.AUTH_MODE,
+            )
+
+            async def _run_bk_agent(agent_s: AsyncSession) -> Any:
+                return await run_agent(
+                    BOOKKEEPING_AGENT,
+                    task_input={
+                        "message": message or "Analyze and stage bookkeeping documents.",
+                        "period": target_period,
+                        "document_ids": [str(d) for d in effective_document_ids],
+                        "mode": "extract_and_stage" if extractions_to_stage else "monthly_close",
+                    },
+                    execution_context=bk_agent_ctx,
+                    session=agent_s,
+                    model_client=model_client,
+                    event_sink=persistent_sink,
+                    settings=cfg,
+                )
+
+            bk_agent_result = await _without_tx(factory, _run_bk_agent)
+            if bk_agent_result.status == AgentResultStatus.failed:
+                safe_err = sanitize_text(
+                    "; ".join(bk_agent_result.errors) or "Bookkeeping agent execution failed.",
+                    settings=cfg,
+                    max_len=300,
+                )
+                err_code = str(bk_agent_result.data.get("error_code") or "BOOKKEEPING_AGENT_FAILED")
+                if bool(bk_agent_result.data.get("retryable")):
+                    raise BadGatewayError(safe_err)
+
+                async def _fail_bk_agent(s: AsyncSession) -> TaskWorkflowOutcome:
+                    await complete_agent_run(
+                        s,
+                        organization_id=organization_id,
+                        run_id=bk_prep_run_id,
+                        status="failed",
+                        error_code=err_code,
+                        error_message=safe_err,
+                        confidence=0.0,
+                        needs_review=False,
+                        secrets=cfg.secret_values(),
+                    )
+                    await update_task_progress(
+                        s,
+                        organization_id=organization_id,
+                        task_id=task_id,
+                        status=TaskStatus.failed,
+                        expected_worker_id=lease_holder["worker_id"],
+                        expected_fencing_token=lease_holder["token"],
+                        error_code=err_code,
+                        error_message=safe_err,
+                        summary_output={"status": "failed", "error_code": err_code},
+                        clear_lock=True,
+                    )
+                    await save_workflow_checkpoint(
+                        s,
+                        organization_id=organization_id,
+                        task_id=task_id,
+                        workflow_name="monthly_close",
+                        step_index=max(last_step, 1),
+                        node_name="bookkeeping_prepare_failed",
+                        state={**state, "error_code": err_code},
+                        status="failed",
+                        secrets=cfg.secret_values(),
+                    )
+                    await record_task_event(
+                        s,
+                        organization_id=organization_id,
+                        task_id=task_id,
+                        event_type=EventType.task_failed,
+                        event_subtype="task.failed",
+                        data={"error_code": err_code, "error_message": safe_err},
+                    )
+                    return TaskWorkflowOutcome(
+                        task_id=task_id,
+                        status=TaskStatus.failed,
+                        resumed_from_step=last_step,
+                        error_code=err_code,
+                        error_message=safe_err,
+                    )
+
+                return await _with_tx(factory, _fail_bk_agent)
 
         await _prepare_tools()
 
@@ -999,8 +1199,8 @@ async def execute_task(
                 task_id=task_id,
                 agent_name="bookkeeping",
                 step_name="corrective_reprocessing",
-                llm_mode=cfg.LLM_MODE,
-                model_id=cfg.GEMINI_MODEL or None,
+                llm_mode=resolve_persisted_llm_mode(cfg),
+                model_id=resolve_active_model_id(cfg),
                 input_summary={"changes_requested_reviews": [str(x) for x in change_req_ids]},
                 secrets=cfg.secret_values(),
             ),
@@ -1183,6 +1383,7 @@ async def execute_task(
                 task_id=task_id,
                 fallback_user_id=actor_uid,
                 fallback_role=actor_role,
+                auth_mode=cfg.AUTH_MODE,
             )
             if staff_actor is None:
                 blocker_rev, _ = await create_or_get_review_item(
@@ -1231,8 +1432,8 @@ async def execute_task(
                 task_id=task_id,
                 agent_name="bookkeeping",
                 step_name="bookkeeping_execute",
-                llm_mode=cfg.LLM_MODE,
-                model_id=cfg.GEMINI_MODEL or None,
+                llm_mode=resolve_persisted_llm_mode(cfg),
+                model_id=resolve_active_model_id(cfg),
                 input_summary={
                     "staff_actor": str(staff_uid),
                     "invoices": len(state.get("prepared_invoices") or []),
@@ -1249,6 +1450,7 @@ async def execute_task(
                 agent_run_id=bk_exec_run_id,
                 agent_name="bookkeeping",
                 allowed_tools=BOOKKEEPING_ALLOWED_TOOL_NAMES,
+                auth_mode=cfg.AUTH_MODE,
             )
             staff_ctx_holder["ctx"] = staff_ctx
             staff_ctx_holder["uid"] = staff_uid
@@ -1559,7 +1761,7 @@ async def execute_task(
             task_id=task_id,
             agent_name="verifier",
             step_name="verify",
-            llm_mode=cfg.LLM_MODE,
+            llm_mode=resolve_persisted_llm_mode(cfg),
             model_id=None,
             input_summary={"period": target_period},
             secrets=cfg.secret_values(),

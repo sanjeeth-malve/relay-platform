@@ -157,6 +157,8 @@ class ReviewCategory(StrEnum):
     monthly_close_exception = "monthly_close_exception"
     accounting_adjustment = "accounting_adjustment"
     general_bookkeeping = "general_bookkeeping"
+    gst_return_approval = "gst_return_approval"
+    gst_reconciliation_discrepancy = "gst_reconciliation_discrepancy"
 
 
 class ReviewRiskLevel(StrEnum):
@@ -291,6 +293,22 @@ CATEGORY_POLICIES: dict[ReviewCategory, ReviewDecisionPolicy] = {
         allowed_entity_types=(),
         rejection_behavior="fail_task",
     ),
+    ReviewCategory.gst_return_approval: ReviewDecisionPolicy(
+        category=ReviewCategory.gst_return_approval,
+        authorizes_consequential_execution=True,
+        allowed_action_types=("tax.submit_gst_return",),
+        allowed_entity_types=("tax_return_draft",),
+        requires_reason_on_approve=False,
+        rejection_behavior="block_entity",
+        supports_inline_modify=False,
+    ),
+    ReviewCategory.gst_reconciliation_discrepancy: ReviewDecisionPolicy(
+        category=ReviewCategory.gst_reconciliation_discrepancy,
+        authorizes_consequential_execution=False,
+        allowed_action_types=("tax.resolve_discrepancy",),
+        allowed_entity_types=("tax_reconciliation", "tax_discrepancy", "tax_return_draft"),
+        rejection_behavior="block_entity",
+    ),
 }
 
 
@@ -342,6 +360,15 @@ def infer_review_category(
         "staff_execution_required",
     ) or norm_action in ("bookkeeping.resolve_close_blockers", "bookkeeping.run_monthly_close"):
         return ReviewCategory.monthly_close_exception
+    if norm_action == "tax.submit_gst_return" or (
+        norm_entity == "tax_return_draft" and "gst" in norm_kind
+    ):
+        return ReviewCategory.gst_return_approval
+    if norm_action == "tax.resolve_discrepancy" or norm_entity in (
+        "tax_reconciliation",
+        "tax_discrepancy",
+    ):
+        return ReviewCategory.gst_reconciliation_discrepancy
     if "validation" in norm_kind or "gst" in norm_kind or "override" in norm_action:
         return ReviewCategory.validation_exception
     return ReviewCategory.general_bookkeeping
@@ -355,6 +382,7 @@ def infer_review_risk_level(category: ReviewCategory) -> ReviewRiskLevel:
         ReviewCategory.validation_exception,
         ReviewCategory.duplicate_resolution,
         ReviewCategory.monthly_close_exception,
+        ReviewCategory.gst_reconciliation_discrepancy,
     ):
         return ReviewRiskLevel.high
     return ReviewRiskLevel.medium

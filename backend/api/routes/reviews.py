@@ -11,9 +11,16 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.auth.dependencies import AuthContext, get_current_user, require_reviewer
+from backend.auth.dependencies import (
+    AuthContext,
+    RequestScopeInput,
+    get_current_user,
+    get_request_scope_input,
+    require_reviewer,
+    resolve_scoped_organization_id,
+    revalidate_actor_membership_in_tx,
+)
 from backend.core.errors import BadRequestError, ForbiddenError, NotFoundError
-from backend.db.bookkeeping.masters import verify_active_actor_profile
 from backend.db.runtime.reviews import (
     approve_review_item as repo_approve_review_item,
 )
@@ -142,14 +149,6 @@ async def _end_read_tx_cleanly(session: AsyncSession) -> None:
         await session.rollback()
 
 
-def _resolve_scope_org(current_user: AuthContext, requested_org: UUID | None) -> UUID | None:
-    if current_user.role == Role.client:
-        if requested_org is not None and requested_org != current_user.organization_id:
-            raise ForbiddenError("Client users cannot access another organization's review items.")
-        return current_user.organization_id
-    return requested_org
-
-
 def _validate_queue_filters(
     *,
     status: str | None,
@@ -185,6 +184,45 @@ async def _run_write_with_expiry_sweep(
         return await fn()
 
 
+async def _run_verified_review_write(
+    session: AsyncSession,
+    *,
+    current_user: AuthContext,
+    scope: RequestScopeInput,
+    requested_organization_id: UUID | None,
+    review_id: UUID,
+    action: str,
+    require_staff: bool,
+    fn: Callable[[UUID | None], Awaitable[_T]],
+) -> _T:
+    """Resolve org scope, run expiry sweep, and re-verify membership inside the write tx."""
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=requested_organization_id,
+        action=action,
+        require_staff=require_staff,
+        allow_unscoped_staff_in_dev=True,
+    )
+
+    async def _verified_op() -> _T:
+        await revalidate_actor_membership_in_tx(
+            session,
+            current_user=current_user,
+            settings=scope.settings,
+            organization_id=target_org,
+            action=action,
+            require_staff=require_staff,
+        )
+        return await fn(target_org)
+
+    return await _run_write_with_expiry_sweep(
+        session, organization_id=target_org, review_id=review_id, fn=_verified_op
+    )
+
+
 @router.get(
     "",
     response_model=ReviewListResponse,
@@ -205,24 +243,25 @@ async def list_reviews(
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewListResponse:
     norm_status, statuses = _validate_queue_filters(
         status=status, category=category, risk_level=risk_level, completed_only=completed_only
     )
-    target_org = _resolve_scope_org(current_user, organization_id)
-    profile_org = target_org or current_user.organization_id
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="list review items",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     assigned_uid = current_user.user_id if assigned_to_me else None
     claimed_uid = current_user.user_id if claimed_by_me else None
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=profile_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="list review items",
-            require_staff=False,
-        )
         items, total = await repo_list_review_items(
             session,
             organization_id=target_org,
@@ -284,24 +323,25 @@ async def list_review_queue(
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewQueuePageOut:
     norm_status, statuses = _validate_queue_filters(
         status=status, category=category, risk_level=risk_level, completed_only=completed_only
     )
-    target_org = _resolve_scope_org(current_user, organization_id)
-    profile_org = target_org or current_user.organization_id
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="list review queue",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     assigned_uid = current_user.user_id if assigned_to_me else None
     claimed_uid = current_user.user_id if claimed_by_me else None
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=profile_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="list review queue",
-            require_staff=False,
-        )
         return await repo_list_review_queue_keyset(
             session,
             organization_id=target_org,
@@ -330,19 +370,20 @@ async def get_review(
     review_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewItem:
-    target_org = _resolve_scope_org(current_user, organization_id)
-    profile_org = target_org or current_user.organization_id
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="get review item",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=profile_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="get review item",
-            require_staff=False,
-        )
         row = await get_review_item_row(session, organization_id=target_org, review_id=review_id)
         if row is None:
             raise NotFoundError(f"Review item {review_id} was not found.")
@@ -360,19 +401,20 @@ async def get_review_detail_bundle(
     review_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailBundleOut:
-    target_org = _resolve_scope_org(current_user, organization_id)
-    profile_org = target_org or current_user.organization_id
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="inspect review detail",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=profile_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="inspect review detail",
-            require_staff=False,
-        )
         row = await get_review_item_row(session, organization_id=target_org, review_id=review_id)
         if row is None:
             raise NotFoundError(f"Review item {review_id} was not found.")
@@ -407,19 +449,20 @@ async def list_review_versions(
     review_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[ReviewProposalVersionOut]:
-    target_org = _resolve_scope_org(current_user, organization_id)
-    profile_org = target_org or current_user.organization_id
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="list review proposal versions",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=profile_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="list review proposal versions",
-            require_staff=False,
-        )
         row = await get_review_item_row(session, organization_id=target_org, review_id=review_id)
         if row is None:
             raise NotFoundError(f"Review item {review_id} was not found.")
@@ -442,19 +485,20 @@ async def get_review_evidence(
     review_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewEvidenceOut:
-    target_org = _resolve_scope_org(current_user, organization_id)
-    profile_org = target_org or current_user.organization_id
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="inspect review evidence",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=profile_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="inspect review evidence",
-            require_staff=False,
-        )
         row = await get_review_item_row(session, organization_id=target_org, review_id=review_id)
         if row is None:
             raise NotFoundError(f"Review item {review_id} was not found.")
@@ -476,19 +520,20 @@ async def get_review_history(
     review_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewHistoryResponse:
-    target_org = _resolve_scope_org(current_user, organization_id)
-    profile_org = target_org or current_user.organization_id
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="inspect review history",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=profile_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="inspect review history",
-            require_staff=False,
-        )
         row = await get_review_item_row(session, organization_id=target_org, review_id=review_id)
         if row is None:
             raise NotFoundError(f"Review item {review_id} was not found.")
@@ -510,14 +555,15 @@ async def claim_review(
     payload: ReviewClaimRequest | None = None,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
     req = payload or ReviewClaimRequest()
 
-    async def _op():
+    async def _op(target_org: UUID | None):
         return await repo_claim_review_item(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             reviewer_id=current_user.user_id,
             actor_role=current_user.role.value,
@@ -525,8 +571,15 @@ async def claim_review(
             expected_version=req.expected_version,
         )
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="claim review item",
+        require_staff=True,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -541,22 +594,30 @@ async def release_review(
     payload: ReviewReleaseRequest | None = None,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
     req = payload or ReviewReleaseRequest()
 
-    async def _op():
+    async def _op(target_org: UUID | None):
         return await repo_release_review_item(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             actor_user_id=current_user.user_id,
             actor_role=current_user.role.value,
             reason=req.reason,
         )
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="release review item",
+        require_staff=True,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -571,25 +632,34 @@ async def reassign_review(
     payload: ReviewReassignRequest,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
     if current_user.role != Role.admin:
         raise ForbiddenError("Only an active admin may reassign reviews.")
 
-    async def _op():
+    async def _op(target_org: UUID | None):
         return await repo_reassign_review_item(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             admin_user_id=current_user.user_id,
             actor_role=current_user.role.value,
             assignee_user_id=payload.assignee_user_id,
             reason=payload.reason,
             ttl_minutes=payload.ttl_minutes,
+            enforce_org_membership=(scope.settings.AUTH_MODE == "prod"),
         )
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="reassign review item",
+        require_staff=True,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -604,14 +674,15 @@ async def approve_review(
     payload: ReviewApproveRequest | None = None,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
     req = payload or ReviewApproveRequest()
 
-    async def _op():
+    async def _op(target_org: UUID | None):
         row, _tid, _resumed = await repo_approve_review_item(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             decided_by=current_user.user_id,
             actor_role=current_user.role.value,
@@ -621,8 +692,15 @@ async def approve_review(
         )
         return row
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="approve review item",
+        require_staff=True,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -639,12 +717,13 @@ async def reject_review(
     payload: ReviewRejectRequest,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
-    async def _op():
+    async def _op(target_org: UUID | None):
         row, _tid, _resumed = await repo_reject_review_item(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             decided_by=current_user.user_id,
             actor_role=current_user.role.value,
@@ -654,8 +733,15 @@ async def reject_review(
         )
         return row
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="reject review item",
+        require_staff=True,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -670,12 +756,13 @@ async def request_changes(
     payload: ReviewRequestChangesInput,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
-    async def _op():
+    async def _op(target_org: UUID | None):
         row, _tid, _resumed = await repo_request_review_changes(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             reviewer_id=current_user.user_id,
             actor_role=current_user.role.value,
@@ -685,8 +772,15 @@ async def request_changes(
         )
         return row
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="request review changes",
+        require_staff=True,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -701,12 +795,13 @@ async def request_info(
     payload: ReviewRequestInfoInput,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
-    async def _op():
+    async def _op(target_org: UUID | None):
         row, _info = await repo_request_review_information(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             reviewer_id=current_user.user_id,
             actor_role=current_user.role.value,
@@ -723,8 +818,15 @@ async def request_info(
         )
         return row
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="request additional review information",
+        require_staff=True,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -739,11 +841,10 @@ async def respond_info(
     payload: ReviewRespondInfoInput,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
-    target_org = _resolve_scope_org(current_user, organization_id)
-
-    async def _op():
+    async def _op(target_org: UUID | None):
         row, _info, _resumed = await repo_submit_review_information(
             session,
             organization_id=target_org,
@@ -756,8 +857,15 @@ async def respond_info(
         )
         return row
 
-    row = await _run_write_with_expiry_sweep(
-        session, organization_id=target_org, review_id=review_id, fn=_op
+    row = await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="respond to review information request",
+        require_staff=False,
+        fn=_op,
     )
     return row_to_review_detail(row)
 
@@ -772,6 +880,7 @@ async def decide_review(
     payload: ReviewDecision,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewItem:
     """Decide a pending or claimed review item with anti-self-approval & automatic task resume."""
@@ -782,10 +891,10 @@ async def decide_review(
     ):
         raise BadRequestError("Decision status must be approved, rejected, or modified.")
 
-    async def _op() -> ReviewItem:
+    async def _op(target_org: UUID | None) -> ReviewItem:
         item, _tid, _resumed = await repo_decide_review_item(
             session,
-            organization_id=organization_id,
+            organization_id=target_org,
             review_id=review_id,
             decided_by=current_user.user_id,
             actor_role=current_user.role.value,
@@ -793,6 +902,13 @@ async def decide_review(
         )
         return item
 
-    return await _run_write_with_expiry_sweep(
-        session, organization_id=organization_id, review_id=review_id, fn=_op
+    return await _run_verified_review_write(
+        session,
+        current_user=current_user,
+        scope=scope,
+        requested_organization_id=organization_id,
+        review_id=review_id,
+        action="decide review item",
+        require_staff=True,
+        fn=_op,
     )

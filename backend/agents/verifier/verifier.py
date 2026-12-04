@@ -495,3 +495,258 @@ async def verify_task_execution(
         blockers=blockers,
         summary=summary,
     )
+
+
+async def verify_gst_task_execution(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    task_id: UUID,
+    target_period: str | None = None,
+) -> VerifierVerdict:
+    """Independently verify persisted GST return drafts, math hashes, discrepancies & HITL gates."""
+    from backend.db.tax.gst_returns import (
+        list_filing_attempts_for_draft,
+        list_tax_discrepancies,
+        list_tax_return_drafts,
+    )
+    from backend.rules.gst.gst_compliance_rules import (
+        build_gstr1_return_payload,
+        build_gstr3b_return_payload,
+        compute_canonical_tax_hash,
+    )
+    from backend.schemas.tax import (
+        DiscrepancyResolutionStatus,
+        DiscrepancySeverity,
+        FilingAttemptStatus,
+        GstReturnType,
+        TaxFilingWorkflowStatus,
+    )
+    from backend.services.bookkeeping.ledger_reader import BookkeepingLedgerReader
+
+    checks: list[VerifierCheckItem] = []
+    blockers: list[str] = []
+
+    task_row = (
+        (
+            await session.execute(
+                sa.select(tasks_table).where(
+                    tasks_table.c.id == task_id,
+                    tasks_table.c.organization_id == organization_id,
+                )
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if task_row is None or bool(task_row["cancel_requested"]) or task_row["status"] == "cancelled":
+        checks.append(
+            VerifierCheckItem(
+                name="task_active",
+                passed=False,
+                detail="Task was cancelled or missing during GST verification.",
+            )
+        )
+        return VerifierVerdict(
+            passed=False,
+            needs_review=False,
+            checks=checks,
+            blockers=["Task was cancelled or does not exist."],
+            summary="GST verification failed: task cancelled or missing.",
+        )
+    checks.append(VerifierCheckItem(name="task_active", passed=True, detail="Task active."))
+
+    if not target_period:
+        msg = "Target GST period is required for independent verification."
+        checks.append(VerifierCheckItem(name="gst_period_present", passed=False, detail=msg))
+        return VerifierVerdict(
+            passed=False,
+            needs_review=False,
+            checks=checks,
+            blockers=[msg],
+            summary=f"GST verification failed: {msg}",
+        )
+
+    drafts = await list_tax_return_drafts(
+        session, organization_id=organization_id, period=target_period
+    )
+    if not drafts:
+        msg = f"No persisted GST return drafts found for period {target_period}."
+        checks.append(VerifierCheckItem(name="gst_drafts_present", passed=False, detail=msg))
+        return VerifierVerdict(
+            passed=False,
+            needs_review=False,
+            checks=checks,
+            blockers=[msg],
+            summary=f"GST verification failed: {msg}",
+        )
+    checks.append(
+        VerifierCheckItem(
+            name="gst_drafts_present",
+            passed=True,
+            detail=f"Found {len(drafts)} persisted GST return draft(s) for {target_period}.",
+        )
+    )
+
+    # Recompute deterministically from BookkeepingLedgerReader (fail-closed if tampered/stale)
+    reader = BookkeepingLedgerReader(session)
+    org_profile = await reader.get_organization_identity(organization_id)
+    invoices = await reader.list_posted_invoices_for_tax(organization_id, target_period)
+    expenses = await reader.list_posted_expenses_for_tax(organization_id, target_period)
+    gl_totals = await reader.get_gst_tax_ledger_totals(organization_id, target_period)
+    gl_out_tax = Decimal(gl_totals["gl_net_output_gst"])
+    gl_in_tax = Decimal(gl_totals["gl_net_input_gst"])
+
+    fresh_g1, _ = build_gstr1_return_payload(
+        period=target_period, org_profile=org_profile, invoices=invoices
+    )
+    fresh_g3b, _ = build_gstr3b_return_payload(
+        period=target_period,
+        org_profile=org_profile,
+        invoices=invoices,
+        expenses=expenses,
+        gstr1_payload=fresh_g1,
+        gl_net_output_gst=gl_out_tax,
+        gl_net_input_gst=gl_in_tax,
+    )
+    expected_hashes = {
+        GstReturnType.gstr_1: compute_canonical_tax_hash(fresh_g1.model_dump(mode="json")),
+        GstReturnType.gstr_3b: compute_canonical_tax_hash(fresh_g3b.model_dump(mode="json")),
+    }
+
+    hash_errors: list[str] = []
+    approval_errors: list[str] = []
+    filing_errors: list[str] = []
+    for d in drafts:
+        if d.payload_hash != expected_hashes.get(d.return_type):
+            hash_errors.append(
+                f"{d.return_type.value.upper()} draft v{d.current_version} hash does not match "
+                "recomputed deterministic rules from Bookkeeping."
+            )
+        if (
+            not d.validation_report.is_ready_for_filing
+            or d.validation_report.blocking_error_count > 0
+        ):
+            hash_errors.append(
+                f"{d.return_type.value.upper()} has {d.validation_report.blocking_error_count} "
+                "blocking validation error(s)."
+            )
+        if d.status == TaxFilingWorkflowStatus.filing_failed:
+            filing_errors.append(
+                f"{d.return_type.value.upper()} v{d.current_version} is in 'filing_failed' "
+                "state and cannot complete verification."
+            )
+            continue
+        if d.status not in (
+            TaxFilingWorkflowStatus.submitted,
+            TaxFilingWorkflowStatus.filed_and_acknowledged,
+        ):
+            filing_errors.append(
+                f"{d.return_type.value.upper()} is in unfiled status '{d.status.value}'."
+            )
+            continue
+
+        rev_row = (
+            (
+                await session.execute(
+                    sa.select(review_items_table).where(
+                        review_items_table.c.id == d.review_item_id,
+                        review_items_table.c.organization_id == organization_id,
+                        review_items_table.c.entity_type == "tax_return_draft",
+                        review_items_table.c.entity_id == d.id,
+                        review_items_table.c.action_type == "tax.submit_gst_return",
+                    )
+                )
+            )
+            .mappings()
+            .first()
+            if d.review_item_id is not None
+            else None
+        )
+        if rev_row is None or str(rev_row["status"]) not in (
+            "approved",
+            "modified",
+            "consumed",
+        ):
+            approval_errors.append(
+                f"{d.return_type.value.upper()} in status '{d.status.value}' lacks a "
+                "valid approved/consumed HITL review record."
+            )
+        elif int(rev_row["proposed_version"]) != d.current_version:
+            approval_errors.append(
+                f"{d.return_type.value.upper()} v{d.current_version} mismatches approved "
+                f"review version {rev_row['proposed_version']}."
+            )
+
+        attempts = await list_filing_attempts_for_draft(
+            session, organization_id=organization_id, draft_id=d.id
+        )
+        valid_attempts = [
+            a
+            for a in attempts
+            if a.version_number == d.current_version
+            and a.request_payload_hash == d.payload_hash
+            and a.status in (FilingAttemptStatus.submitted, FilingAttemptStatus.acknowledged)
+        ]
+        if not valid_attempts:
+            filing_errors.append(
+                f"{d.return_type.value.upper()} claims filed/submitted without a matching "
+                "tax_filing_attempts record."
+            )
+        if (
+            d.status == TaxFilingWorkflowStatus.filed_and_acknowledged
+            and not d.filed_acknowledgement_number
+        ):
+            filing_errors.append(
+                f"{d.return_type.value.upper()} claims acknowledged without an ARN receipt."
+            )
+
+    open_discs = [
+        disc
+        for disc in await list_tax_discrepancies(
+            session, organization_id=organization_id, period=target_period
+        )
+        if disc.severity == DiscrepancySeverity.critical
+        and disc.resolution_status == DiscrepancyResolutionStatus.open
+    ]
+    if open_discs:
+        hash_errors.append(
+            f"{len(open_discs)} open critical GST reconciliation discrepancy(ies) remain."
+        )
+
+    for check_name, errs, ok_detail in (
+        (
+            "gst_math_and_validation_integrity",
+            hash_errors,
+            "Recomputed GSTR-1 & GSTR-3B hashes and validations match persisted drafts.",
+        ),
+        (
+            "gst_hitl_approval_integrity",
+            approval_errors,
+            "All filed/submitted GST returns hold valid bound HITL approvals.",
+        ),
+        (
+            "gst_filing_attempt_integrity",
+            filing_errors,
+            "Persisted filing attempts & acknowledgements match return versions & hashes.",
+        ),
+    ):
+        if errs:
+            checks.append(VerifierCheckItem(name=check_name, passed=False, detail="; ".join(errs)))
+            blockers.extend(errs)
+        else:
+            checks.append(VerifierCheckItem(name=check_name, passed=True, detail=ok_detail))
+
+    passed = len(blockers) == 0
+    summary = (
+        f"GST verification passed ({len(checks)} check(s))."
+        if passed
+        else f"GST verification failed with {len(blockers)} blocker(s): " + "; ".join(blockers[:3])
+    )
+    return VerifierVerdict(
+        passed=passed,
+        needs_review=False,
+        checks=checks,
+        blockers=blockers,
+        summary=summary,
+    )

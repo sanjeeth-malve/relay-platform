@@ -5,6 +5,7 @@ from backend.tools.framework.executor import (
     InMemoryToolIdempotencyStore,
     ToolAuditSink,
     ToolIdempotencyStore,
+    ToolPersistedFailureError,
     execute_tool,
 )
 from backend.tools.framework.models import (
@@ -34,6 +35,7 @@ __all__ = [
     "ToolHandler",
     "ToolIdempotencyStore",
     "ToolNotFoundError",
+    "ToolPersistedFailureError",
     "ToolRegistry",
     "ToolResult",
     "ToolRisk",

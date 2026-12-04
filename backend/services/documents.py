@@ -172,6 +172,8 @@ async def list_client_documents(
     session: AsyncSession,
     *,
     organization_id: UUID,
+    actor_user_id: UUID | None = None,
+    actor_role: Role | None = None,
     limit: int = 50,
     offset: int = 0,
     kind: DocumentKind | None = None,
@@ -182,6 +184,14 @@ async def list_client_documents(
     cfg = settings or get_settings()
     entered_in_tx = session.in_transaction()
     try:
+        if actor_user_id is not None and actor_role is not None:
+            await verify_active_client_and_uploader(
+                session,
+                organization_id=organization_id,
+                uploader_user_id=actor_user_id,
+                uploader_role=actor_role,
+                settings=cfg,
+            )
         items = await list_documents(
             session,
             organization_id=organization_id,
@@ -214,6 +224,8 @@ async def get_document_detail(
     *,
     document_id: UUID,
     organization_id: UUID,
+    actor_user_id: UUID | None = None,
+    actor_role: Role | None = None,
     expires_in: int = DEFAULT_SIGNED_URL_TTL_SECONDS,
     storage_client: SupabaseStorageClient | None = None,
     settings: Settings | None = None,
@@ -222,6 +234,14 @@ async def get_document_detail(
     cfg = settings or get_settings()
     entered_in_tx = session.in_transaction()
     try:
+        if actor_user_id is not None and actor_role is not None:
+            await verify_active_client_and_uploader(
+                session,
+                organization_id=organization_id,
+                uploader_user_id=actor_user_id,
+                uploader_role=actor_role,
+                settings=cfg,
+            )
         doc = await get_document_by_id(
             session,
             document_id=document_id,

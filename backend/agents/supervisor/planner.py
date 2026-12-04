@@ -44,6 +44,54 @@ def build_execution_plan(
     """Create a deterministic execution plan routed strictly to implemented domains."""
     del message
     doc_strs = [str(d) for d in document_ids]
+    if task_type == TaskType.gst_return_prep:
+        steps = [
+            SupervisorStep(
+                step_index=0,
+                node_name="tax_readiness_and_reconcile",
+                agent_name="tax",
+                description=(
+                    f"Assess GST compliance readiness and reconcile books vs GL for "
+                    f"{target_period or 'target period'}."
+                ),
+            ),
+            SupervisorStep(
+                step_index=1,
+                node_name="tax_prepare_returns",
+                agent_name="tax",
+                description=(
+                    "Deterministically prepare versioned GSTR-1 and GSTR-3B drafts via rules."
+                ),
+            ),
+            SupervisorStep(
+                step_index=2,
+                node_name="review_gate",
+                agent_name="human_reviewer",
+                description="Require explicit staff HITL approval on bound return hashes.",
+            ),
+            SupervisorStep(
+                step_index=3,
+                node_name="tax_execute_filing",
+                agent_name="tax",
+                description="Execute approved GST return submission idempotently.",
+            ),
+            SupervisorStep(
+                step_index=4,
+                node_name="verifier_verify",
+                agent_name="verifier",
+                description="Independently verify return math, hash integrity & approval.",
+            ),
+        ]
+        return SupervisorPlan(
+            task_type=task_type,
+            supported=True,
+            target_domain="tax",
+            target_period=target_period,
+            document_ids=doc_strs,
+            steps=steps,
+            rejection_reason=None,
+        )
+
     if task_type != TaskType.monthly_close:
         return SupervisorPlan(
             task_type=task_type,

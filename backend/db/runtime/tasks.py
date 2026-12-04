@@ -744,6 +744,98 @@ async def claim_next_task(
     return updated
 
 
+async def reconcile_expired_task_leases(
+    session: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = 20,
+) -> int:
+    """Resolve lease-expired active tasks that cannot be reclaimed by claim_next_task."""
+    ts = ensure_utc(now) or utcnow()
+    orphaned_clause = sa.and_(
+        tasks_table.c.status.in_(tuple(ACTIVE_WORKER_STATUSES)),
+        tasks_table.c.lease_expires_at.is_not(None),
+        tasks_table.c.lease_expires_at <= ts,
+        sa.or_(
+            tasks_table.c.cancel_requested.is_(True),
+            tasks_table.c.attempt_count >= tasks_table.c.max_attempts,
+        ),
+    )
+    stmt = (
+        sa.select(tasks_table)
+        .where(orphaned_clause)
+        .order_by(tasks_table.c.lease_expires_at.asc(), tasks_table.c.id.asc())
+        .limit(limit)
+    )
+    if is_postgresql_session(session):
+        stmt = stmt.with_for_update(skip_locked=True)
+
+    candidates = (await session.execute(stmt)).mappings().all()
+    resolved = 0
+    for row in candidates:
+        cur_token = int(row.get("lease_fencing_token", 0))
+        is_cancel = bool(row.get("cancel_requested", False))
+        target_status = TaskStatus.cancelled if is_cancel else TaskStatus.failed
+        err_code = None if is_cancel else "WORKER_LEASE_EXPIRED_MAX_ATTEMPTS"
+        err_msg = (
+            None if is_cancel else "Worker lease expired after reaching maximum retry attempts."
+        )
+        updated = (
+            (
+                await session.execute(
+                    sa.update(tasks_table)
+                    .where(
+                        tasks_table.c.id == row["id"],
+                        tasks_table.c.status == row["status"],
+                        tasks_table.c.lease_fencing_token == cur_token,
+                    )
+                    .values(
+                        status=target_status.value,
+                        error_code=err_code,
+                        error_message=err_msg,
+                        locked_by=None,
+                        locked_at=None,
+                        lease_expires_at=None,
+                        lease_fencing_token=cur_token + 1,
+                        completed_at=ts,
+                        cancelled_at=ts if is_cancel else row.get("cancelled_at"),
+                        updated_at=ts,
+                    )
+                    .returning(tasks_table)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if updated is None:
+            continue
+        resolved += 1
+        await record_task_event(
+            session,
+            organization_id=updated["organization_id"],
+            task_id=updated["id"],
+            event_type=EventType.task_status if is_cancel else EventType.task_failed,
+            event_subtype="task.cancelled" if is_cancel else "task.failed",
+            data={
+                "task_id": str(updated["id"]),
+                "status": target_status.value,
+                "reason": "lease_expired_cancel" if is_cancel else "lease_expired_max_attempts",
+            },
+        )
+        await record_runtime_audit_event(
+            session,
+            organization_id=updated["organization_id"],
+            task_id=updated["id"],
+            actor_user_id=None,
+            actor_role="system",
+            event_type="worker.expired_lease_reconciled",
+            entity_type="task",
+            entity_id=updated["id"],
+            details={"resolved_status": target_status.value},
+        )
+    return resolved
+
+
 async def heartbeat_task_lease(
     session: AsyncSession,
     *,

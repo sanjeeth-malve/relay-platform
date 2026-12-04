@@ -21,7 +21,12 @@ from backend.auth.dependencies import (
     require_reviewer,
 )
 from backend.core.config import Settings, get_settings
-from backend.core.errors import BadRequestError, ForbiddenError, NotImplementedError_
+from backend.core.errors import (
+    BadRequestError,
+    ForbiddenError,
+    ServiceUnavailableError,
+    UnauthorizedError,
+)
 from backend.db.documents import verify_active_client_and_uploader
 from backend.main import create_app
 from backend.schemas.shared.enums import Role
@@ -158,8 +163,21 @@ def test_invalid_x_dev_role_returns_400_and_prod_mode_returns_501(client: TestCl
     prod_app.dependency_overrides[get_settings] = lambda: prod_settings
     prod_client = TestClient(prod_app)
     prod_resp = prod_client.get("/api/v1/auth/me", headers={"X-Dev-Role": "admin"})
-    assert prod_resp.status_code == 501
-    assert prod_resp.json()["error"]["code"] == "NOT_IMPLEMENTED"
+    assert prod_resp.status_code == 503
+    assert prod_resp.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+    configured_prod_settings = Settings(
+        AUTH_MODE="prod",
+        SUPABASE_URL="https://projref.supabase.co",
+        LLM_MODE="fake",
+        _env_file=None,
+    )
+    configured_prod_app = create_app(settings=configured_prod_settings)
+    configured_prod_app.dependency_overrides[get_settings] = lambda: configured_prod_settings
+    configured_prod_client = TestClient(configured_prod_app)
+    unauth_resp = configured_prod_client.get("/api/v1/auth/me", headers={"X-Dev-Role": "admin"})
+    assert unauth_resp.status_code == 401
+    assert unauth_resp.json()["error"]["code"] == "UNAUTHORIZED"
 
 
 async def test_direct_invalid_role_and_prod_mode_exceptions_and_require_reviewer() -> None:
@@ -167,9 +185,18 @@ async def test_direct_invalid_role_and_prod_mode_exceptions_and_require_reviewer
     with pytest.raises(BadRequestError, match="Invalid X-Dev-Role"):
         await get_current_user(settings=dev_settings, x_dev_role="unknown")
 
-    prod_settings = Settings(AUTH_MODE="prod", LLM_MODE="fake", _env_file=None)
-    with pytest.raises(NotImplementedError_, match="Phase 1A"):
-        await get_current_user(settings=prod_settings, x_dev_role="client")
+    unconfigured_prod = Settings(AUTH_MODE="prod", LLM_MODE="fake", _env_file=None)
+    with pytest.raises(ServiceUnavailableError):
+        await get_current_user(settings=unconfigured_prod, x_dev_role="client")
+
+    configured_prod = Settings(
+        AUTH_MODE="prod",
+        SUPABASE_URL="https://projref.supabase.co",
+        LLM_MODE="fake",
+        _env_file=None,
+    )
+    with pytest.raises(UnauthorizedError):
+        await get_current_user(settings=configured_prod, x_dev_role="client")
 
     client_ctx = AuthContext(
         user_id=DEV_CLIENT_USER_ID,

@@ -682,6 +682,22 @@ async def _load_entity_snapshot(
             .first()
         )
         return _scrub_nested(dict(row)) if row is not None else {}
+    if entity_type == "tax_return_draft":
+        from backend.db.tax.tables import tax_return_drafts_table
+
+        row = (
+            (
+                await session.execute(
+                    sa.select(tax_return_drafts_table).where(
+                        tax_return_drafts_table.c.organization_id == organization_id,
+                        tax_return_drafts_table.c.id == entity_id,
+                    )
+                )
+            )
+            .mappings()
+            .first()
+        )
+        return _scrub_nested(dict(row)) if row is not None else {}
     return {}
 
 

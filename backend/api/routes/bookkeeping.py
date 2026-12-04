@@ -13,9 +13,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.routes.documents import get_storage_client
-from backend.auth.dependencies import AuthContext, get_current_user, require_reviewer
+from backend.auth.dependencies import (
+    AuthContext,
+    RequestScopeInput,
+    get_current_user,
+    get_request_scope_input,
+    require_reviewer,
+    resolve_scoped_organization_id,
+)
 from backend.core.config import Settings, get_settings
-from backend.core.errors import BadRequestError, ForbiddenError, NotFoundError
+from backend.core.errors import BadRequestError, NotFoundError
 from backend.db.bookkeeping.accounting import (
     create_journal_entry,
     get_accounting_invoice,
@@ -43,7 +50,6 @@ from backend.db.bookkeeping.masters import (
     seed_default_chart_of_accounts,
     update_account,
     update_party,
-    verify_active_actor_profile,
 )
 from backend.db.bookkeeping.reconciliation import (
     create_bank_account,
@@ -126,7 +132,6 @@ from backend.schemas.reconciliation import (
     ReconciliationSessionReopenRequest,
 )
 from backend.schemas.reviews import ExtractionCorrectionRequest
-from backend.schemas.shared.enums import Role
 from backend.schemas.shared.pagination import PaginatedResponse
 from backend.services.bookkeeping.accounting import (
     approve_accounting_expense,
@@ -198,47 +203,53 @@ class ProposeAdjustmentResult(BaseModel):
     review_item_id: UUID
 
 
-def _resolve_target_org_id(
-    current_user: AuthContext, requested_organization_id: UUID | None
-) -> UUID:
-    if requested_organization_id is None:
-        return current_user.organization_id
-    if (
-        requested_organization_id != current_user.organization_id
-        and current_user.role == Role.client
-    ):
-        raise ForbiddenError(
-            "Client users cannot access another organization's bookkeeping records."
-        )
-    return requested_organization_id
-
-
 async def _resolve_verified_org_id(
     db_session: AsyncSession,
     *,
     current_user: AuthContext,
     requested_organization_id: UUID | None,
     action: str,
+    scope: RequestScopeInput,
     require_staff: bool = False,
 ) -> UUID:
-    target_org_id = _resolve_target_org_id(current_user, requested_organization_id)
-    await verify_active_actor_profile(
+    target_org_id = await resolve_scoped_organization_id(
         db_session,
-        organization_id=target_org_id,
-        actor_user_id=current_user.user_id,
-        actor_role=current_user.role.value,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=requested_organization_id,
         action=action,
         require_staff=require_staff,
     )
+    assert target_org_id is not None
     return target_org_id
 
 
 @asynccontextmanager
-async def _tx(db_session: AsyncSession) -> AsyncIterator[None]:
+async def _verified_tx(
+    db_session: AsyncSession,
+    *,
+    current_user: AuthContext,
+    requested_organization_id: UUID | None,
+    action: str,
+    scope: RequestScopeInput,
+    require_staff: bool = False,
+) -> AsyncIterator[UUID]:
     if db_session.in_transaction():
         await db_session.commit()
     async with db_session.begin():
-        yield
+        target_org_id = await resolve_scoped_organization_id(
+            db_session,
+            current_user=current_user,
+            settings=scope.settings,
+            x_organization_id=scope.x_organization_id,
+            requested_organization_id=requested_organization_id,
+            action=action,
+            require_staff=require_staff,
+            for_share_in_tx=True,
+        )
+        assert target_org_id is not None
+        yield target_org_id
 
 
 async def _read_bounded_csv_upload(file: UploadFile) -> bytes:
@@ -275,15 +286,16 @@ async def seed_coa_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> list[AccountOut]:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="seed default chart of accounts",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await seed_default_chart_of_accounts(
             db_session, organization_id=org_id, currency=currency
         )
@@ -297,15 +309,16 @@ async def create_account_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="create chart of accounts entries",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await create_account(
             db_session,
             organization_id=org_id,
@@ -322,12 +335,14 @@ async def list_accounts_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> list[AccountOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list accounts",
+        scope=scope,
     )
     return await list_accounts(
         db_session, organization_id=org_id, account_type=account_type, active_only=active_only
@@ -341,15 +356,16 @@ async def update_account_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="update chart of accounts entries",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await update_account(
             db_session,
             organization_id=org_id,
@@ -366,15 +382,16 @@ async def delete_account_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> None:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="delete chart of accounts entries",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         await delete_account(
             db_session,
             organization_id=org_id,
@@ -399,15 +416,16 @@ async def create_period_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> FinancialPeriodOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="create financial periods",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await create_financial_period(
             db_session,
             organization_id=org_id,
@@ -422,12 +440,14 @@ async def list_periods_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> list[FinancialPeriodOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list financial periods",
+        scope=scope,
     )
     return await list_financial_periods(db_session, organization_id=org_id)
 
@@ -438,9 +458,16 @@ async def close_period_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> FinancialPeriodOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="close period",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await close_financial_period(
             db_session,
             organization_id=org_id,
@@ -457,9 +484,16 @@ async def reopen_period_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> FinancialPeriodOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="reopen period",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await reopen_financial_period(
             db_session,
             organization_id=org_id,
@@ -485,14 +519,15 @@ async def create_party_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingPartyOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="create accounting party",
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await create_party(
             db_session,
             organization_id=org_id,
@@ -509,12 +544,14 @@ async def list_parties_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> list[AccountingPartyOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list accounting parties",
+        scope=scope,
     )
     return await list_parties(
         db_session, organization_id=org_id, party_type=party_type, active_only=active_only
@@ -527,12 +564,14 @@ async def get_party_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingPartyOut:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="get accounting party",
+        scope=scope,
     )
     party = await get_party(db_session, organization_id=org_id, party_id=party_id)
     if party is None:
@@ -547,14 +586,15 @@ async def update_party_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingPartyOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="update accounting party",
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await update_party(
             db_session,
             organization_id=org_id,
@@ -571,9 +611,16 @@ async def post_party_opening_balance_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="post party opening balance",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await post_party_opening_balance(
             db_session,
             organization_id=org_id,
@@ -598,9 +645,16 @@ async def create_invoice_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingInvoiceOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="create invoice",
+        scope=scope,
+        require_staff=False,
+    ) as org_id:
         return await create_accounting_invoice(
             db_session,
             organization_id=org_id,
@@ -620,9 +674,16 @@ async def create_invoice_from_extraction_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingInvoiceOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="create invoice from extraction",
+        scope=scope,
+        require_staff=False,
+    ) as org_id:
         return await create_invoice_from_extraction(
             db_session,
             organization_id=org_id,
@@ -643,12 +704,14 @@ async def list_invoices_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> PaginatedResponse[AccountingInvoiceOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list invoices",
+        scope=scope,
     )
     items, total = await list_accounting_invoices(
         db_session,
@@ -671,12 +734,14 @@ async def get_invoice_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingInvoiceOut:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="get invoice",
+        scope=scope,
     )
     inv = await get_accounting_invoice(db_session, organization_id=org_id, invoice_id=invoice_id)
     if inv is None:
@@ -691,9 +756,16 @@ async def correct_invoice_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingInvoiceOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="correct invoice",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await correct_and_revalidate_invoice(
             db_session,
             organization_id=org_id,
@@ -710,9 +782,16 @@ async def approve_invoice_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingInvoiceOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="approve invoice",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await approve_accounting_invoice(
             db_session,
             organization_id=org_id,
@@ -729,9 +808,16 @@ async def post_invoice_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> InvoicePostResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="post invoice",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         inv, journal = await post_accounting_invoice(
             db_session,
             organization_id=org_id,
@@ -758,9 +844,16 @@ async def create_expense_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ExpenseOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="create expense",
+        scope=scope,
+        require_staff=False,
+    ) as org_id:
         return await create_accounting_expense(
             db_session,
             organization_id=org_id,
@@ -780,9 +873,16 @@ async def create_expense_from_extraction_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ExpenseOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="create expense from extraction",
+        scope=scope,
+        require_staff=False,
+    ) as org_id:
         return await create_expense_from_extraction(
             db_session,
             organization_id=org_id,
@@ -801,12 +901,14 @@ async def list_expenses_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> PaginatedResponse[ExpenseOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list expenses",
+        scope=scope,
     )
     items, total = await list_accounting_expenses(
         db_session,
@@ -826,10 +928,17 @@ async def approve_expense_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ExpenseOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
     req = payload or ExpenseApproveRequest()
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="approve expense",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await approve_accounting_expense(
             db_session,
             organization_id=org_id,
@@ -847,9 +956,16 @@ async def post_expense_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ExpensePostResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="post expense",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         exp, journal = await post_accounting_expense(
             db_session,
             organization_id=org_id,
@@ -875,15 +991,16 @@ async def create_journal_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="create journal entries",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await create_journal_entry(
             db_session,
             organization_id=org_id,
@@ -903,12 +1020,14 @@ async def list_journals_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> PaginatedResponse[JournalEntryOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list journals",
+        scope=scope,
     )
     items, total = await list_journal_entries(
         db_session,
@@ -928,12 +1047,14 @@ async def get_journal_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="get journal entry",
+        scope=scope,
     )
     journal = await get_journal_entry(db_session, organization_id=org_id, journal_id=journal_id)
     if journal is None:
@@ -948,15 +1069,16 @@ async def update_journal_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="update draft journal entries",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await update_draft_journal_entry(
             db_session,
             organization_id=org_id,
@@ -973,9 +1095,16 @@ async def post_journal_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="post journal",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await post_draft_journal(
             db_session,
             organization_id=org_id,
@@ -992,9 +1121,16 @@ async def reverse_journal_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="reverse journal",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await reverse_posted_journal(
             db_session,
             organization_id=org_id,
@@ -1018,12 +1154,14 @@ async def get_general_ledger_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> GeneralLedgerOut:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="view general ledger",
+        scope=scope,
     )
     return await get_general_ledger(
         db_session,
@@ -1048,12 +1186,14 @@ async def get_trial_balance_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> TrialBalanceOut:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="view trial balance",
+        scope=scope,
     )
     return await get_trial_balance(
         db_session,
@@ -1080,12 +1220,14 @@ async def list_reviews_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> PaginatedResponse[BookkeepingReviewItemOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list bookkeeping reviews",
+        scope=scope,
     )
     items, total = await list_review_items(
         db_session,
@@ -1108,9 +1250,16 @@ async def decide_review_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BookkeepingReviewItemOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="decide review",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await resolve_bookkeeping_review(
             db_session,
             organization_id=org_id,
@@ -1130,12 +1279,14 @@ async def list_audit_events_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> PaginatedResponse[BookkeepingAuditEventOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list bookkeeping audit events",
+        scope=scope,
     )
     items, total = await list_audit_events(
         db_session,
@@ -1165,15 +1316,16 @@ async def create_bank_account_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BankAccountOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="create bank account",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await create_bank_account(
             db_session,
             organization_id=org_id,
@@ -1190,15 +1342,16 @@ async def update_bank_account_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BankAccountOut:
-    org_id = await _resolve_verified_org_id(
+    async with _verified_tx(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="update bank account",
         require_staff=True,
-    )
-    async with _tx(db_session):
+        scope=scope,
+    ) as org_id:
         return await update_bank_account(
             db_session,
             organization_id=org_id,
@@ -1215,12 +1368,14 @@ async def list_bank_accounts_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> list[BankAccountOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list bank accounts",
+        scope=scope,
     )
     return await list_bank_accounts(db_session, organization_id=org_id, active_only=active_only)
 
@@ -1237,8 +1392,16 @@ async def import_csv_statement_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BankStatementImportResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
+    await _resolve_verified_org_id(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="import csv statement",
+        scope=scope,
+        require_staff=False,
+    )
     col_map: BankCsvColumnMap | None = None
     if column_map_json:
         try:
@@ -1247,7 +1410,14 @@ async def import_csv_statement_endpoint(
             raise BadRequestError(f"Invalid column_map_json payload: {exc}") from exc
 
     raw_bytes = await _read_bounded_csv_upload(file)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="import csv statement",
+        scope=scope,
+        require_staff=False,
+    ) as org_id:
         return await import_csv_bank_statement(
             db_session,
             organization_id=org_id,
@@ -1271,9 +1441,16 @@ async def import_pdf_statement_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BankStatementImportResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="import pdf statement",
+        scope=scope,
+        require_staff=False,
+    ) as org_id:
         return await import_pdf_bank_statement_from_extraction(
             db_session,
             organization_id=org_id,
@@ -1294,12 +1471,14 @@ async def list_bank_transactions_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> PaginatedResponse[BankTransactionOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list bank transactions",
+        scope=scope,
     )
     items, total = await list_bank_transactions(
         db_session,
@@ -1325,9 +1504,16 @@ async def run_matching_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> MatchRunResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="run matching",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await run_deterministic_matching(
             db_session,
             organization_id=org_id,
@@ -1344,9 +1530,16 @@ async def manual_match_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ManualMatchResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="manual match",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         txn, link = await apply_manual_match(
             db_session,
             organization_id=org_id,
@@ -1367,9 +1560,16 @@ async def unmatch_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BankTransactionOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="unmatch",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await unmatch_bank_transaction(
             db_session,
             organization_id=org_id,
@@ -1389,12 +1589,14 @@ async def adjustment_suggestion_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BankAdjustmentSuggestionOut:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="get bank adjustment suggestion",
+        scope=scope,
     )
     return await suggest_bank_adjustment(
         db_session, organization_id=org_id, bank_transaction_id=bank_transaction_id
@@ -1411,10 +1613,17 @@ async def propose_adjustment_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ProposeAdjustmentResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
     req = payload or BankAdjustmentProposalRequest(bank_transaction_id=bank_transaction_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="propose adjustment",
+        scope=scope,
+        require_staff=False,
+    ) as org_id:
         review_id = await propose_bank_adjustment_for_review(
             db_session,
             organization_id=org_id,
@@ -1437,10 +1646,17 @@ async def approve_adjustment_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BankAdjustmentApproveResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
     req = payload or BankAdjustmentApproveRequest()
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="approve adjustment",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await approve_and_post_bank_adjustment(
             db_session,
             organization_id=org_id,
@@ -1466,9 +1682,16 @@ async def create_session_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ReconciliationSessionOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="create session",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await create_reconciliation_session(
             db_session,
             organization_id=org_id,
@@ -1485,12 +1708,14 @@ async def list_sessions_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> list[ReconciliationSessionOut]:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list reconciliation sessions",
+        scope=scope,
     )
     return await list_reconciliation_sessions(
         db_session,
@@ -1506,12 +1731,14 @@ async def get_session_report_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ReconciliationReportOut:
     org_id = await _resolve_verified_org_id(
         db_session,
         current_user=current_user,
         requested_organization_id=organization_id,
         action="view reconciliation session report",
+        scope=scope,
     )
     return await compute_reconciliation_report(
         db_session, organization_id=org_id, session_id=session_id
@@ -1527,9 +1754,16 @@ async def complete_session_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ReconciliationSessionOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="complete session",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await complete_reconciliation(
             db_session,
             organization_id=org_id,
@@ -1549,9 +1783,16 @@ async def reopen_session_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ReconciliationSessionOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="reopen session",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await reopen_reconciliation(
             db_session,
             organization_id=org_id,
@@ -1577,10 +1818,18 @@ async def extract_document_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     storage_client: SupabaseStorageClient = Depends(get_storage_client),
     settings: Settings = Depends(get_settings),
 ) -> DocumentIntelligenceResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
+    org_id = await _resolve_verified_org_id(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="extract document",
+        scope=scope,
+        require_staff=False,
+    )
     req = payload or DocumentExtractRequest()
     return await tool_extract_document(
         db_session,
@@ -1609,6 +1858,7 @@ async def list_document_extractions_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     settings: Settings = Depends(get_settings),
 ) -> list[DocumentExtractionOut]:
     org_id = await _resolve_verified_org_id(
@@ -1616,6 +1866,7 @@ async def list_document_extractions_endpoint(
         current_user=current_user,
         requested_organization_id=organization_id,
         action="list document extractions",
+        scope=scope,
     )
     return await list_document_extractions_for_document(
         db_session,
@@ -1637,10 +1888,17 @@ async def correct_extraction_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     settings: Settings = Depends(get_settings),
 ) -> DocumentExtractionOut:
-    org_id = _resolve_target_org_id(current_user, organization_id)
-    async with _tx(db_session):
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="correct extraction",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
         return await correct_document_extraction(
             db_session,
             organization_id=org_id,
@@ -1665,9 +1923,17 @@ async def get_period_close_status_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     settings: Settings = Depends(get_settings),
 ) -> MonthlyClosePeriodSummary:
-    org_id = _resolve_target_org_id(current_user, organization_id)
+    org_id = await _resolve_verified_org_id(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="get period close status",
+        scope=scope,
+        require_staff=False,
+    )
     return await get_period_close_status(
         db_session,
         organization_id=org_id,
@@ -1689,10 +1955,18 @@ async def run_monthly_close_endpoint(
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(require_reviewer),
     db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     storage_client: SupabaseStorageClient = Depends(get_storage_client),
     settings: Settings = Depends(get_settings),
 ) -> MonthlyCloseRunResult:
-    org_id = _resolve_target_org_id(current_user, organization_id)
+    org_id = await _resolve_verified_org_id(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="run monthly close",
+        scope=scope,
+        require_staff=True,
+    )
     req = payload or MonthlyCloseApiRunRequest()
     domain_request = MonthlyCloseRunRequest(
         period=period,

@@ -13,10 +13,21 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.auth.dependencies import AuthContext, get_current_user
+from backend.auth.dependencies import (
+    AuthContext,
+    RequestScopeInput,
+    get_current_user,
+    get_request_scope_input,
+    resolve_scoped_organization_id,
+    revalidate_actor_membership_in_tx,
+)
 from backend.core.config import Settings, get_settings
-from backend.core.errors import BadRequestError, ForbiddenError, NotFoundError
-from backend.db.bookkeeping.masters import verify_active_actor_profile
+from backend.core.errors import (
+    BadRequestError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+)
 from backend.db.runtime.tasks import (
     cancel_task as repo_cancel_task,
 )
@@ -35,10 +46,11 @@ from backend.db.runtime.tools import (
     list_tool_executions_for_task,
 )
 from backend.db.session import get_db_manager, get_db_session
-from backend.schemas.shared.enums import Role, TaskStatus, TaskType
+from backend.schemas.shared.enums import TaskStatus, TaskType
 from backend.schemas.shared.tasks import TaskCreate, TaskEvent, TaskOut
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+DEFAULT_SSE_POLL_INTERVAL_SECONDS = 0.5
 
 _TERMINAL_OR_PAUSED_STATUSES: frozenset[str] = frozenset(
     {
@@ -122,17 +134,6 @@ class TaskToolExecutionOut(BaseModel):
     created_at: datetime
 
 
-def _resolve_target_org(current_user: AuthContext, requested_organization_id: UUID | None) -> UUID:
-    if requested_organization_id is None:
-        return current_user.organization_id
-    if (
-        current_user.role == Role.client
-        and requested_organization_id != current_user.organization_id
-    ):
-        raise ForbiddenError("Client users cannot access another organization's tasks.")
-    return requested_organization_id
-
-
 async def _end_read_tx_cleanly(session: AsyncSession) -> None:
     if session.in_transaction():
         await session.rollback()
@@ -152,15 +153,34 @@ def _format_sse_event(event: TaskEvent) -> str:
 async def create_task(
     payload: TaskCreate,
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> TaskOut:
     """Enqueue a task for the polling worker (never runs agents in BackgroundTasks)."""
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        action="create task",
+        require_staff=False,
+    )
+    assert target_org is not None
     secrets = settings.secret_values()
-    if session.in_transaction():
+
+    async def _do_create() -> TaskOut:
+        await revalidate_actor_membership_in_tx(
+            session,
+            current_user=current_user,
+            settings=scope.settings,
+            organization_id=target_org,
+            action="create task",
+            require_staff=False,
+        )
         task_out, _created = await create_or_get_task(
             session,
-            organization_id=current_user.organization_id,
+            organization_id=target_org,
             created_by=current_user.user_id,
             actor_role=current_user.role,
             payload=payload,
@@ -168,16 +188,11 @@ async def create_task(
         )
         return task_out
 
+    if session.in_transaction():
+        return await _do_create()
+
     async with session.begin():
-        task_out, _created = await create_or_get_task(
-            session,
-            organization_id=current_user.organization_id,
-            created_by=current_user.user_id,
-            actor_role=current_user.role,
-            payload=payload,
-            secrets=secrets,
-        )
-    return task_out
+        return await _do_create()
 
 
 @router.get(
@@ -192,18 +207,20 @@ async def list_tasks(
     status: TaskStatus | None = Query(default=None),
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> TaskListResponse:
-    target_org = _resolve_target_org(current_user, organization_id)
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="list tasks",
+        require_staff=False,
+    )
+    assert target_org is not None
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=target_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="list tasks",
-            require_staff=False,
-        )
         items, total = await repo_list_tasks(
             session,
             organization_id=target_org,
@@ -226,19 +243,20 @@ async def get_task(
     task_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> TaskDetailOut:
-    target_org = _resolve_target_org(current_user, organization_id)
+    scoped_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="get task details",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=target_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="get task details",
-            require_staff=False,
-        )
-        scoped_org = target_org if current_user.role == Role.client else organization_id
         row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
         if row is None:
             raise NotFoundError(f"Task {task_id} was not found.")
@@ -271,17 +289,26 @@ async def cancel_task(
     task_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> TaskOut:
-    target_org = _resolve_target_org(current_user, organization_id)
-    scoped_org = target_org if current_user.role == Role.client else organization_id
+    scoped_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="cancel task",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
 
     async def _do_cancel(s: AsyncSession) -> TaskOut:
-        await verify_active_actor_profile(
+        await revalidate_actor_membership_in_tx(
             s,
-            organization_id=target_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
+            current_user=current_user,
+            settings=scope.settings,
+            organization_id=scoped_org,
             action="cancel task",
             require_staff=False,
         )
@@ -308,19 +335,20 @@ async def get_task_agent_runs(
     task_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[TaskAgentRunOut]:
-    target_org = _resolve_target_org(current_user, organization_id)
-    scoped_org = target_org if current_user.role == Role.client else organization_id
+    scoped_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="list task agent runs",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=target_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="list task agent runs",
-            require_staff=False,
-        )
         row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
         if row is None:
             raise NotFoundError(f"Task {task_id} was not found.")
@@ -341,19 +369,20 @@ async def get_task_tool_executions(
     task_id: UUID,
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[TaskToolExecutionOut]:
-    target_org = _resolve_target_org(current_user, organization_id)
-    scoped_org = target_org if current_user.role == Role.client else organization_id
+    scoped_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="list task tool executions",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=target_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="list task tool executions",
-            require_staff=False,
-        )
         row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
         if row is None:
             raise NotFoundError(f"Task {task_id} was not found.")
@@ -377,6 +406,7 @@ async def stream_task_events(
     max_follow_seconds: float = Query(default=10.0, ge=0.1, le=120.0),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> StreamingResponse:
     """Replay persisted task_events after Last-Event-ID and optionally follow live updates."""
@@ -389,17 +419,17 @@ async def stream_task_events(
         if resume_after < 0:
             raise BadRequestError("Last-Event-ID header must be non-negative.")
 
-    target_org = _resolve_target_org(current_user, organization_id)
-    scoped_org = target_org if current_user.role == Role.client else organization_id
+    scoped_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="stream task events",
+        require_staff=False,
+        allow_unscoped_staff_in_dev=True,
+    )
     try:
-        await verify_active_actor_profile(
-            session,
-            organization_id=target_org,
-            actor_user_id=current_user.user_id,
-            actor_role=current_user.role.value,
-            action="stream task events",
-            require_staff=False,
-        )
         task_row = await get_task_row(session, task_id=task_id, organization_id=scoped_org)
         if task_row is None:
             raise NotFoundError(f"Task {task_id} was not found.")
@@ -429,7 +459,7 @@ async def stream_task_events(
             return
 
         elapsed = 0.0
-        poll_interval = 0.5
+        poll_interval = DEFAULT_SSE_POLL_INTERVAL_SECONDS
         heartbeat_counter = 0
         while elapsed < max_follow_seconds:
             if await request.is_disconnected():
@@ -438,6 +468,20 @@ async def stream_task_events(
             elapsed += poll_interval
             heartbeat_counter += 1
             async with db_manager.session() as poll_sess:
+                try:
+                    await resolve_scoped_organization_id(
+                        poll_sess,
+                        current_user=current_user,
+                        settings=scope.settings,
+                        x_organization_id=scope.x_organization_id,
+                        requested_organization_id=resolved_org,
+                        action="continue streaming task events",
+                        require_staff=False,
+                        allow_unscoped_staff_in_dev=True,
+                        verify_actor_in_dev=True,
+                    )
+                except (BadRequestError, ForbiddenError, UnauthorizedError):
+                    return
                 new_events = await list_task_events(
                     poll_sess,
                     organization_id=resolved_org,
@@ -448,7 +492,7 @@ async def stream_task_events(
             for ev in new_events:
                 cursor = max(cursor, ev.id)
                 yield _format_sse_event(ev)
-            if row is not None and row["status"] in _TERMINAL_OR_PAUSED_STATUSES:
+            if row is None or row["status"] in _TERMINAL_OR_PAUSED_STATUSES:
                 return
             if heartbeat_counter % 4 == 0:
                 yield ": keepalive\n\n"

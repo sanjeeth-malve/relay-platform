@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, suppress
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -19,8 +20,9 @@ from backend.agents.framework.models import (
     AgentState,
     AgentToolInvocationRecord,
 )
+from backend.auth.dependencies import verify_runtime_org_and_actor
 from backend.core.config import Settings, get_settings
-from backend.core.errors import BadGatewayError, ForbiddenError, NotFoundError, RelayError
+from backend.core.errors import BadGatewayError, RelayError
 from backend.core.events import (
     RuntimeEventSink,
     emit_runtime_event,
@@ -33,10 +35,12 @@ from backend.core.llm import (
     LLMMessage,
     LLMToolDeclaration,
     LLMToolResponse,
+    format_pydantic_validation_error,
+    resolve_active_model_id,
     resolve_agent_model_client,
+    resolve_llm_provider,
+    resolve_persisted_llm_mode,
 )
-from backend.db.bookkeeping.masters import verify_active_actor_profile
-from backend.db.document_extractions import get_client_identity
 from backend.db.runtime.tools import complete_agent_run, create_agent_run
 from backend.schemas.shared.agents import AgentResult
 from backend.schemas.shared.enums import AgentResultStatus, EventType
@@ -190,20 +194,15 @@ async def _default_agent_context_verifier(
     ctx: ExecutionContext,
     require_staff: bool = False,
 ) -> None:
-    if ctx.auth_mode == "prod":
-        raise ForbiddenError(
-            "AUTH_MODE=prod execution is blocked until Lead JWT verification is implemented."
-        )
-    client = await get_client_identity(session, organization_id=organization_id)
-    if client is None:
-        raise NotFoundError(f"Organization {organization_id} was not found or is inactive.")
-    await verify_active_actor_profile(
+    await verify_runtime_org_and_actor(
         session,
         organization_id=organization_id,
-        actor_user_id=ctx.user_id,
-        actor_role=ctx.role.value,
-        action=f"run agent '{ctx.agent_name}'",
+        user_id=ctx.user_id,
+        role=ctx.role,
+        auth_mode=ctx.auth_mode,
+        system_execution=ctx.system_execution,
         require_staff=require_staff,
+        action=f"run agent '{ctx.agent_name}'",
     )
 
 
@@ -243,9 +242,7 @@ def _parse_validated_decision(gen: LLMGenerationResult) -> AgentFinalDecision:
         try:
             return AgentFinalDecision.model_validate(gen.structured_data)
         except ValidationError as exc:
-            first = exc.errors()[0] if exc.errors() else {"msg": "Schema validation failed."}
-            loc = ".".join(str(p) for p in first.get("loc", ()))
-            detail = f"{loc}: {first.get('msg')}" if loc else str(first.get("msg"))
+            detail = format_pydantic_validation_error(exc)
             raise ModelOutputValidationError(
                 "INVALID_MODEL_OUTPUT", f"Structured model output failed validation ({detail})."
             ) from exc
@@ -272,9 +269,7 @@ def _parse_validated_decision(gen: LLMGenerationResult) -> AgentFinalDecision:
         try:
             return AgentFinalDecision.model_validate(loaded)
         except ValidationError as exc:
-            first = exc.errors()[0] if exc.errors() else {"msg": "Schema validation failed."}
-            loc = ".".join(str(p) for p in first.get("loc", ()))
-            detail = f"{loc}: {first.get('msg')}" if loc else str(first.get("msg"))
+            detail = format_pydantic_validation_error(exc)
             raise ModelOutputValidationError(
                 "INVALID_MODEL_OUTPUT",
                 f"Model output failed AgentFinalDecision schema validation ({detail}).",
@@ -424,11 +419,17 @@ async def run_agent(
             needs_review=False,
         )
 
-    if bound_context.auth_mode == "prod":
+    if cfg.AUTH_MODE == "prod" and bound_context.auth_mode != "prod":
+        bound_context = bound_context.model_copy(update={"auth_mode": "prod"})
+    if (
+        bound_context.system_execution
+        and bound_context.auth_mode == "prod"
+        and bound_context.task_id is None
+    ):
         return AgentResult(
             agent_name=agent_spec.name,
             status=AgentResultStatus.failed,
-            errors=["AUTH_MODE=prod agent execution is blocked until Lead JWT verification lands."],
+            errors=["System execution context in AUTH_MODE=prod requires a valid task_id."],
             confidence=0.0,
             needs_review=False,
         )
@@ -438,11 +439,10 @@ async def run_agent(
         validated_task_model = agent_spec.input_schema.model_validate(task_input)
         clean_input = validated_task_model.model_dump(mode="json")
     except ValidationError as exc:
-        first = exc.errors()[0] if exc.errors() else {"msg": "Invalid task input."}
         return AgentResult(
             agent_name=agent_spec.name,
             status=AgentResultStatus.failed,
-            errors=[sanitize_text(str(first), settings=cfg)],
+            errors=[format_pydantic_validation_error(exc, settings=cfg)],
             confidence=0.0,
             needs_review=False,
         )
@@ -486,15 +486,22 @@ async def run_agent(
         settings=cfg,
     )
 
+    provider_name = resolve_llm_provider(cfg)
+    persisted_llm_mode = resolve_persisted_llm_mode(cfg)
+    active_model_id = resolve_active_model_id(cfg)
     default_fake = (
         agent_spec.default_fake_planner(clean_input, bound_context)
-        if cfg.LLM_MODE == "fake" and agent_spec.default_fake_planner is not None
+        if provider_name == "fake" and agent_spec.default_fake_planner is not None
         else None
     )
     client = resolve_agent_model_client(
         cfg,
         model_client=model_client,
         default_fake_client=default_fake,
+        correlation_id=str(bound_context.task_id) if bound_context.task_id else str(agent_run_id),
+    )
+    owns_managed_client = (
+        model_client is None and hasattr(client, "__aenter__") and hasattr(client, "__aexit__")
     )
     run_persisted = await _record_agent_run_start_safely(
         session,
@@ -503,8 +510,8 @@ async def run_agent(
         task_id=bound_context.task_id,
         agent_name=agent_spec.name,
         step_name=str(clean_input.get("mode") or clean_input.get("step_name") or "agent_loop"),
-        llm_mode=cfg.LLM_MODE,
-        model_id=cfg.GEMINI_MODEL or None,
+        llm_mode=persisted_llm_mode,
+        model_id=active_model_id,
         input_summary=clean_input,
         settings=cfg,
     )
@@ -525,7 +532,10 @@ async def run_agent(
         settings=cfg,
     )
 
+    exit_stack = AsyncExitStack()
     try:
+        if owns_managed_client:
+            await exit_stack.enter_async_context(client)  # type: ignore[arg-type]
         for step in range(1, agent_spec.max_steps + 1):
             state.step_count = step
             await emit_runtime_event(
@@ -586,11 +596,21 @@ async def run_agent(
                     ):
                         break
                     last_llm_exc = exc
-                    retryable = isinstance(exc, (BadGatewayError, TimeoutError))
+                    client_handles_retries = bool(getattr(client, "handles_retries", False))
+                    exc_retryable = bool(getattr(exc, "retryable", True))
+                    retryable = (
+                        isinstance(exc, (BadGatewayError, TimeoutError))
+                        and exc_retryable
+                        and not client_handles_retries
+                    )
                     if attempt < agent_spec.max_retries and retryable:
                         await sleep_fn(agent_spec.retry_backoff_seconds * (2**attempt))
                         continue
                     safe_err = sanitize_text(str(exc) or exc.__class__.__name__, settings=cfg)
+                    err_category = getattr(exc, "error_category", None)
+                    is_transient_failure = (
+                        isinstance(exc, (BadGatewayError, TimeoutError)) and exc_retryable
+                    )
                     await emit_runtime_event(
                         event_sink,
                         event_type=EventType.agent_completed,
@@ -620,6 +640,8 @@ async def run_agent(
                         data={
                             "agent_run_id": str(agent_run_id),
                             "error_code": getattr(exc, "code", "LLM_ERROR"),
+                            "error_category": err_category,
+                            "retryable": is_transient_failure,
                             "tool_invocations": [
                                 r.model_dump(mode="json") for r in state.tool_invocations
                             ],
@@ -676,14 +698,28 @@ async def run_agent(
             assert gen_result is not None, str(last_llm_exc)
 
             if gen_result.tool_calls:
+                deduped_calls = []
+                seen_call_ids: set[str] = set()
+                for tc in gen_result.tool_calls:
+                    if tc.id in seen_call_ids:
+                        continue
+                    seen_call_ids.add(tc.id)
+                    deduped_calls.append(tc)
+
                 state.messages.append(
-                    LLMMessage(role="model", text=gen_result.text, tool_calls=gen_result.tool_calls)
+                    LLMMessage(role="model", text=gen_result.text, tool_calls=deduped_calls)
                 )
                 tool_responses: list[LLMToolResponse] = []
                 approval_blocker: ToolResult | None = None
+                seen_invocations: dict[tuple[str, str], ToolResult] = {}
 
-                for tc in gen_result.tool_calls:
-                    tool_res = await adapter.invoke(tc.name, tc.arguments, call_id=tc.id)
+                for tc in deduped_calls:
+                    inv_key = (tc.name, json.dumps(tc.arguments, sort_keys=True, default=str))
+                    if inv_key in seen_invocations:
+                        tool_res = seen_invocations[inv_key]
+                    else:
+                        tool_res = await adapter.invoke(tc.name, tc.arguments, call_id=tc.id)
+                        seen_invocations[inv_key] = tool_res
                     tool_responses.append(
                         LLMToolResponse(
                             name=tc.name,
@@ -900,3 +936,6 @@ async def run_agent(
             settings=cfg,
         )
         raise
+    finally:
+        with suppress(Exception):
+            await asyncio.shield(exit_stack.aclose())

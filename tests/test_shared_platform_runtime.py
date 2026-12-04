@@ -920,12 +920,30 @@ async def test_supervisor_unsupported_verifier_fail_closed_cancel_and_422_json()
         assert any("over-allocated" in b.lower() for b in verdict.blockers)
         assert any("not closed" in b.lower() for b in verdict.blockers)
 
-        # AUTH_MODE=prod fails closed on /tasks, /reviews, and run_worker_once
-        prod_http = _http_client(session, auth_mode="prod")
-        assert prod_http.get("/api/v1/tasks").status_code == 501
-        assert prod_http.get("/api/v1/reviews").status_code == 501
-        with pytest.raises(ForbiddenError):
-            await run_worker_once(factory, settings=_settings(auth_mode="prod"))
+        # AUTH_MODE=prod fails closed on unconfigured JWKS (503) and missing Bearer tokens (401)
+        prod_unconf = _http_client(session, auth_mode="prod")
+        assert prod_unconf.get("/api/v1/tasks").status_code == 503
+        assert prod_unconf.get("/api/v1/reviews").status_code == 503
+
+        prod_cfg = Settings(
+            AUTH_MODE="prod",
+            SUPABASE_URL="https://projref.supabase.co",
+            LLM_MODE="fake",
+            _env_file=None,
+        )
+        prod_app = create_app(settings=prod_cfg)
+        prod_app.dependency_overrides[get_settings] = lambda: prod_cfg
+        prod_http = TestClient(prod_app)
+        assert prod_http.get("/api/v1/tasks").status_code == 401
+        assert prod_http.get("/api/v1/reviews").status_code == 401
+        # Queued staff task without active staff_organization_memberships fails closed in prod
+        assert await run_worker_once(factory, settings=_settings(auth_mode="prod")) is True
+        from backend.db.runtime.tasks import get_task_row
+
+        t_v_row = await get_task_row(session, task_id=t_v.id, organization_id=ORG_A)
+        assert t_v_row is not None
+        assert t_v_row["status"] in ("queued", "failed")
+        assert t_v_row["error_code"] is not None
     finally:
         await session.close()
 

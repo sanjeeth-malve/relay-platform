@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.auth.dependencies import AuthContext
 from backend.core.config import Settings
-from backend.core.errors import ForbiddenError, NotImplementedError_
+from backend.core.errors import ForbiddenError
 from backend.core.events import InMemoryRuntimeEventSink
 from backend.db.bookkeeping.masters import list_audit_events, seed_default_chart_of_accounts
 from backend.db.documents import clients_table, user_profiles_table
@@ -336,12 +336,32 @@ def test_execution_context_from_auth_boundaries() -> None:
     )
     assert rev_ctx.organization_id == ORG_B
 
-    # AUTH_MODE=prod fails closed until Lead JWT verification lands
-    with pytest.raises(NotImplementedError_):
+    # AUTH_MODE=prod preserves tenant boundaries on ExecutionContext construction
+    prod_ctx = ExecutionContext.from_auth_context(
+        client_auth,
+        agent_name="bookkeeping",
+        allowed_tools=["bookkeeping.list_accounts"],
+        settings=prod_cfg,
+    )
+    assert prod_ctx.organization_id == ORG_A
+    assert prod_ctx.auth_mode == "prod"
+
+    with pytest.raises(ForbiddenError):
         ExecutionContext.from_auth_context(
-            client_auth,
+            reviewer_auth,
             agent_name="bookkeeping",
             allowed_tools=["bookkeeping.list_accounts"],
+            organization_id=ORG_B,
+            settings=prod_cfg,
+        )
+
+    with pytest.raises(ForbiddenError):
+        ExecutionContext.for_system(
+            organization_id=ORG_A,
+            user_id=CLIENT_A,
+            agent_name="tax",
+            allowed_tools=["tax.prepare_gstr1"],
+            task_id=None,
             settings=prod_cfg,
         )
 

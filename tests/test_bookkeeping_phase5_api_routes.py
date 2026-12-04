@@ -252,7 +252,7 @@ async def test_bookkeeping_document_extract_and_list_extractions_routes() -> Non
         assert http.post(f"/api/v1/bookkeeping/documents/{doc_b}/extract").status_code == 404
         assert http.get(f"/api/v1/bookkeeping/documents/{doc_b}/extractions").status_code == 404
 
-        # Invalid/system X-Dev-Role cannot escalate privileges; AUTH_MODE=prod fails closed (501)
+        # Invalid/system X-Dev-Role cannot escalate privileges; AUTH_MODE=prod fails closed
         assert (
             http.post(
                 f"/api/v1/bookkeeping/documents/{doc_a}/extract",
@@ -260,13 +260,18 @@ async def test_bookkeeping_document_extract_and_list_extractions_routes() -> Non
             ).status_code
             == 400
         )
-        prod_settings = Settings(AUTH_MODE="prod", LLM_MODE="fake", _env_file=None)
+        prod_settings = Settings(
+            AUTH_MODE="prod",
+            SUPABASE_URL="https://projref.supabase.co",
+            LLM_MODE="fake",
+            _env_file=None,
+        )
         prod_app = create_app(settings=prod_settings)
         prod_app.dependency_overrides[get_settings] = lambda: prod_settings
         prod_http = TestClient(prod_app)
-        assert prod_http.post(f"/api/v1/bookkeeping/documents/{doc_a}/extract").status_code == 501
+        assert prod_http.post(f"/api/v1/bookkeeping/documents/{doc_a}/extract").status_code == 401
         assert (
-            prod_http.post("/api/v1/bookkeeping/periods/2026-11/monthly-close").status_code == 501
+            prod_http.post("/api/v1/bookkeeping/periods/2026-11/monthly-close").status_code == 401
         )
 
         # Inactive user profile fails closed even in AUTH_MODE=dev
@@ -475,9 +480,13 @@ def test_cr010_and_locked_lead_boundaries_remain_unmodified() -> None:
     # CR-011 approved workflow package contains only deterministic workflow orchestration.
     wf_dir = REPO_ROOT / "backend" / "workflows"
     children = sorted(p.name for p in wf_dir.iterdir() if p.name != "__pycache__")
-    assert children == [".gitkeep", "__init__.py", "execute_task.py", "hitl_reprocessing.py"], (
-        f"Unexpected files in {wf_dir}: {children}"
-    )
+    assert children == [
+        ".gitkeep",
+        "__init__.py",
+        "execute_task.py",
+        "gst_return_prep.py",
+        "hitl_reprocessing.py",
+    ], f"Unexpected files in {wf_dir}: {children}"
 
     # Unassigned domains must remain absent until explicit team split.
     for domain in ("claims", "hiring", "support"):

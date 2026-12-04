@@ -8,7 +8,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.auth.dependencies import AuthContext, get_current_user
+from backend.auth.dependencies import (
+    AuthContext,
+    RequestScopeInput,
+    get_current_user,
+    get_request_scope_input,
+    resolve_scoped_organization_id,
+)
 from backend.core.config import Settings, get_settings
 from backend.db.session import get_db_session
 from backend.integrations.supabase_storage import SupabaseStorageClient
@@ -69,14 +75,25 @@ async def upload_document(
     file: UploadFile = File(...),
     kind: DocumentKind = Form(DocumentKind.invoice),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
     storage_client: SupabaseStorageClient = Depends(get_storage_client),
     settings: Settings = Depends(get_settings),
 ) -> DocumentOut:
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        action="upload document",
+        require_staff=False,
+        verify_actor_in_dev=False,
+    )
+    assert target_org is not None
     content = await _read_bounded_upload(file)
     return await upload_document_service(
         session,
-        organization_id=current_user.organization_id,
+        organization_id=target_org,
         uploader_user_id=current_user.user_id,
         uploader_role=current_user.role,
         kind=kind,
@@ -91,20 +108,35 @@ async def upload_document(
 @router.get(
     "",
     response_model=PaginatedResponse[DocumentOut],
-    summary="List documents for the caller's organization (stub)",
+    summary="List documents for the authorized organization",
 )
 async def list_documents(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     kind: DocumentKind | None = Query(default=None),
     doc_status: DocumentStatus | None = Query(default=None, alias="status"),
+    organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> PaginatedResponse[DocumentOut]:
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="list documents",
+        require_staff=False,
+        verify_actor_in_dev=False,
+    )
+    assert target_org is not None
     return await list_client_documents(
         session,
-        organization_id=current_user.organization_id,
+        organization_id=target_org,
+        actor_user_id=current_user.user_id,
+        actor_role=current_user.role,
         limit=limit,
         offset=offset,
         kind=kind,
@@ -116,19 +148,34 @@ async def list_documents(
 @router.get(
     "/{document_id}",
     response_model=DocumentOut,
-    summary="Get document metadata by ID (stub)",
+    summary="Get document metadata by ID",
 )
 async def get_document(
     document_id: UUID,
+    organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
     storage_client: SupabaseStorageClient = Depends(get_storage_client),
     settings: Settings = Depends(get_settings),
 ) -> DocumentOut:
+    target_org = await resolve_scoped_organization_id(
+        session,
+        current_user=current_user,
+        settings=scope.settings,
+        x_organization_id=scope.x_organization_id,
+        requested_organization_id=organization_id,
+        action="get document details",
+        require_staff=False,
+        verify_actor_in_dev=False,
+    )
+    assert target_org is not None
     return await get_document_detail(
         session,
         document_id=document_id,
-        organization_id=current_user.organization_id,
+        organization_id=target_org,
+        actor_user_id=current_user.user_id,
+        actor_role=current_user.role,
         storage_client=storage_client,
         settings=settings,
     )

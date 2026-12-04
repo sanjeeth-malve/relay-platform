@@ -40,6 +40,7 @@ from backend.db.bookkeeping.tables import (
     utcnow,
 )
 from backend.db.documents import user_profiles_table
+from backend.db.tenancy import is_postgresql_session
 from backend.rules.bookkeeping.accounting_rules import (
     default_month_bounds,
     detect_potential_duplicate_parties,
@@ -1689,6 +1690,7 @@ async def verify_active_actor_profile(
     actor_role: str | None,
     action: str,
     require_staff: bool = True,
+    for_share: bool = False,
 ) -> None:
     """Verify actor credentials against persisted user_profiles (never trust bare IDs/roles)."""
     if actor_user_id is None or actor_role is None:
@@ -1701,15 +1703,10 @@ async def verify_active_actor_profile(
     elif actor_role not in (Role.client.value, Role.reviewer.value, Role.admin.value):
         raise ForbiddenError(f"Role '{actor_role}' is not authorized to {action}.")
 
-    profile = (
-        (
-            await session.execute(
-                sa.select(user_profiles_table).where(user_profiles_table.c.id == actor_user_id)
-            )
-        )
-        .mappings()
-        .first()
-    )
+    stmt = sa.select(user_profiles_table).where(user_profiles_table.c.id == actor_user_id)
+    if for_share and is_postgresql_session(session):
+        stmt = stmt.with_for_update(read=True)
+    profile = (await session.execute(stmt)).mappings().first()
     if profile is None or not bool(profile["is_active"]):
         raise ForbiddenError(f"Active user profile is required to {action}.")
     if profile["role"] != actor_role:

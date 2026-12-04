@@ -286,7 +286,7 @@ def _insert_doc(
 def test_agent_discovery_and_no_import_cycles() -> None:
     reg = discover_agents()
     agents = reg.list_agents()
-    assert [a.name for a in agents] == ["bookkeeping", "supervisor", "verifier"]
+    assert [a.name for a in agents] == ["bookkeeping", "supervisor", "tax", "verifier"]
     assert reg.get("bookkeeping") is BOOKKEEPING_AGENT
 
     with pytest.raises(AgentNotFoundError):

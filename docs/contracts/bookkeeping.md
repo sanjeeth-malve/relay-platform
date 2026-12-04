@@ -119,6 +119,19 @@
   - **Monthly Close & Reviews:** `bookkeeping.list_reviews` (`read`), `bookkeeping.get_period_close_status` (`read`), `bookkeeping.run_monthly_close` (`write`, hardcodes unapproved bank settlement gates `False`)
 - `BookkeepingLedgerReader` (`backend/services/bookkeeping/ledger_reader.py`) remains ready for Tax consumption.
 
+## Phase 8 Financial Statements, Reports & Exports
+
+1. **Read-Only Reporting Endpoints (`backend/api/routes/bookkeeping_reports.py`, `backend/services/bookkeeping/reports.py`):**
+   - `GET /api/v1/bookkeeping/reports/profit-and-loss`: Deterministic Profit & Loss (`Decimal`-only) across Operating Revenue (`4010`), COGS (`5010`), Operating Expenses (`5100-5200`), Other Income (`4900`), Other Expenses (`5900-5910`), plus explicit Unclassified Income/Expense disclosure rather than fabricated classifications; supports `compare_prior_period=true` with exact `Decimal` variances and percentages. Excludes `draft` journals; reversals offset originals transparently.
+   - `GET /api/v1/bookkeeping/reports/balance-sheet`: Cumulative Balance Sheet as of `as_of_date` or `period` closing date, preserving Indian FY (`Apr 1 - Mar 31`) split between `prior_earnings_retained` and `current_period_earnings`, honoring contra-equity (`3010 Owner Drawings`) and negative balances, exposing `is_balanced` and `imbalance_amount` without masking out-of-balance states, and flagging accounts lacking Current vs Non-Current COA metadata.
+   - `GET /api/v1/bookkeeping/reports/trial-balance`: Extended Trial Balance delegating directly to `get_trial_balance` to present Opening Dr/Cr, Period Activity Dr/Cr, and Closing Dr/Cr alongside opening/period/closing balance checks.
+   - `GET /api/v1/bookkeeping/reports/cash-flow`: Direct cash/bank counterparty attribution statement with explicit contra-transfer exclusion, assumptions, limitations, and exact cash reconciliation (`opening_cash_balance + net_cash_change == closing_cash_balance`).
+   - `GET /api/v1/bookkeeping/reports/general-ledger`: Wraps `get_general_ledger` with period/date filters, SQL-computed running balance, and full-set export paging.
+   - `GET /api/v1/bookkeeping/reports/gst-summary`: Management GST summary compiled strictly from active posted invoices (credit notes subtracted) and posted business expenses (draft/reversed/personal expenses excluded and counted), explicitly labelled as management-only and not a statutory GST return.
+2. **Authenticated Export Endpoint (`backend/services/bookkeeping/report_exports.py`):**
+   - `GET /api/v1/bookkeeping/reports/{report_type}/export?format=csv|xlsx|pdf` renders CSV (UTF-8 BOM + spreadsheet formula-injection neutralization), multi-sheet OOXML `.xlsx` (number/date formats + formula safety), and multi-page `.pdf` (`Helvetica`/`Helvetica-Bold`, INR formatting, organization header, period, generation timestamp, `Page X of Y` footer) strictly from the report models with zero duplicated calculation logic.
+   - All report and export endpoints enforce `_resolve_verified_org_id` tenant isolation (`403` for cross-tenant client requests).
+
 ## Open questions
 
 1. Production `AUTH_MODE=prod` Supabase JWKS/JWT verification (`SUPABASE_JWKS_URL` / `SUPABASE_JWT_SECRET` provisioning and `/api/v1/auth/me` prod claim/profile integration).

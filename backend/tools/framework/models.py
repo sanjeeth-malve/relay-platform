@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.auth.dependencies import AuthContext
 from backend.core.config import Settings, get_settings
-from backend.core.errors import ForbiddenError, NotImplementedError_
+from backend.core.errors import BadRequestError, ForbiddenError
 from backend.schemas.shared.enums import Role
 from backend.schemas.shared.primitives import UtcDatetime
 
@@ -47,6 +47,7 @@ class ExecutionContext(BaseModel):
     role: Role
     task_id: UUID | None = None
     agent_run_id: UUID | None = None
+    tool_execution_id: UUID | None = None
     agent_name: str = Field(min_length=1, max_length=64)
     allowed_tools: frozenset[str] = Field(default_factory=frozenset)
     auth_mode: Literal["dev", "prod"] = "dev"
@@ -66,20 +67,24 @@ class ExecutionContext(BaseModel):
     ) -> ExecutionContext:
         """Build a trusted ExecutionContext strictly from an authenticated AuthContext."""
         cfg = settings or get_settings()
-        if cfg.AUTH_MODE == "prod":
-            raise NotImplementedError_(
-                "AUTH_MODE=prod execution context cannot be created until Lead Supabase JWT "
-                "verification is implemented."
-            )
+        if not auth.is_active:
+            raise ForbiddenError("Inactive users cannot construct an ExecutionContext.")
 
         if organization_id is not None and organization_id != auth.organization_id:
             if auth.role == Role.client:
                 raise ForbiddenError(
                     "Client callers cannot bind ExecutionContext to another organization."
                 )
-            resolved_org = organization_id
+            if cfg.AUTH_MODE == "prod" and auth.organization_id is not None:
+                raise ForbiddenError(
+                    "ExecutionContext cannot override verified AuthContext organization_id."
+                )
+            resolved_org: UUID | None = organization_id
         else:
             resolved_org = auth.organization_id
+
+        if resolved_org is None:
+            raise BadRequestError("Target organization_id is required for ExecutionContext.")
 
         return cls(
             organization_id=resolved_org,
@@ -105,11 +110,11 @@ class ExecutionContext(BaseModel):
         agent_run_id: UUID | None = None,
         settings: Settings | None = None,
     ) -> ExecutionContext:
-        """Construct explicitly scoped non-consequential server execution context."""
+        """Construct explicitly task-scoped non-consequential server execution context."""
         cfg = settings or get_settings()
-        if cfg.AUTH_MODE == "prod":
-            raise NotImplementedError_(
-                "AUTH_MODE=prod system execution is unavailable without verified Lead runtime."
+        if cfg.AUTH_MODE == "prod" and task_id is None:
+            raise ForbiddenError(
+                "System ExecutionContext in AUTH_MODE=prod requires an originating task_id."
             )
         return cls(
             organization_id=organization_id,

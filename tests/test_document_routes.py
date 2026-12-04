@@ -954,17 +954,17 @@ def test_document_routes_auth_modes_and_invalid_dev_role() -> None:
     assert admin_harness.session.documents[admin_doc_id]["staff_uploaded_by"] == DEV_ADMIN_USER_ID
     assert admin_harness.session.documents[admin_doc_id]["staff_uploader_role"] == "admin"
 
-    # AUTH_MODE=prod retains 501 NOT_IMPLEMENTED across all document endpoints.
+    # AUTH_MODE=prod fails closed with 401 UNAUTHORIZED when Bearer token is missing.
     prod_harness = _build_route_harness(settings=_route_settings(auth_mode="prod"))
-    assert prod_harness.client.get("/api/v1/documents").status_code == 501
-    assert prod_harness.client.get(f"/api/v1/documents/{uuid4()}").status_code == 501
+    assert prod_harness.client.get("/api/v1/documents").status_code == 401
+    assert prod_harness.client.get(f"/api/v1/documents/{uuid4()}").status_code == 401
     prod_post = prod_harness.client.post(
         "/api/v1/documents",
         data={"kind": "invoice"},
         files={"file": ("inv.pdf", PDF_BYTES, "application/pdf")},
     )
-    assert prod_post.status_code == 501
-    assert prod_post.json()["error"]["code"] == "NOT_IMPLEMENTED"
+    assert prod_post.status_code == 401
+    assert prod_post.json()["error"]["code"] == "UNAUTHORIZED"
     assert prod_harness.storage_requests == []
 
 

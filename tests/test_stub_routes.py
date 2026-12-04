@@ -167,8 +167,21 @@ def test_auth_me_dev_role_switching_and_prod_501(client: TestClient) -> None:
     prod_app.dependency_overrides[get_settings] = lambda: prod_settings
     prod_client = TestClient(prod_app)
     prod_resp = prod_client.get("/api/v1/auth/me")
-    assert prod_resp.status_code == 501
-    assert prod_resp.json()["error"]["code"] == "NOT_IMPLEMENTED"
+    assert prod_resp.status_code == 503
+    assert prod_resp.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+
+    configured_prod_settings = Settings(
+        AUTH_MODE="prod",
+        SUPABASE_URL="https://projref.supabase.co",
+        LLM_MODE="fake",
+        _env_file=None,
+    )
+    configured_prod_app = create_app(settings=configured_prod_settings)
+    configured_prod_app.dependency_overrides[get_settings] = lambda: configured_prod_settings
+    configured_prod_client = TestClient(configured_prod_app)
+    unauth_resp = configured_prod_client.get("/api/v1/auth/me")
+    assert unauth_resp.status_code == 401
+    assert unauth_resp.json()["error"]["code"] == "UNAUTHORIZED"
 
 
 async def test_tasks_create_idempotency_list_get_cancel() -> None:

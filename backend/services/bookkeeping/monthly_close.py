@@ -76,6 +76,7 @@ from backend.db.document_extractions import (
     list_document_extractions,
 )
 from backend.db.documents import get_document_by_id, user_profiles_table
+from backend.db.tenancy import verify_staff_org_membership
 from backend.integrations.supabase_storage import SupabaseStorageClient
 from backend.rules.bookkeeping.monthly_close_rules import (
     BankAccountCloseEvidence,
@@ -2124,7 +2125,16 @@ async def _post_single_invoice_in_tx(
                 actor_role=actor_role,
                 action="post approved invoice",
                 require_staff=True,
+                for_share=True,
             )
+            if settings is not None and settings.AUTH_MODE == "prod":
+                await verify_staff_org_membership(
+                    session,
+                    user_id=actor_user_id,
+                    expected_role=Role(actor_role),
+                    organization_id=organization_id,
+                    for_share=True,
+                )
             await _verify_active_staff_user_id(
                 session,
                 user_id=locked_inv.reviewed_by,
@@ -2236,7 +2246,16 @@ async def _post_single_expense_in_tx(
                 actor_role=actor_role,
                 action="post approved expense",
                 require_staff=True,
+                for_share=True,
             )
+            if settings is not None and settings.AUTH_MODE == "prod":
+                await verify_staff_org_membership(
+                    session,
+                    user_id=actor_user_id,
+                    expected_role=Role(actor_role),
+                    organization_id=organization_id,
+                    for_share=True,
+                )
             posted_exp, journal = await post_accounting_expense(
                 session,
                 organization_id=organization_id,

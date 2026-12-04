@@ -46,6 +46,7 @@ from backend.db.runtime.tables import (
 )
 from backend.db.runtime.tasks import record_task_event
 from backend.db.runtime.tools import record_runtime_audit_event
+from backend.db.tenancy import verify_staff_org_membership
 from backend.schemas.accounting import (
     AccountingInvoiceCorrectionRequest,
     BookkeepingReviewStatus,
@@ -1233,6 +1234,7 @@ async def reassign_review_item(
     assignee_user_id: UUID,
     reason: str,
     ttl_minutes: int = 60,
+    enforce_org_membership: bool = False,
 ) -> Mapping[str, Any]:
     """Admin-only reassignment of an active review to another verified staff reviewer."""
     if actor_role != Role.admin.value:
@@ -1248,6 +1250,13 @@ async def reassign_review_item(
         action="reassign review item",
         require_staff=True,
     )
+    if enforce_org_membership:
+        await verify_staff_org_membership(
+            session,
+            user_id=admin_user_id,
+            expected_role=Role(actor_role),
+            organization_id=target_org_id,
+        )
     assignee = (
         (
             await session.execute(
@@ -1263,6 +1272,13 @@ async def reassign_review_item(
         or assignee["role"] not in (Role.reviewer.value, Role.admin.value)
     ):
         raise BadRequestError("Target assignee must be an active reviewer or admin profile.")
+    if enforce_org_membership:
+        await verify_staff_org_membership(
+            session,
+            user_id=assignee_user_id,
+            expected_role=Role(str(assignee["role"])),
+            organization_id=target_org_id,
+        )
     _assert_required_permission(row, actor_role=str(assignee["role"]))
     _assert_not_self_actor(row, actor_user_id=assignee_user_id, action="be assigned to decide")
 
@@ -1464,6 +1480,15 @@ async def _promote_domain_posting_approval(
 
             new_payload = _expense_payload_snapshot(approved_exp)
             return new_payload, compute_payload_sha256(new_payload)
+    elif row["action_type"] == "tax.submit_gst_return" and row["entity_type"] == "tax_return_draft":
+        from backend.services.tax.gst_service import sync_tax_return_draft_on_review_approved
+
+        await sync_tax_return_draft_on_review_approved(
+            session,
+            organization_id=organization_id,
+            draft_id=row["entity_id"],
+            review_item_id=row["id"],
+        )
     return None, None
 
 
@@ -1647,6 +1672,14 @@ async def reject_review_item(
         decided_by=decided_by,
         now=now,
     )
+    if row["action_type"] == "tax.submit_gst_return" and row["entity_type"] == "tax_return_draft":
+        from backend.services.tax.gst_service import sync_tax_return_draft_on_review_rejected
+
+        await sync_tax_return_draft_on_review_rejected(
+            session,
+            organization_id=target_org_id,
+            draft_id=row["entity_id"],
+        )
     task_id: UUID | None = row.get("task_id")
     await record_runtime_audit_event(
         session,

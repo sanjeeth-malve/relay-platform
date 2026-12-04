@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import TextClause
 
+from backend.auth.dependencies import verify_runtime_org_and_actor
 from backend.core.config import Settings
 from backend.core.errors import ConflictError, ForbiddenError, NotFoundError, RelayError
 from backend.core.events import (
@@ -25,7 +26,7 @@ from backend.core.events import (
     sanitize_event_data,
     sanitize_text,
 )
-from backend.db.bookkeeping.masters import record_audit_event, verify_active_actor_profile
+from backend.db.bookkeeping.masters import record_audit_event
 from backend.db.document_extractions import get_client_identity
 from backend.db.documents import user_profiles_table
 from backend.db.runtime.reviews import verify_and_consume_review_approval
@@ -56,6 +57,24 @@ logger = logging.getLogger(__name__)
 
 class ToolAuditPersistenceError(Exception):
     """Raised when tool execution audit/execution row persistence fails."""
+
+
+class ToolPersistedFailureError(RelayError):
+    """Raised when a mutating handler persists a failure state cleanly without consuming HITL."""
+
+    status_code = 422
+    code = "TOOL_EXECUTION_FAILED"
+
+    def __init__(
+        self,
+        *,
+        code: str,
+        message: str,
+        output: Any | None = None,
+    ) -> None:
+        self.code = code
+        self.output = output
+        super().__init__(message)
 
 
 _FORBIDDEN_ARGUMENT_KEYS: frozenset[str] = frozenset(
@@ -219,20 +238,19 @@ async def _default_actor_and_org_verifier(
     ctx: ExecutionContext,
     require_staff: bool,
 ) -> None:
-    if ctx.auth_mode == "prod":
+    if ctx.system_execution and ctx.auth_mode == "prod" and ctx.task_id is None:
         raise ForbiddenError(
-            "AUTH_MODE=prod execution is blocked until Lead JWT verification is implemented."
+            "System execution context in AUTH_MODE=prod requires an originating task_id."
         )
-    client = await get_client_identity(session, organization_id=organization_id)
-    if client is None:
-        raise NotFoundError(f"Organization {organization_id} was not found or is inactive.")
-    await verify_active_actor_profile(
+    await verify_runtime_org_and_actor(
         session,
         organization_id=organization_id,
-        actor_user_id=ctx.user_id,
-        actor_role=ctx.role.value,
-        action=f"execute tool inside agent '{ctx.agent_name}'",
+        user_id=ctx.user_id,
+        role=ctx.role,
+        auth_mode=ctx.auth_mode,
+        system_execution=ctx.system_execution,
         require_staff=require_staff,
+        action=f"execute tool inside agent '{ctx.agent_name}'",
     )
 
 
@@ -1011,7 +1029,16 @@ async def execute_tool(
             )
         approval_review_id = approval_check.review_item_id
 
-    async def _persist_and_consume_inside_tx(output_dict_val: dict[str, Any]) -> None:
+    persisted_failure_outcome: tuple[str, str, dict[str, Any] | None] | None = None
+
+    async def _persist_and_consume_inside_tx(
+        output_dict_val: dict[str, Any] | None,
+        *,
+        consume_approval: bool = True,
+        final_status: ToolExecutionStatus = ToolExecutionStatus.succeeded,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
         nonlocal persisted_in_handler_tx
         now_done = datetime.now(UTC)
         entry_preview = ToolExecutionAuditRecord(
@@ -1025,11 +1052,11 @@ async def execute_tool(
             tool_name=spec.name,
             tool_version=spec.version,
             risk_level=spec.risk_level,
-            status=ToolExecutionStatus.succeeded,
+            status=final_status,
             idempotency_key=resolved_idem_key,
             review_item_id=approval_review_id,
-            error_code=None,
-            error_message=None,
+            error_code=error_code,
+            error_message=error_message,
             duration_ms=max(0, int((time.monotonic() - started_monotonic) * 1000)),
             created_at=now_done,
         )
@@ -1053,7 +1080,11 @@ async def execute_tool(
                 )
                 raise ToolAuditPersistenceError(str(audit_exc)) from audit_exc
             persisted_in_handler_tx = True
-            if shared_rev_id is not None and spec.risk_level == ToolRisk.consequential:
+            if (
+                consume_approval
+                and shared_rev_id is not None
+                and spec.risk_level == ToolRisk.consequential
+            ):
                 shared_row = (
                     (
                         await session.execute(
@@ -1103,7 +1134,7 @@ async def execute_tool(
             self.idempotent_replay = idempotent_replay
 
     async def _execute_mutating_body() -> dict[str, Any]:
-        nonlocal approval_review_id
+        nonlocal approval_review_id, persisted_failure_outcome
         # Serialize concurrent same-idempotency-key writes on PostgreSQL inside the active write tx
         if spec.supports_idempotency and resolved_idem_key and idempotency_store is None:
             db_idem_in_tx = PostgresToolIdempotencyStore(session)
@@ -1151,7 +1182,22 @@ async def execute_tool(
                 )
             approval_review_id = recheck.review_item_id
 
-        raw_out_local = await spec.handler(session, validated_input, execution_context)
+        try:
+            raw_out_local = await spec.handler(session, validated_input, execution_context)
+        except ToolPersistedFailureError as pfe:
+            fail_out_dict: dict[str, Any] | None = None
+            if pfe.output is not None:
+                fail_validated = spec.output_schema.model_validate(pfe.output)
+                fail_out_dict = fail_validated.model_dump(mode="json")
+            await _persist_and_consume_inside_tx(
+                fail_out_dict,
+                consume_approval=False,
+                final_status=ToolExecutionStatus.failed,
+                error_code=pfe.code,
+                error_message=pfe.message,
+            )
+            persisted_failure_outcome = (pfe.code, pfe.message, fail_out_dict)
+            return fail_out_dict or {}
         validated_out_local = spec.output_schema.model_validate(raw_out_local)
         output_dict_local = validated_out_local.model_dump(mode="json")
         await _persist_and_consume_inside_tx(output_dict_local)
@@ -1161,7 +1207,9 @@ async def execute_tool(
         if spec.read_only:
             proxy: AsyncSession = _ReadOnlyAsyncSessionProxy(session)  # type: ignore[assignment]
             if session.in_transaction():
-                await enforce_postgres_read_only_tx(session)
+                # Outer caller owns a read-write tx (e.g. durable workflow step) that must write
+                # tool_executions / audit_events / checkpoints; _ReadOnlyAsyncSessionProxy
+                # blocks handler writes without poisoning the outer PG transaction as READ ONLY.
                 raw_out = await spec.handler(proxy, validated_input, execution_context)
                 validated_out = spec.output_schema.model_validate(raw_out)
                 output_dict = validated_out.model_dump(mode="json")
@@ -1172,9 +1220,22 @@ async def execute_tool(
                     validated_out = spec.output_schema.model_validate(raw_out)
                     output_dict = validated_out.model_dump(mode="json")
         elif spec.manages_own_transactions:
-            raw_out = await spec.handler(session, validated_input, execution_context)
-            validated_out = spec.output_schema.model_validate(raw_out)
-            output_dict = validated_out.model_dump(mode="json")
+            handler_ctx = execution_context
+            if reserved_exec_id is not None:
+                handler_ctx = execution_context.model_copy(
+                    update={"tool_execution_id": reserved_exec_id}
+                )
+            try:
+                raw_out = await spec.handler(session, validated_input, handler_ctx)
+                validated_out = spec.output_schema.model_validate(raw_out)
+                output_dict = validated_out.model_dump(mode="json")
+            except ToolPersistedFailureError as pfe:
+                fail_out_dict: dict[str, Any] | None = None
+                if pfe.output is not None:
+                    fail_validated = spec.output_schema.model_validate(pfe.output)
+                    fail_out_dict = fail_validated.model_dump(mode="json")
+                persisted_failure_outcome = (pfe.code, pfe.message, fail_out_dict)
+                output_dict = fail_out_dict or {}
         else:
             if session.in_transaction():
                 output_dict = await _execute_mutating_body()
@@ -1240,6 +1301,19 @@ async def execute_tool(
             resolved_version=spec.version,
             error_code="INTERNAL_TOOL_ERROR",
             error_message=f"{exc.__class__.__name__}: {exc}",
+            resolved_idem_key=resolved_idem_key,
+        )
+
+    if persisted_failure_outcome is not None:
+        fail_code, fail_msg, fail_out = persisted_failure_outcome
+        return await _finalize_result(
+            status=ToolExecutionStatus.failed,
+            resolved_risk=spec.risk_level,
+            resolved_version=spec.version,
+            output=fail_out,
+            error_code=fail_code,
+            error_message=fail_msg,
+            review_item_id=approval_review_id,
             resolved_idem_key=resolved_idem_key,
         )
 

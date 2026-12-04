@@ -302,6 +302,7 @@ class RawExtractionProviderResult(BaseModel):
 
     output: GeminiExtractionOutput
     llm_mode: Literal["fake", "real"]
+    provider: Literal["fake", "openai", "gemini", "openrouter"] = "fake"
     model_id: str | None = None
     prompt_version: str
     token_usage: dict[str, int] | None = None
