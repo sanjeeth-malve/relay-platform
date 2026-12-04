@@ -1,0 +1,275 @@
+@import "tailwindcss";
+
+@theme {
+  /* -------------------------------------------------------------------------
+   * RELAY Visual Identity 2.0 — Balanced Editorial Intelligence Studio
+   * ------------------------------------------------------------------------- */
+
+  /* 1. Surface hierarchy (8 intentional tiers) */
+  --color-canvas: #f3efe5; /* Warm Chalk — main app canvas */
+  --color-surface-canvas: #f3efe5;
+  --color-surface-primary: #faf7f0; /* Primary studio paper */
+  --color-surface-1: #faf7f0;
+  --color-surface-elevated: #fffdf8; /* Tactile elevated panels & cards */
+  --color-surface-secondary: #eae4d6; /* Secondary / recessed stone surface */
+  --color-surface-2: #eae4d6;
+  --color-surface-hover: #e1dac9; /* Interactive hover surface */
+  --color-surface-overlay: #fffdf8; /* Modal, drawer & popover surface */
+  --color-surface-deep: #243b35; /* Deep Forest emphasis surface */
+  --color-surface-disabled: #eae4d6; /* Disabled control background */
+
+  /* 2. Section identity surfaces (domain-coded subtle paper washes) */
+  --color-section-sage: #dce5d7; /* Workforce identity */
+  --color-section-sage-border: #bcc9b4;
+  --color-section-mist: #dce7ea; /* Activity & execution */
+  --color-section-mist-border: #bccbd0;
+  --color-section-clay: #ebd7c8; /* Approvals & decisions */
+  --color-section-clay-border: #d2b8a4;
+  --color-section-ochre: #f0e3b9; /* Reports & insights */
+  --color-section-ochre-border: #d7c58f;
+
+  /* 3. Borders & structural boundaries */
+  --color-border-default: #d7d0c0;
+  --color-border-strong: #72776b;
+  --color-border-interactive: #72776b;
+  --color-border-deep: #49615b;
+
+  /* 4. Typography ink hierarchy */
+  --color-text-primary: #252720; /* Charcoal */
+  --color-text-secondary: #45483f;
+  --color-text-metadata: #585c51;
+  --color-text-disabled: #6d7166;
+  --color-on-deep: #f3efe5;
+  --color-on-deep-muted: #c4d2cb;
+
+  /* 5. Foundation accent & command action tokens */
+  --color-brand-forest: #243b35; /* Deep Forest */
+  --color-brand-sage: #dce5d7; /* Soft Sage decorative / identity */
+  --color-accent-sage: #243b35; /* High-contrast Deep Forest primary CTA */
+  --color-accent-sage-hover: #1b2e29;
+  --color-on-accent: #f3efe5;
+
+  /* 6. Accessible semantic status tokens (never substituted with section washes) */
+  --color-success: #235c48;
+  --color-warning: #854d00;
+  --color-warning-border: #a8650a;
+  --color-danger: #a32824;
+  --color-info: #24546b;
+  --color-focus-ring: #243b35;
+
+  /* 7. Overlay scrim */
+  --color-scrim: rgba(37, 39, 32, 0.48);
+
+  /* Backward-compatible semantic aliases preserving legacy component classes */
+  --color-accent-cyan: #243b35;
+  --color-accent-emerald: #235c48;
+  --color-accent-amber: #854d00;
+  --color-accent-danger: #a32824;
+
+  /* 8. Approved typography scale */
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 9. Standardized spacing, radii & tactile shadows */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  --radius-panel: 8px;
+  --radius-relay: 6px;
+  --radius-control: 6px;
+  --radius-badge: 4px;
+
+  --shadow-control: 0 1px 1px rgba(37, 39, 32, 0.04);
+  --shadow-surface:
+    0 1px 2px rgba(37, 39, 32, 0.04), 0 3px 10px -6px rgba(37, 39, 32, 0.08);
+  --shadow-elevated:
+    0 2px 4px rgba(37, 39, 32, 0.05), 0 8px 20px -8px rgba(37, 39, 32, 0.1);
+  --shadow-overlay:
+    0 4px 10px rgba(37, 39, 32, 0.08), 0 16px 36px -12px rgba(37, 39, 32, 0.18);
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #f3efe5;
+  --bg-surface-1: #faf7f0;
+  --bg-surface-elevated: #fffdf8;
+  --bg-surface-2: #eae4d6;
+  --bg-surface-hover: #e1dac9;
+  --bg-surface-deep: #243b35;
+  --bg-surface-overlay: #fffdf8;
+  --section-sage: #dce5d7;
+  --section-mist: #dce7ea;
+  --section-clay: #ebd7c8;
+  --section-ochre: #f0e3b9;
+  --border-default: #d7d0c0;
+  --border-interactive: #72776b;
+  --border-deep: #49615b;
+  --text-primary: #252720;
+  --text-secondary: #45483f;
+  --text-metadata: #585c51;
+  --text-disabled: #6d7166;
+  --on-deep: #f3efe5;
+  --on-deep-muted: #c4d2cb;
+  --brand-forest: #243b35;
+  --brand-sage: #dce5d7;
+  --accent-sage: #243b35;
+  --accent-sage-hover: #1b2e29;
+  --on-accent: #f3efe5;
+  --accent-success: #235c48;
+  --accent-warning: #854d00;
+  --warning-border: #a8650a;
+  --accent-danger: #a32824;
+  --accent-info: #24546b;
+  --focus-ring: #243b35;
+  --scrim: rgba(37, 39, 32, 0.48);
+
+  /* Transition aliases */
+  --accent-cyan: #243b35;
+  --accent-emerald: #235c48;
+  --accent-amber: #854d00;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-canvas);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+  }
+
+  .font-serif,
+  .font-display {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rl-figure-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .rl-display-figure {
+    font-family: var(--font-serif);
+    font-variant-numeric: tabular-nums lining-nums;
+    font-feature-settings:
+      "tnum" 1,
+      "lnum" 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+.relay-subtle-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-default) var(--color-canvas);
+}
+
+.relay-subtle-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.relay-subtle-scroll::-webkit-scrollbar-track {
+  background: var(--color-canvas);
+}
+
+.relay-subtle-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-border-default);
+  border-radius: 9999px;
+}
+
+.relay-subtle-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--color-border-interactive);
+}
+
+/* Balanced Editorial Intelligence Studio overrides for @xyflow/react */
+.relay-react-flow .react-flow,
+.relay-react-flow .react-flow.dark {
+  color-scheme: light;
+  --xy-background-color: var(--color-canvas);
+  --xy-edge-stroke: var(--color-border-interactive);
+  --xy-edge-stroke-selected: var(--color-brand-forest);
+  --xy-node-boxshadow-hover: none;
+  --xy-node-boxshadow-selected: none;
+  --xy-controls-button-background-color: var(--color-surface-elevated);
+  --xy-controls-button-background-color-hover: var(--color-surface-hover);
+  --xy-controls-button-color: var(--color-text-secondary);
+  --xy-controls-button-color-hover: var(--color-text-primary);
+  --xy-controls-button-border-color: var(--color-border-default);
+  --xy-controls-box-shadow: var(--shadow-control);
+  --xy-attribution-background-color: transparent;
+}
+
+.relay-react-flow .react-flow__controls {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  box-shadow: var(--shadow-control);
+}
+
+.relay-react-flow .react-flow__attribution {
+  color: var(--color-text-metadata);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.relay-react-flow .react-flow__attribution a {
+  color: var(--color-text-metadata);
+}
+
+/* Shared editorial control consistency helpers */
+.rl-control-input {
+  height: 2.25rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-surface-elevated);
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--color-text-primary);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background-color 150ms ease;
+}
+
+.rl-control-input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+  border-color: var(--color-brand-forest);
+}

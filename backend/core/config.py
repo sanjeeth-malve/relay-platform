@@ -12,6 +12,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from backend.schemas.shared.enums import Role
 
 DB_SCHEMA_RE = re.compile(r"^[a-z][a-z0-9_]{2,40}$")
+DEFAULT_OPENAI_MODEL = "gpt-5.4-mini"
+DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_DB_POOL_SIZE = 5
+DEFAULT_DB_MAX_OVERFLOW = 10
 FORBIDDEN_DB_SCHEMAS: frozenset[str] = frozenset(
     {
         "public",
@@ -68,10 +72,13 @@ class Settings(BaseSettings):
 
     AUTH_MODE: Literal["dev", "prod"] = "dev"
     DEV_USER_ROLE: Role = Role.client
-    LLM_MODE: Literal["fake", "real"] = "fake"
+    LLM_MODE: Literal["fake", "openai", "gemini", "openrouter", "real"] = "fake"
+    LLM_PROVIDER: Literal["openai", "gemini", "openrouter"] = "openai"
 
     DATABASE_URL: SecretStr | None = None
     DB_SCHEMA: str = "relay_dev"
+    DB_POOL_SIZE: int = Field(default=DEFAULT_DB_POOL_SIZE, ge=1, le=50)
+    DB_MAX_OVERFLOW: int = Field(default=DEFAULT_DB_MAX_OVERFLOW, ge=0, le=100)
 
     SUPABASE_URL: str = ""
     SUPABASE_PUBLISHABLE_KEY: SecretStr | None = Field(
@@ -85,8 +92,17 @@ class Settings(BaseSettings):
     SUPABASE_JWKS_URL: str | None = None
     SUPABASE_JWT_SECRET: SecretStr | None = None
 
+    OPENAI_API_KEY: SecretStr | None = None
+    OPENAI_MODEL: str = DEFAULT_OPENAI_MODEL
+
     GEMINI_API_KEY: SecretStr | None = None
     GEMINI_MODEL: str = ""
+
+    OPENROUTER_API_KEY: SecretStr | None = None
+    OPENROUTER_MODEL: str = ""
+    OPENROUTER_BASE_URL: str = DEFAULT_OPENROUTER_BASE_URL
+    OPENROUTER_HTTP_REFERER: str = ""
+    OPENROUTER_APP_TITLE: str = "RELAY"
 
     STORAGE_BUCKET: str = "documents"
 
@@ -116,7 +132,9 @@ class Settings(BaseSettings):
             self.SUPABASE_PUBLISHABLE_KEY,
             self.SUPABASE_SECRET_KEY,
             self.SUPABASE_JWT_SECRET,
+            self.OPENAI_API_KEY,
             self.GEMINI_API_KEY,
+            self.OPENROUTER_API_KEY,
         )
         return [
             secret.get_secret_value()

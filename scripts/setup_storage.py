@@ -6,23 +6,7 @@ import httpx
 
 from backend.core.config import get_settings
 from backend.core.logging import redact_secrets
-
-
-def build_storage_headers(secret_key: str) -> dict[str, str]:
-    """Build headers compatible with both sb_secret_ keys and legacy JWT service_role keys.
-
-    Per Supabase API key documentation:
-    - New `sb_secret_...` keys are NOT JWTs and must be sent in the `apikey` header only
-      (passing them in `Authorization: Bearer` triggers Invalid JWT / 401 errors).
-    - Legacy JWT `service_role` keys (`eyJ...`) can also be sent in `Authorization: Bearer`.
-    """
-    headers = {
-        "apikey": secret_key,
-        "Content-Type": "application/json",
-    }
-    if not secret_key.startswith("sb_secret_") and secret_key.count(".") == 2:
-        headers["Authorization"] = f"Bearer {secret_key}"
-    return headers
+from backend.integrations.supabase_storage import build_storage_headers
 
 
 def ensure_bucket() -> int:

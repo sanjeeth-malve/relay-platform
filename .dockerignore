@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+*.pyo
+.env
+.env.*
+!.env.example
+frontend/.env.local
+frontend/node_modules
+frontend/dist
+tests
+data/fixtures
+relay_backend.egg-info

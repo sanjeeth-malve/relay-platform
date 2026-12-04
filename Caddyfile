@@ -1,0 +1,56 @@
+# RELAY Production Reverse Proxy (Caddy v2)
+#
+# Replace API_DOMAIN with an operator-verified DNS A/AAAA hostname pointing to
+# the Oracle VM before deploying (DNS-only / unproxied recommended so Caddy
+# terminates Let's Encrypt TLS directly and preserves >100s SSE streams).
+# Never invent or hardcode an unverified domain name here.
+
+{
+	admin off
+	email {$ACME_EMAIL:ops@example.invalid}
+}
+
+{$API_DOMAIN:api.example.invalid} {
+	encode gzip zstd
+
+	# Match FastAPI 12 MiB multipart upload ceiling (_MAX_HTTP_CONTENT_LENGTH_BYTES).
+	request_body {
+		max_size 12MiB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Task event SSE stream: flush immediately without proxy response buffering.
+	@sse path_regexp ^/api/v1/tasks/[^/]+/events$
+	handle @sse {
+		reverse_proxy api:8000 {
+			flush_interval -1
+			transport http {
+				read_timeout 180s
+				response_header_timeout 30s
+			}
+		}
+	}
+
+	# Standard FastAPI backend routes (internal Docker network only).
+	handle /api/* {
+		reverse_proxy api:8000 {
+			transport http {
+				read_timeout 60s
+				dial_timeout 5s
+			}
+		}
+	}
+
+	# Static frontend is hosted separately on Cloudflare Pages; reject unknown API paths.
+	handle {
+		respond "Not Found" 404
+	}
+}

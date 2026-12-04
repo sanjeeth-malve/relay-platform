@@ -74,6 +74,63 @@ async def _fetch_applied(conn: _AsyncPgConnLike, quoted_schema: str) -> set[str]
     return {str(row["filename"]) for row in rows}
 
 
+async def inspect_schema_migrations_state(conn: _AsyncPgConnLike, schema: str) -> tuple[bool, bool]:
+    """Read-only check for target schema and schema_migrations table via pg_catalog."""
+    validated_schema = validate_db_schema(schema)
+    rows = await conn.fetch(
+        """
+        SELECT
+            n.nspname AS schema_name,
+            c.relname AS table_name
+        FROM pg_catalog.pg_namespace AS n
+        LEFT JOIN pg_catalog.pg_class AS c
+            ON c.relnamespace = n.oid
+           AND c.relname = 'schema_migrations'
+           AND c.relkind IN ('r', 'p')
+        WHERE n.nspname = $1;
+        """,
+        validated_schema,
+    )
+    if not rows:
+        return False, False
+    table_exists = any(row["table_name"] == "schema_migrations" for row in rows)
+    return True, table_exists
+
+
+async def _dry_run_migrations(
+    conn: _AsyncPgConnLike,
+    *,
+    schema: str,
+    quoted_schema: str,
+    migrations: list[Path],
+) -> int:
+    """Report pending migrations read-only without creating schemas, tables, or rows."""
+    schema_exists, table_exists = await inspect_schema_migrations_state(conn, schema)
+    applied = (
+        await _fetch_applied(conn, quoted_schema) if (schema_exists and table_exists) else set()
+    )
+    pending = [path for path in migrations if path.name not in applied]
+
+    if not migrations:
+        print(f"[dry-run] No SQL migrations found for schema '{schema}'.")
+        return 0
+    if not schema_exists:
+        print(f"[dry-run] Schema '{schema}' does not exist yet (no changes made).")
+    elif not table_exists:
+        print(
+            f"[dry-run] Tracking table '{schema}.schema_migrations' "
+            "does not exist yet (no changes made)."
+        )
+
+    if not pending:
+        print(f"All migrations are already applied in schema '{schema}'.")
+        return 0
+
+    for path in pending:
+        print(f"[dry-run] Would apply to schema '{schema}': {path.name}")
+    return 0
+
+
 async def apply_migrations_on_connection(
     conn: _AsyncPgConnLike,
     *,
@@ -82,6 +139,15 @@ async def apply_migrations_on_connection(
     dry_run: bool = False,
 ) -> int:
     """Prepare isolated schema and apply pending SQL migrations in filename order."""
+    quoted_schema = quote_schema_ident(schema)
+    if dry_run:
+        return await _dry_run_migrations(
+            conn,
+            schema=schema,
+            quoted_schema=quoted_schema,
+            migrations=migrations,
+        )
+
     quoted_schema = await prepare_schema_and_migrations_table(conn, schema)
     applied = await _fetch_applied(conn, quoted_schema)
     pending = [path for path in migrations if path.name not in applied]
@@ -91,9 +157,6 @@ async def apply_migrations_on_connection(
         return 0
 
     for path in pending:
-        if dry_run:
-            print(f"[dry-run] Would apply to schema '{schema}': {path.name}")
-            continue
         sql = path.read_text(encoding="utf-8")
         async with conn.transaction():  # type: ignore[attr-defined]
             await conn.execute(f"SET LOCAL search_path TO {quoted_schema};")

@@ -1,0 +1,379 @@
+"""Distributed polling worker using PostgreSQL FOR UPDATE SKIP LOCKED & leases."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import os
+import socket
+import time
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any
+from uuid import uuid4
+
+from asyncpg import PostgresError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+
+from backend.core.config import Settings, get_settings
+from backend.core.errors import BadGatewayError
+from backend.core.events import sanitize_text
+from backend.core.logging import redact_secrets
+from backend.db.connection import collect_redaction_secrets
+from backend.db.runtime.reviews import expire_overdue_reviews
+from backend.db.runtime.tables import utcnow
+from backend.db.runtime.tasks import (
+    StaleTaskLeaseError,
+    claim_next_task,
+    heartbeat_task_lease,
+    reconcile_expired_task_leases,
+    record_task_event,
+    update_task_progress,
+)
+from backend.db.runtime.tools import record_runtime_audit_event
+from backend.schemas.shared.enums import EventType, TaskStatus, TaskType
+from backend.workflows.execute_task import execute_task
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_WORKER_POLL_INTERVAL_SECONDS = 3.0
+DEFAULT_WORKER_MAINTENANCE_INTERVAL_SECONDS = 30.0
+_MAX_POLL_INTERVAL_SECONDS = 3600.0
+_MAX_MAINTENANCE_INTERVAL_SECONDS = 86400.0
+
+
+def _validate_interval(value: float, *, name: str, max_seconds: float | None = None) -> float:
+    """Validate that an interval is a finite positive number within sensible bounds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a positive number of seconds.")
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0:
+        raise ValueError(f"{name} must be greater than 0 seconds.")
+    if max_seconds is not None and numeric > max_seconds:
+        raise ValueError(f"{name} must not exceed {max_seconds:g} seconds.")
+    return numeric
+
+
+@dataclass(frozen=True)
+class WorkerConfig:
+    worker_id: str = field(
+        default_factory=lambda: f"worker-{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:8]}"
+    )
+    poll_interval_seconds: float = DEFAULT_WORKER_POLL_INTERVAL_SECONDS
+    maintenance_interval_seconds: float = DEFAULT_WORKER_MAINTENANCE_INTERVAL_SECONDS
+    lease_seconds: float = 120.0
+    heartbeat_interval_seconds: float = 15.0
+    retry_base_seconds: float = 1.0
+    retry_max_seconds: float = 60.0
+
+    def __post_init__(self) -> None:
+        _validate_interval(
+            self.poll_interval_seconds,
+            name="poll_interval_seconds",
+            max_seconds=_MAX_POLL_INTERVAL_SECONDS,
+        )
+        _validate_interval(
+            self.maintenance_interval_seconds,
+            name="maintenance_interval_seconds",
+            max_seconds=_MAX_MAINTENANCE_INTERVAL_SECONDS,
+        )
+        _validate_interval(self.lease_seconds, name="lease_seconds")
+        _validate_interval(self.heartbeat_interval_seconds, name="heartbeat_interval_seconds")
+        _validate_interval(self.retry_base_seconds, name="retry_base_seconds")
+        _validate_interval(self.retry_max_seconds, name="retry_max_seconds")
+        if self.retry_max_seconds < self.retry_base_seconds:
+            raise ValueError(
+                "retry_max_seconds must be greater than or equal to retry_base_seconds."
+            )
+
+
+async def run_worker_once(
+    session_factory: Callable[[], Any],
+    *,
+    config: WorkerConfig | None = None,
+    settings: Settings | None = None,
+    storage_client: Any = None,
+    model_client: Any = None,
+    extractor: Any = None,
+    fault_injector: Callable[[str], None] | None = None,
+    run_maintenance: bool = True,
+) -> bool:
+    """Claim at most one runnable/expired-lease task and execute with lease heartbeats."""
+    cfg_worker = config or WorkerConfig()
+    cfg_app = settings or get_settings()
+
+    if run_maintenance:
+        async with session_factory() as sweep_session, sweep_session.begin():
+            await expire_overdue_reviews(sweep_session)
+            await reconcile_expired_task_leases(sweep_session)
+
+    async with session_factory() as claim_session, claim_session.begin():
+        claimed = await claim_next_task(
+            claim_session,
+            worker_id=cfg_worker.worker_id,
+            lease_seconds=cfg_worker.lease_seconds,
+        )
+        claimed_dict = dict(claimed) if claimed is not None else None
+
+    if claimed_dict is None:
+        return False
+
+    task_id = claimed_dict["id"]
+    org_id = claimed_dict["organization_id"]
+    created_by = claimed_dict["created_by"]
+    task_type = TaskType(claimed_dict["type"])
+    message = claimed_dict.get("message")
+    doc_ids = [d if hasattr(d, "hex") else d for d in (claimed_dict.get("document_ids") or [])]
+    from uuid import UUID
+
+    parsed_doc_ids = [d if isinstance(d, UUID) else UUID(str(d)) for d in doc_ids]
+    attempt = int(claimed_dict.get("attempt_count", 1))
+    max_attempts = int(claimed_dict.get("max_attempts", 3))
+    fencing_token = int(claimed_dict.get("lease_fencing_token", 0))
+
+    stop_heartbeat = asyncio.Event()
+    cancel_reason: str | None = None
+    exec_task_coro = asyncio.create_task(
+        execute_task(
+            task_id=task_id,
+            organization_id=org_id,
+            user_id=created_by,
+            task_type=task_type,
+            message=message,
+            document_ids=parsed_doc_ids,
+            worker_id=cfg_worker.worker_id,
+            lease_fencing_token=fencing_token,
+            session_factory=session_factory,
+            settings=cfg_app,
+            storage_client=storage_client,
+            model_client=model_client,
+            extractor=extractor,
+            fault_injector=fault_injector,
+        )
+    )
+
+    async def _heartbeat_loop() -> None:
+        nonlocal cancel_reason
+        while not stop_heartbeat.is_set():
+            try:
+                await asyncio.wait_for(
+                    stop_heartbeat.wait(), timeout=cfg_worker.heartbeat_interval_seconds
+                )
+                break
+            except TimeoutError:
+                pass
+            if exec_task_coro.done():
+                break
+            async with session_factory() as hb_session, hb_session.begin():
+                held, cancel_req = await heartbeat_task_lease(
+                    hb_session,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    worker_id=cfg_worker.worker_id,
+                    fencing_token=fencing_token,
+                    lease_seconds=cfg_worker.lease_seconds,
+                )
+                if not held:
+                    cancel_reason = "lease_lost"
+                    exec_task_coro.cancel()
+                    break
+                if cancel_req:
+                    cancel_reason = "task_cancelled"
+                    exec_task_coro.cancel()
+                    break
+
+    hb_task = asyncio.create_task(_heartbeat_loop())
+    try:
+        await exec_task_coro
+    except StaleTaskLeaseError:
+        return True
+    except asyncio.CancelledError:
+        if cancel_reason == "lease_lost":
+            return True
+        with suppress(StaleTaskLeaseError):
+            async with session_factory() as cs, cs.begin():
+                await update_task_progress(
+                    cs,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    status=TaskStatus.cancelled,
+                    expected_worker_id=cfg_worker.worker_id,
+                    expected_fencing_token=fencing_token,
+                    clear_lock=True,
+                )
+                await record_task_event(
+                    cs,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    event_type=EventType.task_status,
+                    event_subtype="task.cancelled",
+                    data={"task_id": str(task_id), "status": TaskStatus.cancelled.value},
+                )
+    except (BadGatewayError, TimeoutError, OperationalError) as exc:
+        safe_msg = sanitize_text(str(exc), settings=cfg_app)
+        with suppress(StaleTaskLeaseError):
+            async with session_factory() as rs, rs.begin():
+                if attempt < max_attempts:
+                    delay = min(
+                        cfg_worker.retry_max_seconds,
+                        cfg_worker.retry_base_seconds * (2 ** max(0, attempt - 1)),
+                    )
+                    next_at = utcnow() + timedelta(seconds=delay)
+                    await update_task_progress(
+                        rs,
+                        organization_id=org_id,
+                        task_id=task_id,
+                        status=TaskStatus.queued,
+                        expected_worker_id=cfg_worker.worker_id,
+                        expected_fencing_token=fencing_token,
+                        error_code="TRANSIENT_RETRY",
+                        error_message=safe_msg,
+                        clear_lock=True,
+                        next_run_at=next_at,
+                    )
+                    await record_task_event(
+                        rs,
+                        organization_id=org_id,
+                        task_id=task_id,
+                        event_type=EventType.task_status,
+                        event_subtype="task.retrying",
+                        data={
+                            "task_id": str(task_id),
+                            "attempt": attempt,
+                            "retry_in_seconds": delay,
+                            "error_message": safe_msg,
+                        },
+                    )
+                else:
+                    await update_task_progress(
+                        rs,
+                        organization_id=org_id,
+                        task_id=task_id,
+                        status=TaskStatus.failed,
+                        expected_worker_id=cfg_worker.worker_id,
+                        expected_fencing_token=fencing_token,
+                        error_code="WORKER_RETRIES_EXHAUSTED",
+                        error_message=safe_msg,
+                        clear_lock=True,
+                    )
+                    await record_task_event(
+                        rs,
+                        organization_id=org_id,
+                        task_id=task_id,
+                        event_type=EventType.task_failed,
+                        event_subtype="task.failed",
+                        data={
+                            "error_code": "WORKER_RETRIES_EXHAUSTED",
+                            "error_message": safe_msg,
+                        },
+                    )
+    except Exception as exc:
+        safe_msg = sanitize_text(f"{exc.__class__.__name__}: {exc}", settings=cfg_app)
+        with suppress(StaleTaskLeaseError):
+            async with session_factory() as fs, fs.begin():
+                await update_task_progress(
+                    fs,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    status=TaskStatus.failed,
+                    expected_worker_id=cfg_worker.worker_id,
+                    expected_fencing_token=fencing_token,
+                    error_code="WORKER_EXECUTION_ERROR",
+                    error_message=safe_msg,
+                    clear_lock=True,
+                )
+                await record_task_event(
+                    fs,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    event_type=EventType.task_failed,
+                    event_subtype="task.failed",
+                    data={"error_code": "WORKER_EXECUTION_ERROR", "error_message": safe_msg},
+                )
+                await record_runtime_audit_event(
+                    fs,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    actor_user_id=None,
+                    actor_role="system",
+                    event_type="worker.task_failed",
+                    entity_type="task",
+                    entity_id=task_id,
+                    details={"worker_id": cfg_worker.worker_id, "error": safe_msg},
+                )
+    finally:
+        stop_heartbeat.set()
+        hb_task.cancel()
+        await asyncio.gather(hb_task, return_exceptions=True)
+    return True
+
+
+async def _wait_for_stop(stop_event: asyncio.Event, timeout: float) -> None:
+    """Sleep up to timeout seconds unless stop_event is signaled."""
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop_event.wait(), timeout=timeout)
+
+
+async def run_worker_loop(
+    session_factory: Callable[[], Any],
+    *,
+    stop_event: asyncio.Event,
+    config: WorkerConfig | None = None,
+    settings: Settings | None = None,
+    storage_client: Any = None,
+    model_client: Any = None,
+    extractor: Any = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Continuously poll for queued/stale-lease tasks until stop_event is set."""
+    cfg_worker = config or WorkerConfig()
+    cfg_app = settings or get_settings()
+    consecutive_errors = 0
+    last_maintenance_at: float | None = None
+
+    while not stop_event.is_set():
+        iter_started_at = clock()
+        should_run_maintenance = (
+            last_maintenance_at is None
+            or (iter_started_at - last_maintenance_at) >= cfg_worker.maintenance_interval_seconds
+        )
+        try:
+            did_work = await run_worker_once(
+                session_factory,
+                config=cfg_worker,
+                settings=cfg_app,
+                storage_client=storage_client,
+                model_client=model_client,
+                extractor=extractor,
+                run_maintenance=should_run_maintenance,
+            )
+            if should_run_maintenance:
+                last_maintenance_at = iter_started_at
+            consecutive_errors = 0
+        except asyncio.CancelledError:
+            raise
+        except (OperationalError, SQLAlchemyError, PostgresError, TimeoutError, OSError) as exc:
+            consecutive_errors += 1
+            safe_detail = redact_secrets(
+                f"{exc.__class__.__name__}: {exc}",
+                collect_redaction_secrets(cfg_app),
+            )[:300]
+            logger.warning(
+                "Worker polling iteration encountered transient DB/IO failure "
+                "(worker_id=%s consecutive_errors=%d): %s",
+                cfg_worker.worker_id,
+                consecutive_errors,
+                safe_detail,
+            )
+            backoff = min(
+                cfg_worker.retry_max_seconds,
+                cfg_worker.retry_base_seconds * (2 ** min(6, consecutive_errors - 1)),
+            )
+            await _wait_for_stop(stop_event, backoff)
+            continue
+
+        if not did_work:
+            await _wait_for_stop(stop_event, cfg_worker.poll_interval_seconds)

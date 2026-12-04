@@ -1,0 +1,142 @@
+"""SQLAlchemy Core table definitions for Phase 10 Tax Filing Agent (Migration 11)."""
+
+from __future__ import annotations
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
+
+tax_metadata = sa.MetaData()
+
+tax_periods_table = sa.Table(
+    "tax_periods",
+    tax_metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("organization_id", sa.Uuid(), nullable=False),
+    sa.Column("period", sa.Text(), nullable=False),
+    sa.Column("financial_period_id", sa.Uuid(), nullable=True),
+    sa.Column("filing_frequency", sa.Text(), nullable=False),
+    sa.Column("status", sa.Text(), nullable=False),
+    sa.Column("gstin_snapshot", sa.Text(), nullable=True),
+    sa.Column("readiness_snapshot", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("last_prepared_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+tax_return_drafts_table = sa.Table(
+    "tax_return_drafts",
+    tax_metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("organization_id", sa.Uuid(), nullable=False),
+    sa.Column("tax_period_id", sa.Uuid(), nullable=False),
+    sa.Column("period", sa.Text(), nullable=False),
+    sa.Column("return_type", sa.Text(), nullable=False),
+    sa.Column("status", sa.Text(), nullable=False),
+    sa.Column("current_version", sa.Integer(), nullable=False),
+    sa.Column("payload_hash", sa.Text(), nullable=False),
+    sa.Column("rule_version", sa.Text(), nullable=False),
+    sa.Column("payload", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("validation_report", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("calculation_trace", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("review_item_id", sa.Uuid(), nullable=True),
+    sa.Column("filed_acknowledgement_number", sa.Text(), nullable=True),
+    sa.Column("filed_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("provider_name", sa.Text(), nullable=True),
+    sa.Column("is_live_statutory_filing", sa.Boolean(), nullable=False, server_default=sa.false()),
+    sa.Column("created_by", sa.Uuid(), nullable=True),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+tax_return_versions_table = sa.Table(
+    "tax_return_versions",
+    tax_metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("organization_id", sa.Uuid(), nullable=False),
+    sa.Column("tax_return_draft_id", sa.Uuid(), nullable=False),
+    sa.Column("version_number", sa.Integer(), nullable=False),
+    sa.Column("payload_hash", sa.Text(), nullable=False),
+    sa.Column("rule_version", sa.Text(), nullable=False),
+    sa.Column("payload", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("validation_report", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("calculation_trace", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("change_reason", sa.Text(), nullable=False),
+    sa.Column("created_by", sa.Uuid(), nullable=True),
+    sa.Column("created_by_role", sa.Text(), nullable=True),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+tax_reconciliations_table = sa.Table(
+    "tax_reconciliations",
+    tax_metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("organization_id", sa.Uuid(), nullable=False),
+    sa.Column("period", sa.Text(), nullable=False),
+    sa.Column("status", sa.Text(), nullable=False),
+    sa.Column("source_type", sa.Text(), nullable=False),
+    sa.Column("rule_version", sa.Text(), nullable=False),
+    sa.Column("summary", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("portal_snapshot", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=True),
+    sa.Column("discrepancy_count", sa.Integer(), nullable=False),
+    sa.Column("critical_discrepancy_count", sa.Integer(), nullable=False),
+    sa.Column("created_by", sa.Uuid(), nullable=True),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+tax_discrepancies_table = sa.Table(
+    "tax_discrepancies",
+    tax_metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("organization_id", sa.Uuid(), nullable=False),
+    sa.Column("reconciliation_id", sa.Uuid(), nullable=False),
+    sa.Column("period", sa.Text(), nullable=False),
+    sa.Column("source_record_type", sa.Text(), nullable=False),
+    sa.Column("source_record_id", sa.Text(), nullable=True),
+    sa.Column("category", sa.Text(), nullable=False),
+    sa.Column("expected_value", sa.Text(), nullable=False),
+    sa.Column("actual_value", sa.Text(), nullable=False),
+    sa.Column("difference_amount", sa.Numeric(14, 2), nullable=False),
+    sa.Column("severity", sa.Text(), nullable=False),
+    sa.Column("explanation", sa.Text(), nullable=False),
+    sa.Column("suggested_resolution", sa.Text(), nullable=False),
+    sa.Column("resolution_status", sa.Text(), nullable=False),
+    sa.Column("resolution_notes", sa.Text(), nullable=True),
+    sa.Column("resolved_by", sa.Uuid(), nullable=True),
+    sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+tax_filing_attempts_table = sa.Table(
+    "tax_filing_attempts",
+    tax_metadata,
+    sa.Column("id", sa.Uuid(), primary_key=True),
+    sa.Column("organization_id", sa.Uuid(), nullable=False),
+    sa.Column("tax_return_draft_id", sa.Uuid(), nullable=False),
+    sa.Column("version_number", sa.Integer(), nullable=False),
+    sa.Column("idempotency_key", sa.Text(), nullable=False),
+    sa.Column("provider_name", sa.Text(), nullable=False),
+    sa.Column("is_live_statutory_filing", sa.Boolean(), nullable=False, server_default=sa.false()),
+    sa.Column("status", sa.Text(), nullable=False),
+    sa.Column("dispatch_state", sa.Text(), nullable=False, server_default="prepared"),
+    sa.Column("dispatch_intent_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("dispatched_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("request_payload_hash", sa.Text(), nullable=False),
+    sa.Column(
+        "request_metadata",
+        sa.JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        server_default=sa.text("'{}'"),
+    ),
+    sa.Column("provider_reference_id", sa.Text(), nullable=True),
+    sa.Column("provider_response", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False),
+    sa.Column("acknowledgement_number", sa.Text(), nullable=True),
+    sa.Column("acknowledged_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("error_code", sa.Text(), nullable=True),
+    sa.Column("error_message", sa.Text(), nullable=True),
+    sa.Column("review_item_id", sa.Uuid(), nullable=True),
+    sa.Column("initiated_by", sa.Uuid(), nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+)
