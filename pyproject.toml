@@ -9,7 +9,7 @@ description = "RELAY — the full-stack AI firm backend modular monolith"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi>=0.115.0",
+  "fastapi>=0.115.0,<0.165.1",
   "opentelemetry-api>=1.44.0,<1.46.0",
   "uvicorn[standard]>=0.32.0",
   "pydantic>=2.0,<3.0",

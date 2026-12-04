@@ -32,7 +32,7 @@ cryptography==51.0.1
     #   pyjwt
 distro==1.9.0
     # via google-genai
-fastapi==0.165.1
+fastapi==0.165.0
     # via relay-backend (pyproject.toml)
 google-auth==2.63.3
     # via google-genai
