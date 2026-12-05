@@ -616,9 +616,7 @@ async def get_verified_jwt_identity(
         user_meta_dict = user_meta if isinstance(user_meta, dict) else {}
         app_meta = claims.get("app_metadata")
         app_meta_dict = app_meta if isinstance(app_meta, dict) else {}
-        email_verified = bool(
-            claims.get("email_verified") is True or user_meta_dict.get("email_verified") is True
-        )
+        email_verified = claims.get("email_verified") is True
         raw_name = user_meta_dict.get("full_name") or user_meta_dict.get("name")
         full_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
         raw_provider = app_meta_dict.get("provider")

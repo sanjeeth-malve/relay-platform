@@ -71,7 +71,13 @@ from backend.db.tenancy import get_client_summary_by_id, verify_staff_org_member
 from backend.rules.bookkeeping.monthly_close_rules import extract_extraction_period_hint
 from backend.schemas.accounting import BookkeepingReviewStatus, FinancialPeriodStatus
 from backend.schemas.bookkeeping import DocumentExtractionOut
-from backend.schemas.shared.enums import AgentResultStatus, EventType, Role, TaskStatus, TaskType
+from backend.schemas.shared.enums import (
+    AgentResultStatus,
+    EventType,
+    Role,
+    TaskStatus,
+    TaskType,
+)
 from backend.services.document_extractors import resolve_document_extractor
 from backend.tools.bookkeeping import use_bookkeeping_tool_deps
 from backend.tools.bookkeeping.approval import (
@@ -263,7 +269,7 @@ async def execute_task(
     task_id: UUID,
     organization_id: UUID,
     user_id: UUID,
-    task_type: TaskType,
+    task_type: TaskType | str,
     message: str | None,
     document_ids: list[UUID],
     *,
@@ -482,9 +488,10 @@ async def execute_task(
     # ------------------------------------------------------------------
     # Step 0: Supervisor Planning & Routing
     # ------------------------------------------------------------------
+    raw_task_type = str(getattr(task_type, "value", task_type))
     if last_step < 0:
         plan = build_execution_plan(
-            task_type=task_type,
+            task_type=raw_task_type,
             message=message,
             document_ids=document_ids,
             documents_meta=loaded["docs"],
@@ -500,7 +507,7 @@ async def execute_task(
                 step_name="plan",
                 llm_mode=resolve_persisted_llm_mode(cfg),
                 model_id=resolve_active_model_id(cfg),
-                input_summary={"type": task_type.value, "document_count": len(document_ids)},
+                input_summary={"type": raw_task_type, "document_count": len(document_ids)},
                 secrets=cfg.secret_values(),
             )
             if not plan.supported:
@@ -536,6 +543,20 @@ async def execute_task(
                     data={
                         "error_code": "UNSUPPORTED_WORKFLOW_DOMAIN",
                         "error_message": plan.rejection_reason,
+                    },
+                )
+                await record_runtime_audit_event(
+                    s,
+                    organization_id=organization_id,
+                    task_id=task_id,
+                    actor_user_id=None,
+                    actor_role="system",
+                    event_type="workflow.unsupported_task_rejected",
+                    entity_type="task",
+                    entity_id=task_id,
+                    details={
+                        "task_type": raw_task_type,
+                        "error_code": "UNSUPPORTED_WORKFLOW_DOMAIN",
                     },
                 )
                 return

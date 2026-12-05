@@ -15,6 +15,10 @@ import type {
   PaginatedResponse,
   ReviewItem,
   TaskRecord,
+  UserPreferences,
+  UserProfileOut,
+  ProfileUpdateRequest,
+  AvatarUploadOut,
 } from "../types/api";
 import {
   INITIAL_MOCK_DOCUMENTS,
@@ -32,6 +36,18 @@ interface MockStore {
   tasks: TaskRecord[];
   reviews: ReviewItem[];
   idempotencyMap: Map<string, TaskRecord>;
+  profileOverridesByRole: Record<
+    string,
+    {
+      display_name?: string;
+      job_title?: string | null;
+      timezone?: string;
+      avatar_url?: string | null;
+      has_avatar?: boolean;
+      preferences?: Partial<UserPreferences>;
+      updated_at?: string;
+    }
+  >;
 }
 
 function cloneInitialStore(): MockStore {
@@ -46,6 +62,7 @@ function cloneInitialStore(): MockStore {
     })),
     reviews: INITIAL_MOCK_REVIEWS.map((r) => ({ ...r })),
     idempotencyMap: new Map(),
+    profileOverridesByRole: {},
   };
 }
 
@@ -377,4 +394,155 @@ export async function mockDecideReview(
   }
 
   return { ...updated };
+}
+
+const DEFAULT_MOCK_PREFERENCES: UserPreferences = {
+  default_period: null,
+  default_document_kind: "invoice",
+  default_report_export_format: "pdf",
+  default_gst_return_view: "gstr1",
+  notify_approval_required: true,
+  notify_gst_filing_updates: true,
+  auto_scroll_sse_logs: true,
+  compact_data_density: false,
+  reduce_ui_motion: false,
+};
+
+export async function mockGetProfile(): Promise<UserProfileOut> {
+  const me = await mockAuthMe();
+  const saved = store.profileOverridesByRole[me.role] ?? {};
+  return {
+    user_id: me.user_id,
+    email: me.email ?? null,
+    display_name: saved.display_name ?? me.display_name ?? "RELAY Workspace User",
+    job_title: saved.job_title ?? null,
+    timezone: saved.timezone ?? "Asia/Kolkata",
+    role: me.role,
+    is_active: me.is_active,
+    organization_id: me.organization_id ?? MOCK_CLIENT_ID,
+    client: me.client ?? MOCK_CLIENT_BUSINESS,
+    authorized_organizations: me.authorized_organizations ?? [MOCK_CLIENT_BUSINESS],
+    avatar_url: saved.avatar_url ?? null,
+    has_avatar: saved.has_avatar ?? false,
+    auth_mode: "dev",
+    auth_provider: "mock",
+    email_verified: false,
+    preferences: {
+      ...DEFAULT_MOCK_PREFERENCES,
+      ...(saved.preferences ?? {}),
+    },
+    updated_at: saved.updated_at ?? new Date().toISOString(),
+  };
+}
+
+export async function mockUpdateProfile(
+  payload: ProfileUpdateRequest,
+): Promise<UserProfileOut> {
+  const me = await mockAuthMe();
+  const prev = store.profileOverridesByRole[me.role] ?? {};
+  const patchPrefs: Partial<UserPreferences> = {};
+  if (payload.preferences) {
+    if (payload.preferences.default_period !== undefined) {
+      patchPrefs.default_period = payload.preferences.default_period;
+    }
+    if (
+      payload.preferences.default_document_kind !== undefined &&
+      payload.preferences.default_document_kind !== null
+    ) {
+      patchPrefs.default_document_kind = payload.preferences.default_document_kind;
+    }
+    if (
+      payload.preferences.default_report_export_format !== undefined &&
+      payload.preferences.default_report_export_format !== null
+    ) {
+      patchPrefs.default_report_export_format =
+        payload.preferences.default_report_export_format;
+    }
+    if (
+      payload.preferences.default_gst_return_view !== undefined &&
+      payload.preferences.default_gst_return_view !== null
+    ) {
+      patchPrefs.default_gst_return_view = payload.preferences.default_gst_return_view;
+    }
+    if (
+      payload.preferences.notify_approval_required !== undefined &&
+      payload.preferences.notify_approval_required !== null
+    ) {
+      patchPrefs.notify_approval_required = payload.preferences.notify_approval_required;
+    }
+    if (
+      payload.preferences.notify_gst_filing_updates !== undefined &&
+      payload.preferences.notify_gst_filing_updates !== null
+    ) {
+      patchPrefs.notify_gst_filing_updates =
+        payload.preferences.notify_gst_filing_updates;
+    }
+    if (
+      payload.preferences.auto_scroll_sse_logs !== undefined &&
+      payload.preferences.auto_scroll_sse_logs !== null
+    ) {
+      patchPrefs.auto_scroll_sse_logs = payload.preferences.auto_scroll_sse_logs;
+    }
+    if (
+      payload.preferences.compact_data_density !== undefined &&
+      payload.preferences.compact_data_density !== null
+    ) {
+      patchPrefs.compact_data_density = payload.preferences.compact_data_density;
+    }
+    if (
+      payload.preferences.reduce_ui_motion !== undefined &&
+      payload.preferences.reduce_ui_motion !== null
+    ) {
+      patchPrefs.reduce_ui_motion = payload.preferences.reduce_ui_motion;
+    }
+  }
+  const nextPrefs: UserPreferences = {
+    ...DEFAULT_MOCK_PREFERENCES,
+    ...(prev.preferences ?? {}),
+    ...patchPrefs,
+  };
+  store.profileOverridesByRole[me.role] = {
+    ...prev,
+    ...(payload.display_name !== undefined && payload.display_name !== null
+      ? { display_name: payload.display_name }
+      : {}),
+    ...(payload.job_title !== undefined ? { job_title: payload.job_title } : {}),
+    ...(payload.timezone !== undefined && payload.timezone !== null
+      ? { timezone: payload.timezone }
+      : {}),
+    preferences: nextPrefs,
+    updated_at: new Date().toISOString(),
+  };
+  return mockGetProfile();
+}
+
+export async function mockUploadAvatar(file: File): Promise<AvatarUploadOut> {
+  const me = await mockAuthMe();
+  const prev = store.profileOverridesByRole[me.role] ?? {};
+  const now = new Date().toISOString();
+  const mockUrl = `data:${file.type || "image/png"};base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==`;
+  store.profileOverridesByRole[me.role] = {
+    ...prev,
+    avatar_url: mockUrl,
+    has_avatar: true,
+    updated_at: now,
+  };
+  return {
+    avatar_url: mockUrl,
+    has_avatar: true,
+    content_type: file.type || "image/png",
+    size_bytes: file.size,
+    updated_at: now,
+  };
+}
+
+export async function mockDeleteAvatar(): Promise<void> {
+  const me = await mockAuthMe();
+  const prev = store.profileOverridesByRole[me.role] ?? {};
+  store.profileOverridesByRole[me.role] = {
+    ...prev,
+    avatar_url: null,
+    has_avatar: false,
+    updated_at: new Date().toISOString(),
+  };
 }

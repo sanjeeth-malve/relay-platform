@@ -58,6 +58,13 @@ export type AuthStatus =
   | "prod_auth_unavailable"
   | "error";
 
+export interface AuthSessionMetadata {
+  provider: string | null;
+  emailVerified: boolean | null;
+  expiresAt: string | null;
+  lastSignInAt: string | null;
+}
+
 export interface AuthRoleContextValue {
   hasAuthProvider: boolean;
   role: UserRole;
@@ -70,6 +77,7 @@ export interface AuthRoleContextValue {
   isDevOrMockMode: boolean;
   isSupabaseConfigured: boolean;
   sessionEmail: string | null;
+  sessionMetadata: AuthSessionMetadata | null;
   sessionEpoch: number;
   selectedOrganizationId: string | null;
   selectedOrganization: ClientBusiness | null;
@@ -111,6 +119,7 @@ const DEFAULT_ROLE_CONTEXT: AuthRoleContextValue = {
   isDevOrMockMode: false,
   isSupabaseConfigured: false,
   sessionEmail: null,
+  sessionMetadata: null,
   sessionEpoch: 0,
   selectedOrganizationId: null,
   selectedOrganization: null,
@@ -301,6 +310,9 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
     () => !isMock && supabaseConfigured,
   );
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [sessionMetadata, setSessionMetadata] = useState<AuthSessionMetadata | null>(
+    null,
+  );
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const [selectedOrganizationId, setSelectedOrganizationId] = useState<string | null>(
     () => (isMock ? MOCK_CLIENT_ID : null),
@@ -414,6 +426,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setRole("client");
       setSessionEmail(null);
+      setSessionMetadata(null);
       setSelectedOrganizationId(null);
       setAuthorizedOrganizations([]);
       setOnboardingStatus(null);
@@ -458,6 +471,27 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       activeSupabaseUserIdRef.current = nextUid;
       accessTokenRef.current = session.access_token;
       setSessionEmail(session.user?.email ?? null);
+      const rawProvider =
+        typeof session.user?.app_metadata?.provider === "string"
+          ? session.user.app_metadata.provider.trim().toLowerCase()
+          : null;
+      const emailVerified =
+        session.user?.user_metadata?.email_verified === true ||
+        Boolean(session.user?.email_confirmed_at);
+      const expiresAt =
+        typeof session.expires_at === "number" && Number.isFinite(session.expires_at)
+          ? new Date(session.expires_at * 1000).toISOString()
+          : null;
+      const lastSignInAt =
+        typeof session.user?.last_sign_in_at === "string"
+          ? session.user.last_sign_in_at
+          : null;
+      setSessionMetadata({
+        provider: rawProvider || "email",
+        emailVerified,
+        expiresAt,
+        lastSignInAt,
+      });
       setIsLoadingUser(true);
       setAuthError(null);
       if (
@@ -895,6 +929,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       isDevOrMockMode,
       isSupabaseConfigured: supabaseConfigured,
       sessionEmail,
+      sessionMetadata,
       sessionEpoch,
       selectedOrganizationId,
       selectedOrganization,
@@ -921,6 +956,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       isDevOrMockMode,
       supabaseConfigured,
       sessionEmail,
+      sessionMetadata,
       sessionEpoch,
       selectedOrganizationId,
       selectedOrganization,

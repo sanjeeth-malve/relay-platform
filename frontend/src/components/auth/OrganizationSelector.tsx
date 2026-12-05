@@ -88,7 +88,7 @@ export function OrganizationSelector({ variant = "header" }: OrganizationSelecto
             selectOrganization(nextId);
           }
         }}
-        className="h-9 max-w-[230px] truncate rounded-[var(--radius-control)] border border-border-interactive bg-surface-1 px-2.5 text-xs font-medium text-text-primary shadow-[var(--shadow-control)] transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:max-w-[280px]"
+        className="h-9 max-w-[130px] truncate rounded-[var(--radius-control)] border border-border-interactive bg-surface-1 px-2.5 text-xs font-medium text-text-primary shadow-[var(--shadow-control)] transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:max-w-[200px] lg:max-w-[175px] xl:max-w-[225px]"
       >
         {selectedOrganizationId === null && (
           <option value="" disabled>

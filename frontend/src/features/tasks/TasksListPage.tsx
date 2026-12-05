@@ -14,17 +14,18 @@ import {
   type TableColumn,
 } from "../../components/ui";
 import { createTask, describeError, listDocuments, listTasks } from "../../lib/api";
-import type { TaskRecord, TaskStatus, TaskType } from "../../types/api";
+import type {
+  SupportedTaskType,
+  TaskRecord,
+  TaskStatus,
+  TaskType,
+} from "../../types/api";
 
 const PAGE_LIMIT = 20;
 
-const TASK_TYPE_OPTIONS: { value: TaskType; label: string }[] = [
-  { value: "monthly_close", label: "Monthly Close" },
-  { value: "gst_return_prep", label: "GST Return Prep" },
-  { value: "compliance_check", label: "Compliance Check" },
-  { value: "insurance_claim", label: "Insurance Claim" },
-  { value: "hiring_shortlist", label: "Hiring Shortlist" },
-  { value: "support_chat", label: "Support Triage" },
+const TASK_TYPE_OPTIONS: { value: SupportedTaskType; label: string }[] = [
+  { value: "monthly_close", label: "Monthly Close (Bookkeeping)" },
+  { value: "gst_return_prep", label: "GST Return Prep (Tax Filing)" },
 ];
 
 const TASK_STATUS_OPTIONS: { value: "all" | TaskStatus; label: string }[] = [
@@ -46,7 +47,7 @@ export function TasksListPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [launchType, setLaunchType] = useState<TaskType>("monthly_close");
+  const [launchType, setLaunchType] = useState<SupportedTaskType>("monthly_close");
   const [launchMessage, setLaunchMessage] = useState("");
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [typeFilter, setTypeFilter] = useState<"all" | TaskType>("all");
@@ -225,7 +226,7 @@ export function TasksListPage() {
             <select
               id={typeSelectId}
               value={launchType}
-              onChange={(e) => setLaunchType(e.target.value as TaskType)}
+              onChange={(e) => setLaunchType(e.target.value as SupportedTaskType)}
               className="h-9 w-full rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
             >
               {TASK_TYPE_OPTIONS.map((opt) => (

@@ -1,38 +1,26 @@
+import type {
+  GstReturnViewPreference,
+  ReportExportFormat,
+  SupportedDocumentKind,
+  UserPreferences,
+} from "./api";
+
 export type SettingsTabId = "general" | "notifications" | "policies" | "tools";
 
-export type ExportFormatPreference =
-  "Markdown Report (.md)" | "JSON + Evidence Package" | "Executive Summary (.pdf)";
-
-export type EvidenceOrderPreference =
-  "Verified Facts First" | "Chronological Collection Order";
-
-export type NotificationDigestMode =
-  "Immediate Alerts (In-App)" | "Hourly Summary" | "Daily Digest";
-
 export interface EditableSettingsState {
-  // Personal workspace & execution display preferences
   autoScrollSseLogs: boolean;
   compactDataDensity: boolean;
   reduceUiMotion: boolean;
-  logBufferLimit: string;
-  defaultExportFormat: ExportFormatPreference;
-  evidenceOrder: EvidenceOrderPreference;
-
-  // Personal notification triggers
+  defaultPeriod: string;
+  defaultDocumentKind: SupportedDocumentKind;
+  defaultReportExportFormat: ReportExportFormat;
+  defaultGstReturnView: GstReturnViewPreference;
   notifyApprovalRequired: boolean;
-  notifyReportReady: boolean;
-  notifyWorkerRetry: boolean;
-  notificationDigest: NotificationDigestMode;
-
-  // Organization governance policy preview values (Admin scope)
-  crawlUrlCap: string;
-  verificationThreshold: string;
+  notifyGstFilingUpdates: boolean;
 }
 
 export interface SettingsValidationErrors {
-  logBufferLimit?: string;
-  crawlUrlCap?: string;
-  verificationThreshold?: string;
+  defaultPeriod?: string;
 }
 
 export interface AuthorizedToolInfo {
@@ -44,4 +32,20 @@ export interface AuthorizedToolInfo {
   statusLabel: string;
   allowedToolNames: readonly string[];
   governanceNote: string;
+}
+
+export function preferencesToSettingsState(
+  prefs: UserPreferences,
+): EditableSettingsState {
+  return {
+    autoScrollSseLogs: prefs.auto_scroll_sse_logs,
+    compactDataDensity: prefs.compact_data_density,
+    reduceUiMotion: prefs.reduce_ui_motion,
+    defaultPeriod: prefs.default_period ?? "",
+    defaultDocumentKind: prefs.default_document_kind,
+    defaultReportExportFormat: prefs.default_report_export_format,
+    defaultGstReturnView: prefs.default_gst_return_view,
+    notifyApprovalRequired: prefs.notify_approval_required,
+    notifyGstFilingUpdates: prefs.notify_gst_filing_updates,
+  };
 }

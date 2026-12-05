@@ -347,7 +347,7 @@ export function DocumentDetailPage() {
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-5 lg:col-span-5">
+        <div className="min-w-0 space-y-5 lg:col-span-5">
           <Card
             title="Document Metadata"
             subtitle="Authoritative metadata returned by GET /api/v1/documents/{id}."
@@ -469,7 +469,7 @@ export function DocumentDetailPage() {
           )}
         </div>
 
-        <div className="space-y-5 lg:col-span-7">
+        <div className="min-w-0 space-y-5 lg:col-span-7">
           <Card
             title="Extracted Fields & Correction"
             subtitle="Structured bookkeeping extraction; edits only update extraction via POST /extractions/{id}/correct (never direct ledger writes)."

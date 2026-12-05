@@ -128,9 +128,9 @@ export function DashboardFeaturePage() {
   return (
     <div className="space-y-6 pb-8">
       <PageHeader
-        eyebrow={`Workspace Overview · Period ${activePeriod?.period_code ?? selectedPeriod}`}
-        title="Operations & Monthly Close Control Center"
-        description="Monitor uploaded documents, active AI workflows, open customer information requests, human review gates, and current financial period readiness."
+        eyebrow={`Bookkeeping & GST Tax Filing · Period ${activePeriod?.period_code ?? selectedPeriod}`}
+        title="Bookkeeping & GST Tax Control Center"
+        description="Manage RELAY's two core workflows: Bookkeeping (invoice intake, ledger posting, bank reconciliation, monthly close) and GST Tax Filing (GSTR-1 & GSTR-3B preparation, GSTR-2B reconciliation, and approval-gated filing)."
         badge={
           <Badge
             tone={mockMode ? "warning" : "success"}
@@ -434,7 +434,7 @@ export function DashboardFeaturePage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card
           title="Recent Workflow Runs"
-          subtitle="Live persisted tasks across monthly close, tax, and compliance"
+          subtitle="Live persisted tasks for Monthly Close (Bookkeeping) and GST Return Prep (GSTR-1 & GSTR-3B)"
           surface={1}
           action={
             <Link

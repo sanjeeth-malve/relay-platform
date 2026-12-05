@@ -162,14 +162,65 @@ describe("Mock-mode rendering of main pages, role switcher, SSE timeline, and do
     for (const [routePath, expectedTitle] of [
       ["/bookkeeping", "Books and Reports"],
       ["/tax", "Tax Preparation & GST Returns"],
-      ["/compliance", "Compliance Tracker"],
-      ["/claims", "Insurance Claims"],
-      ["/hiring", "Hiring & Shortlists"],
-      ["/support", "Customer Support"],
     ] as const) {
       const rendered = renderWithAppRouter(routePath);
       expect(screen.getByText(expectedTitle)).toBeInTheDocument();
       rendered.unmount();
     }
+
+    for (const removedRoute of [
+      "/compliance",
+      "/claims",
+      "/hiring",
+      "/support",
+      "/workspace",
+      "/team",
+      "/reports",
+      "/approvals",
+      "/activity",
+    ] as const) {
+      const rendered = renderWithAppRouter(removedRoute);
+      expect(screen.getByText("Page Not Found")).toBeInTheDocument();
+      rendered.unmount();
+    }
+  });
+
+  it("exposes only Bookkeeping & Tax Filing task types and document kinds in workspace forms", async () => {
+    const tasksView = render(
+      <AppProviders>
+        <MemoryRouter initialEntries={["/tasks"]}>
+          <TasksListPage />
+        </MemoryRouter>
+      </AppProviders>,
+    );
+    expect(
+      screen.getAllByRole("option", { name: /Monthly Close \(Bookkeeping\)/i }),
+    ).toHaveLength(2);
+    expect(
+      screen.getAllByRole("option", { name: /GST Return Prep \(Tax Filing\)/i }),
+    ).toHaveLength(2);
+    expect(screen.queryByRole("option", { name: /Compliance/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Insurance Claim/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Hiring Shortlist/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Support Triage/i }),
+    ).not.toBeInTheDocument();
+    tasksView.unmount();
+
+    render(
+      <AppProviders>
+        <MemoryRouter initialEntries={["/documents"]}>
+          <DocumentsFeaturePage />
+        </MemoryRouter>
+      </AppProviders>,
+    );
+    expect(screen.getByRole("button", { name: "Invoices" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bank Statements" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Policy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
   });
 });

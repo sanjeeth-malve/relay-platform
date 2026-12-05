@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -40,9 +41,24 @@ test("internal navigation routes Overview to /app without hijacking public /", (
   assert.deepEqual(getBreadcrumbs("/app"), ["Overview"]);
   assert.deepEqual(getBreadcrumbs("/documents"), ["Documents", "Bills & Statements"]);
   assert.deepEqual(getBreadcrumbs("/bookkeeping"), ["Bookkeeping", "Ledger & Matching"]);
+  assert.deepEqual(getBreadcrumbs("/bookkeeping/reports"), ["Bookkeeping", "Workspace"]);
+  assert.deepEqual(getBreadcrumbs("/tax"), ["GST Tax Filing", "GSTR-1 & GSTR-3B"]);
+  assert.deepEqual(getBreadcrumbs("/tasks"), ["Tasks & Workflows"]);
   assert.deepEqual(getBreadcrumbs("/reviews"), ["Review Queue"]);
-  assert.deepEqual(getBreadcrumbs("/reports"), ["Reports", "Monthly P&L"]);
-  assert.deepEqual(getBreadcrumbs("/activity"), ["Activity & Audit"]);
+  assert.deepEqual(getBreadcrumbs("/requests"), ["Info Requests"]);
+  assert.deepEqual(getBreadcrumbs("/profile"), ["Account", "Profile"]);
+  assert.deepEqual(getBreadcrumbs("/settings"), ["Account", "Settings"]);
+
+  assert.ok(
+    COMMAND_PALETTE_ITEMS.some(
+      (item) => item.id === "cmd-bookkeeping" && item.path === "/bookkeeping",
+    ),
+    "Command palette must include Bookkeeping destination",
+  );
+  assert.ok(
+    COMMAND_PALETTE_ITEMS.some((item) => item.id === "cmd-tax" && item.path === "/tax"),
+    "Command palette must include GST Tax Filing destination",
+  );
 });
 
 test("AppRouter auto-discovers feature routes and preserves public /, /login, temporary /silk-preview, and shell routes", async () => {
@@ -90,12 +106,10 @@ test("AppRouter auto-discovers feature routes and preserves public /, /login, te
     "documents",
     "tasks",
     "reviews",
+    "requests",
     "bookkeeping",
     "tax",
-    "compliance",
-    "claims",
-    "hiring",
-    "support",
+    "admin",
   ]) {
     const routesFile = await readFile(
       path.join(SRC_DIR, `features/${domain}/routes.tsx`),
@@ -104,6 +118,14 @@ test("AppRouter auto-discovers feature routes and preserves public /, /login, te
     assert.ok(
       routesFile.includes("featureRoutes") && routesFile.includes("featureNav"),
       `Feature ${domain}/routes.tsx must export featureRoutes and featureNav`,
+    );
+  }
+
+  for (const removedDomain of ["compliance", "claims", "hiring", "support"]) {
+    assert.equal(
+      fs.existsSync(path.join(SRC_DIR, `features/${removedDomain}/routes.tsx`)),
+      false,
+      `Out-of-scope domain ${removedDomain}/routes.tsx must remain removed`,
     );
   }
 });
@@ -143,14 +165,20 @@ test("LandingPage.tsx composes SilkHeroCanvas, approved copy, minimal header, an
     "LandingPage must include approved second headline words for staggered reveal",
   );
   assert.ok(
-    landingSource.includes(
-      "From bookkeeping and GST preparation to everyday business operations",
-    ),
-    "LandingPage must describe RELAY's business services scope",
+    landingSource.includes("AI-Run Bookkeeping &amp; GST Tax Filing") ||
+      landingSource.includes("AI-Run Bookkeeping & GST Tax Filing"),
+    "LandingPage eyebrow must advertise Bookkeeping & GST Tax Filing",
   );
   assert.ok(
-    landingSource.includes("Starting with Bookkeeping"),
-    "LandingPage must keep bookkeeping eyebrow framing",
+    landingSource.includes(
+      "Automated bookkeeping, monthly close, and GSTR-1 / GSTR-3B preparation with",
+    ),
+    "LandingPage must describe RELAY's Bookkeeping and Indian GST Filing capabilities",
+  );
+  assert.equal(
+    /Insurance Claims|Hiring & Onboarding|Corporate Compliance/i.test(landingSource),
+    false,
+    "LandingPage must not claim removed non-Bookkeeping/GST domains",
   );
   assert.equal(
     landingSource.includes("bookkeeping-service-heading") ||

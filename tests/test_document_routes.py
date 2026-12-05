@@ -473,7 +473,7 @@ def test_upload_document_success_across_roles_and_provenance(
     [
         ("tax.pdf", PDF_BYTES, "application/pdf", "invoice"),
         ("scan.png", PNG_BYTES, "image/png", "bank_statement"),
-        ("photo.jpeg", JPEG_BYTES, "image/jpeg", "policy"),
+        ("photo.jpeg", JPEG_BYTES, "image/jpeg", "other"),
         ("receipt.webp", WEBP_BYTES, "image/webp", "other"),
     ],
 )

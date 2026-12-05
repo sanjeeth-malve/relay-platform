@@ -210,7 +210,8 @@ class _IncrementalFakeConn:
 def test_migration_14_static_ddl_and_governance_invariants() -> None:
     validate_migration_filename(EXPECTED_MIGRATION_14)
     discovered = [p.name for p in discover_migrations(DEFAULT_MIGRATIONS_DIR)]
-    assert discovered[-1] == EXPECTED_MIGRATION_14
+    assert EXPECTED_MIGRATION_14 in discovered
+    assert discovered.index(EXPECTED_MIGRATION_14) >= 13
 
     sql = _migration_14_sql()
     upper = sql.upper()
@@ -241,13 +242,15 @@ def test_migration_14_static_ddl_and_governance_invariants() -> None:
 
 
 async def test_migration_14_incremental_runner_applies_cleanly() -> None:
-    all_files = [p.name for p in discover_migrations(DEFAULT_MIGRATIONS_DIR)]
-    prior = set(all_files[:-1])
+    all_migrations = discover_migrations(DEFAULT_MIGRATIONS_DIR)
+    all_files = [p.name for p in all_migrations]
+    m14_index = all_files.index(EXPECTED_MIGRATION_14)
+    prior = set(all_files[:m14_index])
     conn = _IncrementalFakeConn(initially_applied=prior)
     rc = await apply_migrations_on_connection(
         conn,
         schema="relay_sanjeet",
-        migrations=discover_migrations(DEFAULT_MIGRATIONS_DIR),
+        migrations=all_migrations[: m14_index + 1],
         dry_run=False,
     )
     assert rc == 0

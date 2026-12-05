@@ -34,7 +34,13 @@ from backend.db.runtime.tasks import (
     update_task_progress,
 )
 from backend.db.runtime.tools import record_runtime_audit_event
-from backend.schemas.shared.enums import EventType, TaskStatus, TaskType
+from backend.schemas.shared.enums import (
+    EventType,
+    TaskStatus,
+    TaskType,
+    format_unsupported_task_type_message,
+    is_supported_task_type,
+)
 from backend.workflows.execute_task import execute_task
 
 logger = logging.getLogger(__name__)
@@ -124,15 +130,64 @@ async def run_worker_once(
     task_id = claimed_dict["id"]
     org_id = claimed_dict["organization_id"]
     created_by = claimed_dict["created_by"]
-    task_type = TaskType(claimed_dict["type"])
+    raw_task_type = str(claimed_dict.get("type") or "")
+    attempt = int(claimed_dict.get("attempt_count", 1))
+    max_attempts = int(claimed_dict.get("max_attempts", 3))
+    fencing_token = int(claimed_dict.get("lease_fencing_token", 0))
+
+    if not is_supported_task_type(raw_task_type):
+        rejection_msg = sanitize_text(
+            format_unsupported_task_type_message(raw_task_type),
+            settings=cfg_app,
+        )
+        with suppress(StaleTaskLeaseError):
+            async with session_factory() as rej_session, rej_session.begin():
+                await update_task_progress(
+                    rej_session,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    status=TaskStatus.failed,
+                    expected_worker_id=cfg_worker.worker_id,
+                    expected_fencing_token=fencing_token,
+                    error_code="UNSUPPORTED_WORKFLOW_DOMAIN",
+                    error_message=rejection_msg,
+                    clear_lock=True,
+                )
+                await record_task_event(
+                    rej_session,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    event_type=EventType.task_failed,
+                    event_subtype="task.failed",
+                    data={
+                        "error_code": "UNSUPPORTED_WORKFLOW_DOMAIN",
+                        "error_message": rejection_msg,
+                        "task_type": raw_task_type,
+                    },
+                )
+                await record_runtime_audit_event(
+                    rej_session,
+                    organization_id=org_id,
+                    task_id=task_id,
+                    actor_user_id=None,
+                    actor_role="system",
+                    event_type="worker.unsupported_task_rejected",
+                    entity_type="task",
+                    entity_id=task_id,
+                    details={
+                        "worker_id": cfg_worker.worker_id,
+                        "task_type": raw_task_type,
+                        "error_code": "UNSUPPORTED_WORKFLOW_DOMAIN",
+                    },
+                )
+        return True
+
+    task_type = TaskType(raw_task_type)
     message = claimed_dict.get("message")
     doc_ids = [d if hasattr(d, "hex") else d for d in (claimed_dict.get("document_ids") or [])]
     from uuid import UUID
 
     parsed_doc_ids = [d if isinstance(d, UUID) else UUID(str(d)) for d in doc_ids]
-    attempt = int(claimed_dict.get("attempt_count", 1))
-    max_attempts = int(claimed_dict.get("max_attempts", 3))
-    fencing_token = int(claimed_dict.get("lease_fencing_token", 0))
 
     stop_heartbeat = asyncio.Event()
     cancel_reason: str | None = None

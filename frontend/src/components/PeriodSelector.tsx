@@ -9,6 +9,7 @@ export interface PeriodSelectorProps {
   options?: readonly AccountingPeriodOption[];
   onChange: (periodId: AccountingPeriodId) => void;
   fullWidth?: boolean;
+  size?: "compact" | "header";
   className?: string;
 }
 
@@ -22,6 +23,7 @@ export function PeriodSelector({
   options = ACCOUNTING_PERIOD_OPTIONS,
   onChange,
   fullWidth = false,
+  size = "compact",
   className = "",
 }: PeriodSelectorProps) {
   const optionLabels = useMemo(() => options.map((item) => item.label), [options]);
@@ -47,6 +49,7 @@ export function PeriodSelector({
       options={optionLabels}
       onChange={handleLabelChange}
       fullWidth={fullWidth}
+      size={size}
       className={className}
       menuClassName="min-w-[230px]"
     />

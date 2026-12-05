@@ -86,77 +86,64 @@ const { SettingsSwitchRow } = loadTsxModule(
 const { SettingsPoliciesPanel, SettingsToolsPanel } = loadTsxModule(
   path.join(SRC_DIR, "components/SettingsToolsAndPolicies.tsx"),
 );
-const { AUTHORIZED_TOOLS_MOCK, SETTINGS_INITIAL_STATE } = loadTsxModule(
+const { AUTHORIZED_RUNTIME_TOOLS } = loadTsxModule(
   path.join(SRC_DIR, "data/settingsMock.ts"),
 );
+const { QueryClient, QueryClientProvider } = cjsRequire("@tanstack/react-query");
 const { MotionPreferenceProvider } = loadTsxModule(
   path.join(SRC_DIR, "context/MotionPreferenceContext.tsx"),
 );
 
 function renderInApp(element, route = "/profile") {
+  const qc = new QueryClient();
   return renderToStaticMarkup(
     React.createElement(
-      MotionPreferenceProvider,
-      null,
-      React.createElement(MemoryRouter, { initialEntries: [route] }, element),
+      QueryClientProvider,
+      { client: qc },
+      React.createElement(
+        MotionPreferenceProvider,
+        null,
+        React.createElement(MemoryRouter, { initialEntries: [route] }, element),
+      ),
     ),
   );
 }
 
-test("ProfilePage renders semantic section headings, accessible dropdown labels, honest security status, and elevated input tokens", () => {
+test("ProfilePage source has no mock prototype claims and renders gracefully when signed out", () => {
   const html = renderInApp(React.createElement(ProfilePage), "/profile");
-
-  // Display hierarchy & semantic section headings
-  assert.match(html, /Personal Account · Identity &amp; Defaults/);
   assert.match(html, /<h1[^>]*font-display[^>]*>Profile<\/h1>/);
-  assert.match(html, /<h2[^>]*>Identity &amp; Organization Role<\/h2>/);
-  assert.match(html, /<h2[^>]*>Authentication &amp; Security<\/h2>/);
-  assert.match(html, /<h2[^>]*>Session Overview<\/h2>/);
-  assert.match(html, /<h2[^>]*>Delegation Defaults<\/h2>/);
+  assert.match(html, /Sign in to view and manage your authenticated RELAY profile/);
 
-  // Label-to-combobox trigger association
-  assert.match(html, /for="profile-timezone-trigger"/);
-  assert.match(html, /id="profile-timezone-trigger"/);
-  assert.match(html, /for="profile-active-org-trigger"/);
-  assert.match(html, /id="profile-active-org-trigger"/);
-  assert.match(html, /for="profile-default-report-format-trigger"/);
-  assert.match(html, /id="profile-default-report-format-trigger"/);
-  assert.match(html, /for="profile-default-region-trigger"/);
-  assert.match(html, /id="profile-default-region-trigger"/);
+  const profileSource = fs.readFileSync(
+    path.join(SRC_DIR, "pages/ProfilePage.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(profileSource, /Alex Kumar/);
+  assert.doesNotMatch(profileSource, /Mock Profile/);
+  assert.doesNotMatch(profileSource, /PATCH \/api\/v1\/profile pending/);
 
-  // Self-explanatory avatar & read-only SSO email hints (no tooltip-only dependency)
-  assert.match(html, /Initials Avatar · Upload pending Supabase Storage/);
-  assert.match(html, /aria-describedby="profile-work-email-hint"/);
-  assert.match(html, /id="profile-work-email-hint"/);
-  assert.doesNotMatch(html, /title="Avatar upload awaits/);
-
-  // Auth honesty & elevated inputs preserved
-  assert.match(html, /Auth Not Connected/);
-  assert.match(html, /Session Pending/);
-  assert.match(html, /bg-surface-elevated/);
-  assert.match(html, /focus:ring-focus-ring\/15/);
+  const securitySource = fs.readFileSync(
+    path.join(SRC_DIR, "components/ProfileSecuritySection.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(securitySource, /Auth Not Connected/);
+  assert.doesNotMatch(securitySource, /Backend Enforced \(Planned\)/);
+  assert.match(securitySource, /ES256 JWKS Verified/);
+  assert.match(securitySource, /onSignOut/);
 });
 
-test("SettingsPage, SettingsSwitchRow, and Tools/Policies render semantic headings, generous switch hit targets, and permanent validation hints", () => {
+test("SettingsPage, SettingsSwitchRow, and Tools/Policies render real persistence and server governance", () => {
   const settingsHtml = renderInApp(React.createElement(SettingsPage), "/settings");
 
-  // Header & accessible tablist sizing
   assert.match(settingsHtml, /Workspace &amp; Personal Configuration/);
   assert.match(settingsHtml, /<h1[^>]*font-display[^>]*>Settings<\/h1>/);
   assert.match(settingsHtml, /role="tablist"/);
   assert.match(settingsHtml, /h-11[^"]*sm:h-10/);
   assert.match(settingsHtml, /<h2[^>]*>Execution &amp; Interface Preferences<\/h2>/);
-  assert.match(settingsHtml, /<h2[^>]*>Report &amp; Evidence Preferences<\/h2>/);
+  assert.match(settingsHtml, /<h2[^>]*>Bookkeeping &amp; GST Defaults<\/h2>/);
+  assert.doesNotMatch(settingsHtml, /Mock Settings/);
+  assert.doesNotMatch(settingsHtml, /LOCAL PROTOTYPE/);
 
-  // Permanent input hint & combobox labels
-  assert.match(settingsHtml, /id="settings-log-buffer-limit-hint"/);
-  assert.match(settingsHtml, /aria-describedby="settings-log-buffer-limit-hint"/);
-  assert.match(settingsHtml, /for="settings-export-format-trigger"/);
-  assert.match(settingsHtml, /id="settings-export-format-trigger"/);
-  assert.match(settingsHtml, /for="settings-evidence-order-trigger"/);
-  assert.match(settingsHtml, /id="settings-evidence-order-trigger"/);
-
-  // Notification label alignment source check (tab 4 renders on click)
   const settingsSource = fs.readFileSync(
     path.join(SRC_DIR, "pages/SettingsPage.tsx"),
     "utf8",
@@ -167,9 +154,7 @@ test("SettingsPage, SettingsSwitchRow, and Tools/Policies render semantic headin
   );
   assert.match(settingsSource, /disabled=\{osReducedMotion\}/);
   assert.match(settingsSource, /Restore Defaults/);
-  assert.match(settingsSource, /htmlFor="settings-notification-digest-trigger"/);
 
-  // Accessible switch target wraps visual pill cleanly
   const switchHtml = renderToStaticMarkup(
     React.createElement(SettingsSwitchRow, {
       id: "switch-test",
@@ -185,34 +170,24 @@ test("SettingsPage, SettingsSwitchRow, and Tools/Policies render semantic headin
   assert.match(switchHtml, /h-5 w-9/);
   assert.match(switchHtml, /border-brand-forest bg-brand-forest/);
 
-  // Tools & Policies panels
   const policiesHtml = renderToStaticMarkup(
-    React.createElement(SettingsPoliciesPanel, {
-      draft: SETTINGS_INITIAL_STATE,
-      errors: { crawlUrlCap: "Must be between 1 and 50." },
-      onChangeField: () => {},
-    }),
+    React.createElement(SettingsPoliciesPanel, {}),
   );
   assert.match(
     policiesHtml,
-    /<h2[^>]*>Governance Thresholds &amp; Security Invariants<\/h2>/,
+    /<h2[^>]*>Server-Enforced Approval &amp; Isolation Policies<\/h2>/,
   );
-  assert.match(
-    policiesHtml,
-    /aria-describedby="settings-crawl-url-cap-hint settings-crawl-url-cap-error"/,
-  );
-  assert.match(policiesHtml, /aria-describedby="settings-verification-threshold-hint"/);
   assert.match(policiesHtml, /Always Enforced/);
+  assert.match(policiesHtml, /2 Active Domains/);
 
   const toolsHtml = renderToStaticMarkup(
     React.createElement(SettingsToolsPanel, {
-      tools: AUTHORIZED_TOOLS_MOCK,
+      tools: AUTHORIZED_RUNTIME_TOOLS,
     }),
   );
   assert.match(
     toolsHtml,
-    /<h2[^>]*>Authorized Research Integrations \(Organization Scope\)<\/h2>/,
+    /<h2[^>]*>Authorized Bookkeeping &amp; Tax Tools \(Runtime Inventory\)<\/h2>/,
   );
   assert.match(toolsHtml, /No API keys or secrets are stored in the frontend/);
-  assert.match(toolsHtml, /min-h-\[34px\][^"]*sm:min-h-\[30px\]/);
 });

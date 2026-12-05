@@ -67,6 +67,7 @@ function loadTsxModule(filePath) {
 
   const dir = path.dirname(normalized);
   const localRequire = (specifier) => {
+    if (specifier.endsWith(".css")) return {};
     if (specifier.startsWith(".")) {
       return loadTsxModule(resolveLocalModule(dir, specifier));
     }
@@ -86,20 +87,62 @@ function loadTsxModule(filePath) {
 }
 
 const { RelayMark } = loadTsxModule(path.join(SRC_DIR, "components/RelayMark.tsx"));
-const { Topbar } = loadTsxModule(path.join(SRC_DIR, "components/Topbar.tsx"));
+const { ExpandableSidebar, MobileSidebarDrawer } = loadTsxModule(
+  path.join(SRC_DIR, "components/shell/ExpandableSidebar.tsx"),
+);
+const { WorkspaceHeader } = loadTsxModule(
+  path.join(SRC_DIR, "components/shell/WorkspaceHeader.tsx"),
+);
 const { ContextualBar } = loadTsxModule(
   path.join(SRC_DIR, "components/ContextualBar.tsx"),
 );
 const { MotionPreferenceProvider } = loadTsxModule(
   path.join(SRC_DIR, "context/MotionPreferenceContext.tsx"),
 );
+const { WorkspaceShellProvider } = loadTsxModule(
+  path.join(SRC_DIR, "context/WorkspaceShellContext.tsx"),
+);
+const { collectDiscoveredFeatures } = loadTsxModule(
+  path.join(SRC_DIR, "app/featureRegistry.ts"),
+);
+
+const DISCOVERED_NAV = collectDiscoveredFeatures({
+  "../features/dashboard/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/dashboard/routes.tsx"),
+  ),
+  "../features/documents/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/documents/routes.tsx"),
+  ),
+  "../features/tasks/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/tasks/routes.tsx"),
+  ),
+  "../features/requests/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/requests/routes.tsx"),
+  ),
+  "../features/reviews/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/reviews/routes.tsx"),
+  ),
+  "../features/bookkeeping/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/bookkeeping/routes.tsx"),
+  ),
+  "../features/tax/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/tax/routes.tsx"),
+  ),
+  "../features/admin/routes.tsx": loadTsxModule(
+    path.join(SRC_DIR, "features/admin/routes.tsx"),
+  ),
+});
 
 function renderWithAppProviders(route, element) {
   return renderToStaticMarkup(
     React.createElement(
       MotionPreferenceProvider,
       null,
-      React.createElement(MemoryRouter, { initialEntries: [route] }, element),
+      React.createElement(
+        WorkspaceShellProvider,
+        null,
+        React.createElement(MemoryRouter, { initialEntries: [route] }, element),
+      ),
     ),
   );
 }
@@ -129,12 +172,16 @@ function findAllAnchors(html, href) {
   return anchors.filter((tag) => tag.includes(`href="${href}"`));
 }
 
-test("Topbar renders unified RelayMark linking to /app (never /) and marks only active desktop route current", () => {
-  const overviewHtml = renderWithAppProviders(
+test("ExpandableSidebar and WorkspaceHeader render RelayMark linking to /app, two-domain nav items, and accessible aria-current state", () => {
+  const sidebarHtml = renderWithAppProviders(
     "/app",
-    React.createElement(Topbar, { onOpenCommandPalette: () => {} }),
+    React.createElement(ExpandableSidebar, {
+      navItems: DISCOVERED_NAV.navItems,
+      pathname: "/app",
+    }),
   );
-  const appAnchors = findAllAnchors(overviewHtml, "/app");
+
+  const appAnchors = findAllAnchors(sidebarHtml, "/app");
   const brandAnchor = appAnchors.find((tag) =>
     tag.includes('aria-label="RELAY Overview"'),
   );
@@ -142,80 +189,94 @@ test("Topbar renders unified RelayMark linking to /app (never /) and marks only 
   assert.match(brandAnchor, /viewBox="0 0 20 20"/);
   assert.match(brandAnchor, />RELAY<\/span>/);
   assert.equal(
-    findAnchor(overviewHtml, "/"),
+    findAnchor(sidebarHtml, "/"),
     null,
-    "Topbar must never route back to public /",
+    "ExpandableSidebar must never route back to public /",
   );
 
-  const overviewNavAnchor = appAnchors.find((tag) =>
-    tag.includes("<span>Overview</span>"),
+  const dashboardAnchor = appAnchors.find((tag) =>
+    tag.includes('aria-label="Dashboard"'),
   );
-  assert.ok(overviewNavAnchor, "Expected Overview primary nav anchor");
-  assert.match(overviewNavAnchor, /aria-current="page"/);
+  assert.ok(dashboardAnchor, "Expected Dashboard primary nav anchor");
+  assert.match(dashboardAnchor, /aria-current="page"/);
 
-  for (const inactiveHref of ["/documents", "/bookkeeping", "/reviews", "/reports"]) {
-    const anchor = findAnchor(overviewHtml, inactiveHref);
-    assert.ok(anchor, `Expected nav anchor for ${inactiveHref}`);
+  for (const activeForClient of [
+    "/documents",
+    "/tasks",
+    "/requests",
+    "/bookkeeping",
+    "/tax",
+  ]) {
+    const anchor = findAnchor(sidebarHtml, activeForClient);
+    assert.ok(anchor, `Expected nav anchor for ${activeForClient}`);
     assert.doesNotMatch(
       anchor,
       /aria-current="page"/,
-      `Inactive nav link ${inactiveHref} must not have aria-current='page'`,
+      `Inactive nav link ${activeForClient} must not have aria-current='page'`,
     );
   }
+
+  for (const removedHref of ["/compliance", "/claims", "/hiring", "/support"]) {
+    assert.equal(
+      findAnchor(sidebarHtml, removedHref),
+      null,
+      `Removed domain link ${removedHref} must not render in ExpandableSidebar`,
+    );
+  }
+
+  assert.match(sidebarHtml, /aria-controls="workspace-sidebar-nav"/);
+  assert.match(sidebarHtml, /aria-label="Profile"/);
+  assert.match(sidebarHtml, /aria-label="Settings"/);
+
+  const headerHtml = renderWithAppProviders(
+    "/app",
+    React.createElement(WorkspaceHeader, {
+      isMobileDrawerOpen: false,
+      onOpenMobileDrawer: () => {},
+      onOpenCommandPalette: () => {},
+      commandButtonRef: { current: null },
+    }),
+  );
+  assert.match(headerHtml, /aria-label="Toggle workspace navigation menu"/);
+  assert.match(headerHtml, /aria-controls="mobile-sidebar-drawer"/);
+  assert.match(headerHtml, /aria-label="Open command search \(Ctrl\+K\)"/);
+  assert.match(headerHtml, /aria-label="Upload Bills"/);
 });
 
-test("Topbar mobile drawer includes unified RelayMark and exclusive aria-current semantics", () => {
-  const topbarSource = fs.readFileSync(
-    path.join(SRC_DIR, "components/Topbar.tsx"),
-    "utf8",
+test("MobileSidebarDrawer and navigation helpers preserve RelayMark, two-domain active route matching, and dialog accessibility", () => {
+  const drawerHtml = renderWithAppProviders(
+    "/tax",
+    React.createElement(MobileSidebarDrawer, {
+      isOpen: true,
+      navItems: DISCOVERED_NAV.navItems,
+      pathname: "/tax",
+      drawerRef: { current: null },
+      closeButtonRef: { current: null },
+      onClose: () => {},
+    }),
   );
 
-  const mobileNavIdx = topbarSource.indexOf('id="mobile-workspace-nav"');
-  assert.notEqual(mobileNavIdx, -1, "Expected #mobile-workspace-nav drawer");
-  const mobileDrawerSource = topbarSource.slice(mobileNavIdx);
+  assert.match(drawerHtml, /id="mobile-sidebar-drawer"/);
+  assert.match(drawerHtml, /role="dialog"/);
+  assert.match(drawerHtml, /aria-modal="true"/);
+  assert.match(drawerHtml, /aria-label="Close workspace navigation menu"/);
 
-  // Mobile drawer header uses shared RelayMark linked to /app (matching Landing/Login mark)
-  assert.ok(
-    mobileDrawerSource.includes('to="/app"') &&
-      mobileDrawerSource.includes("<RelayMark />"),
-    "Mobile drawer header must display shared RelayMark linked to /app",
-  );
-  assert.equal(
-    (topbarSource.match(/<RelayMark\s*\/>/g) ?? []).length >= 2,
-    true,
-    "Topbar must reuse RelayMark in both desktop header and mobile drawer without duplicating SVG markup",
-  );
+  const taxAnchor = findAnchor(drawerHtml, "/tax");
+  assert.ok(taxAnchor, "Expected /tax anchor inside mobile drawer");
+  assert.match(taxAnchor, /aria-current="page"/);
 
-  // Mobile links reuse NavLinkItem with explicit aria-current binding
-  assert.ok(mobileDrawerSource.includes("isMobilePrimaryNavCurrent("));
-  assert.ok(
-    mobileDrawerSource.includes("<NavLinkItem") &&
-      mobileDrawerSource.includes('variant="drawer"') &&
-      mobileDrawerSource.includes("isCurrentPage={isCurrentPage}"),
-    "Mobile PRIMARY_NAV_ITEMS links must reuse NavLinkItem with isCurrentPage",
-  );
-  assert.ok(
-    mobileDrawerSource.includes('to="/documents"') &&
-      mobileDrawerSource.includes("Upload Bills"),
-    "Mobile drawer must include Upload Bills primary CTA",
-  );
-  assert.ok(
-    mobileDrawerSource.includes(
-      'aria-current={pathname === item.path ? "page" : undefined}',
-    ),
-    "Mobile ACCOUNT_MENU_ITEMS links must expose aria-current='page' on active route",
-  );
+  const brandAnchor = findAnchor(drawerHtml, "/app");
+  assert.ok(brandAnchor, "Expected /app RelayMark link in mobile drawer");
+  assert.match(brandAnchor, /viewBox="0 0 20 20"/);
 
-  // Predicate truth table across Stage 1 routes: exactly one matching active state, inactive = false
+  // Predicate truth table across active two-domain workspace routes
   for (const pathname of [
     "/app",
     "/documents",
     "/bookkeeping",
+    "/bookkeeping/reports",
     "/reviews",
-    "/approvals",
-    "/reports",
-    "/reports/2026-11",
-    "/activity",
+    "/tasks",
   ]) {
     const activeDesktop = PRIMARY_NAV_ITEMS.filter((item) =>
       isPrimaryNavActive(item, pathname),
@@ -233,13 +294,13 @@ test("Topbar mobile drawer includes unified RelayMark and exclusive aria-current
     } else if (pathname === "/bookkeeping") {
       assert.deepEqual(activeDesktop, ["bookkeeping"]);
       assert.deepEqual(activeMobileCurrent, ["bookkeeping"]);
-    } else if (pathname === "/reviews" || pathname === "/approvals") {
+    } else if (pathname === "/bookkeeping/reports") {
+      assert.deepEqual(activeDesktop, ["bookkeeping", "reports"]);
+      assert.deepEqual(activeMobileCurrent, ["bookkeeping", "reports"]);
+    } else if (pathname === "/reviews") {
       assert.deepEqual(activeDesktop, ["reviews"]);
       assert.deepEqual(activeMobileCurrent, ["reviews"]);
-    } else if (pathname.startsWith("/reports")) {
-      assert.deepEqual(activeDesktop, ["reports"]);
-      assert.deepEqual(activeMobileCurrent, ["reports"]);
-    } else if (pathname === "/activity") {
+    } else if (pathname === "/tasks") {
       assert.deepEqual(activeDesktop, []);
       assert.deepEqual(activeMobileCurrent, []);
     }

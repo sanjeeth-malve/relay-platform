@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import { Link, NavLink } from "react-router";
 import {
   isFeatureNavVisibleForRole,
@@ -17,9 +25,14 @@ import {
   ProfileIcon,
   SettingsIcon,
   SidebarPinIcon,
+  SignOutIcon,
 } from "../ui/WorkspaceIcons";
 
 const SIDEBAR_PIN_STORAGE_KEY = "relay_sidebar_pinned";
+const HOVER_INTENT_ENTER_MS = 90;
+const HOVER_INTENT_LEAVE_MS = 200;
+const COLLAPSE_HYSTERESIS_MS = 260;
+const CLICK_COLLAPSE_SUPPRESS_MS = 280;
 
 const GROUP_LABELS: Record<FeatureNavGroup, string> = {
   workspace: "Workspace",
@@ -83,6 +96,9 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
   const asideRef = useRef<HTMLElement>(null);
   const enterTimerRef = useRef<number | null>(null);
   const leaveTimerRef = useRef<number | null>(null);
+  const lastPointerTypeRef = useRef<string>("mouse");
+  const collapseStartedAtRef = useRef<number>(0);
+  const suppressHoverUntilRef = useRef<number>(0);
 
   const isExpanded = isPinned || hoverExpanded;
 
@@ -119,27 +135,56 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
         // Ignore storage write errors in restricted browsing contexts.
       }
       if (!next) {
+        collapseStartedAtRef.current = Date.now();
+        suppressHoverUntilRef.current = Date.now() + CLICK_COLLAPSE_SUPPRESS_MS;
         setHoverExpanded(false);
       }
       return next;
     });
   }, [clearTimers]);
 
-  const handleMouseEnter = useCallback(() => {
-    if (isPinned) return;
-    if (leaveTimerRef.current !== null) {
-      window.clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-    if (hoverExpanded) return;
-    enterTimerRef.current = window.setTimeout(
-      () => {
-        setTooltip(null);
-        setHoverExpanded(true);
-      },
-      reducedMotion ? 0 : 75,
-    );
-  }, [hoverExpanded, isPinned, reducedMotion]);
+  const handlePointerEnter = useCallback((event: PointerEvent<HTMLElement>) => {
+    lastPointerTypeRef.current = event.pointerType || "mouse";
+  }, []);
+
+  const handlePointerDown = useCallback((event: PointerEvent<HTMLElement>) => {
+    lastPointerTypeRef.current = event.pointerType || "mouse";
+  }, []);
+
+  const handleMouseEnter = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      if (isPinned || lastPointerTypeRef.current === "touch") return;
+      if (leaveTimerRef.current !== null) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+      if (hoverExpanded) return;
+
+      const now = Date.now();
+      if (now < suppressHoverUntilRef.current) return;
+
+      // Ignore accidental re-entry in the shrinking tail (> 72px) while collapsing back to 68px.
+      if (now - collapseStartedAtRef.current < COLLAPSE_HYSTERESIS_MS) {
+        const rect = asideRef.current?.getBoundingClientRect();
+        if (rect && rect.width > 0 && event.clientX > rect.left + 72) {
+          return;
+        }
+      }
+
+      if (enterTimerRef.current !== null) {
+        window.clearTimeout(enterTimerRef.current);
+      }
+      enterTimerRef.current = window.setTimeout(
+        () => {
+          enterTimerRef.current = null;
+          setTooltip(null);
+          setHoverExpanded(true);
+        },
+        reducedMotion ? 0 : HOVER_INTENT_ENTER_MS,
+      );
+    },
+    [hoverExpanded, isPinned, reducedMotion],
+  );
 
   const handleMouseLeave = useCallback(() => {
     if (enterTimerRef.current !== null) {
@@ -147,29 +192,46 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
       enterTimerRef.current = null;
     }
     setTooltip(null);
-    if (isPinned) return;
+    if (isPinned || lastPointerTypeRef.current === "touch") return;
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+    }
     leaveTimerRef.current = window.setTimeout(
       () => {
+        leaveTimerRef.current = null;
+        collapseStartedAtRef.current = Date.now();
         setHoverExpanded(false);
       },
-      reducedMotion ? 0 : 180,
+      reducedMotion ? 0 : HOVER_INTENT_LEAVE_MS,
     );
   }, [isPinned, reducedMotion]);
+
+  const handleNavClick = useCallback(() => {
+    clearTimers();
+    setTooltip(null);
+    if (!isPinned) {
+      collapseStartedAtRef.current = Date.now();
+      suppressHoverUntilRef.current = Date.now() + CLICK_COLLAPSE_SUPPRESS_MS;
+      setHoverExpanded(false);
+    }
+  }, [clearTimers, isPinned]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && hoverExpanded && !isPinned) {
+        clearTimers();
+        collapseStartedAtRef.current = Date.now();
         setHoverExpanded(false);
         setTooltip(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hoverExpanded, isPinned]);
+  }, [clearTimers, hoverExpanded, isPinned]);
 
   const showItemTooltip = useCallback(
     (target: HTMLElement, label: string, badgeText?: string) => {
-      if (isExpanded) {
+      if (isExpanded || lastPointerTypeRef.current === "touch") {
         setTooltip(null);
         return;
       }
@@ -188,9 +250,16 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
     setTooltip(null);
   }, []);
 
-  const widthTransitionClass = reducedMotion
-    ? ""
-    : "transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none";
+  const widthTransitionClass = reducedMotion ? "transition-none" : "relay-sidebar-rail";
+  const labelMotionClass = reducedMotion ? "transition-none" : "relay-sidebar-label";
+
+  const identityName =
+    user?.display_name ??
+    user?.email ??
+    selectedOrganization?.name ??
+    user?.client?.name ??
+    (isDevOrMockMode ? "Dev Mode Session" : "Sign-in required");
+  const identityInitial = identityName.trim().slice(0, 1).toUpperCase() || "R";
 
   return (
     <aside
@@ -198,6 +267,8 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
       aria-label="Primary sidebar"
       data-sidebar-expanded={isExpanded ? "true" : "false"}
       data-sidebar-pinned={isPinned ? "true" : "false"}
+      onPointerEnter={handlePointerEnter}
+      onPointerDown={handlePointerDown}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       className={`hidden lg:sticky lg:top-0 lg:z-30 lg:block lg:h-screen lg:shrink-0 ${widthTransitionClass} ${
@@ -205,14 +276,8 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
       }`}
     >
       <div className="flex h-full w-full flex-col overflow-hidden border-r border-border-default bg-surface-1 shadow-[var(--shadow-control)]">
-        {/* Top Brand Row & Pin / Expand Control */}
-        <div
-          className={`flex shrink-0 border-b border-border-default ${
-            isExpanded
-              ? "h-16 items-center justify-between gap-2 px-3.5"
-              : "flex-col items-center gap-2 py-3"
-          }`}
-        >
+        {/* Top Brand Row & Pin / Expand Control (Constant 64px height prevents vertical jump) */}
+        <div className="flex h-16 shrink-0 items-center justify-between gap-1 border-b border-border-default px-1.5">
           <Link
             to="/app"
             aria-label="RELAY Overview"
@@ -220,9 +285,21 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
             onMouseLeave={hideItemTooltip}
             onFocus={(e) => showItemTooltip(e.currentTarget, "RELAY Overview")}
             onBlur={hideItemTooltip}
-            className="inline-flex min-w-0 items-center gap-2 rounded-[var(--radius-control)] p-1 text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            className="inline-flex h-9 min-w-0 items-center overflow-hidden rounded-[var(--radius-control)] text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
           >
-            <RelayMark showWordmark={isExpanded} />
+            <span className="flex h-7 w-6 shrink-0 items-center justify-center">
+              <RelayMark showWordmark={false} />
+            </span>
+            <span
+              aria-hidden={!isExpanded}
+              className={`font-serif text-[21px] font-medium leading-none tracking-[-0.015em] text-text-primary whitespace-nowrap ${labelMotionClass} ${
+                isExpanded
+                  ? "ml-2 max-w-[120px] translate-x-0 opacity-100"
+                  : "pointer-events-none ml-0 max-w-0 -translate-x-1 opacity-0"
+              }`}
+            >
+              RELAY
+            </span>
           </Link>
 
           <button
@@ -243,10 +320,11 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
             }
             onBlur={hideItemTooltip}
             aria-label={isPinned ? "Collapse and unpin sidebar" : "Pin sidebar open"}
+            aria-controls="workspace-sidebar-nav"
             aria-expanded={isExpanded}
             aria-pressed={isPinned}
             title={isPinned ? "Collapse sidebar" : "Pin sidebar open"}
-            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border text-text-secondary transition-colors hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none ${
+            className={`inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] border text-text-secondary transition-colors hover:border-border-interactive hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none ${
               isPinned
                 ? "border-brand-forest/35 bg-brand-forest/10 text-brand-forest"
                 : "border-transparent bg-transparent"
@@ -256,26 +334,39 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
           </button>
         </div>
 
-        {/* Scrollable Navigation Groups */}
+        {/* Scrollable Navigation Groups (Anchored left 45px icon column stays rock-steady) */}
         <nav
+          id="workspace-sidebar-nav"
           aria-label="Workspace sidebar navigation"
-          className="relay-subtle-scroll flex-1 overflow-y-auto px-2.5 py-3"
+          className="relay-subtle-scroll flex-1 overflow-y-auto px-2.5 py-2.5"
         >
-          <div className="space-y-4">
+          <div className="space-y-3">
             {grouped.map((section, groupIndex) => (
-              <div key={section.group} className="space-y-1">
-                {isExpanded ? (
-                  <div className="px-2.5 pb-1 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-text-metadata whitespace-nowrap">
-                    {section.label}
-                  </div>
-                ) : (
-                  groupIndex > 0 && (
-                    <div
+              <div key={section.group} className="space-y-0.5">
+                <div className="relative flex h-6 items-center overflow-hidden">
+                  {groupIndex > 0 && (
+                    <span
                       aria-hidden="true"
-                      className="mx-2 my-1.5 h-px bg-border-subtle"
-                    />
-                  )
-                )}
+                      className={`absolute left-0 flex w-[45px] items-center justify-center ${
+                        reducedMotion
+                          ? "transition-none"
+                          : "transition-opacity duration-200"
+                      } ${isExpanded ? "opacity-0" : "opacity-100"}`}
+                    >
+                      <span className="h-px w-5 bg-border-subtle" />
+                    </span>
+                  )}
+                  <span
+                    aria-hidden={!isExpanded}
+                    className={`pl-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-text-metadata whitespace-nowrap ${labelMotionClass} ${
+                      isExpanded
+                        ? "max-w-[200px] translate-x-0 opacity-100"
+                        : "pointer-events-none max-w-0 -translate-x-1 opacity-0"
+                    }`}
+                  >
+                    {section.label}
+                  </span>
+                </div>
 
                 <ul className="space-y-0.5">
                   {section.items.map((item) => {
@@ -288,10 +379,7 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
                           to={item.path}
                           aria-label={item.label}
                           aria-current={isActive ? "page" : undefined}
-                          onClick={() => {
-                            setTooltip(null);
-                            if (!isPinned) setHoverExpanded(false);
-                          }}
+                          onClick={handleNavClick}
                           onMouseEnter={(e) =>
                             showItemTooltip(
                               e.currentTarget,
@@ -308,41 +396,47 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
                             )
                           }
                           onBlur={hideItemTooltip}
-                          className={`group relative flex h-10 items-center rounded-[var(--radius-control)] border text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring motion-reduce:transition-none ${
-                            isExpanded ? "gap-3 px-2.5" : "justify-center px-0"
-                          } ${
+                          className={`group relative flex h-10 items-center overflow-hidden rounded-[var(--radius-control)] border text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring motion-reduce:transition-none ${
                             isActive
                               ? "border-brand-forest bg-brand-forest font-medium text-on-deep shadow-[var(--shadow-control)]"
                               : "border-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary"
                           }`}
                         >
-                          <span className="relative inline-flex shrink-0 items-center justify-center">
+                          <span className="relative flex h-full w-[45px] shrink-0 items-center justify-center">
                             <FeatureNavIcon id={item.id} size={18} />
-                            {!isExpanded && isReviews && (
+                            {isReviews && (
                               <span
                                 aria-hidden="true"
-                                className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-warning-border ring-2 ring-surface-1"
+                                className={`absolute top-2 right-2.5 h-2 w-2 rounded-full bg-warning-border ring-2 ring-surface-1 ${
+                                  reducedMotion
+                                    ? "transition-none"
+                                    : "transition-opacity duration-200"
+                                } ${isExpanded ? "opacity-0" : "opacity-100"}`}
                               />
                             )}
                           </span>
 
                           <span
-                            className={isExpanded ? "min-w-0 flex-1 truncate" : "sr-only"}
+                            aria-hidden={!isExpanded}
+                            className={`flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden whitespace-nowrap ${labelMotionClass} ${
+                              isExpanded
+                                ? "max-w-[190px] translate-x-0 pr-2.5 opacity-100"
+                                : "pointer-events-none max-w-0 -translate-x-1 pr-0 opacity-0"
+                            }`}
                           >
-                            {item.label}
+                            <span className="truncate">{item.label}</span>
+                            {isReviews && (
+                              <span
+                                className={`shrink-0 rounded-[var(--radius-badge)] px-1.5 py-0.5 font-mono text-[10px] ${
+                                  isActive
+                                    ? "bg-on-deep/15 text-on-deep"
+                                    : "border border-border-default bg-surface-elevated text-text-metadata"
+                                }`}
+                              >
+                                HITL
+                              </span>
+                            )}
                           </span>
-
-                          {isExpanded && isReviews && (
-                            <span
-                              className={`rounded-[var(--radius-badge)] px-1.5 py-0.5 font-mono text-[10px] ${
-                                isActive
-                                  ? "bg-on-deep/15 text-on-deep"
-                                  : "border border-border-default bg-surface-elevated text-text-metadata"
-                              }`}
-                            >
-                              HITL
-                            </span>
-                          )}
                         </NavLink>
                       </li>
                     );
@@ -353,33 +447,36 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
           </div>
         </nav>
 
-        {/* Bottom Footer: Role Switcher, Session & Quick Links */}
-        <div className="shrink-0 space-y-2.5 border-t border-border-default bg-surface-1/90 px-2.5 py-3">
+        {/* Bottom Footer: Role Switcher, Session & Fixed-Column Quick Links */}
+        <div className="shrink-0 space-y-1.5 border-t border-border-default bg-surface-1/90 px-2.5 py-2.5">
           {isDevOrMockMode && (
             <div
               aria-label="Dev mode role switcher"
-              className={
-                isExpanded
-                  ? "rounded-[var(--radius-control)] border border-border-default bg-surface-elevated p-2.5"
-                  : "flex flex-col items-center gap-1"
-              }
+              className={`rounded-[var(--radius-control)] border border-border-default bg-surface-elevated ${
+                reducedMotion ? "transition-none" : "transition-all duration-200"
+              } ${isExpanded ? "p-2" : "p-0.5"}`}
             >
-              {isExpanded && (
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-metadata">
-                    Dev Role Switcher
-                  </span>
-                  <span className="font-mono text-[10px] text-brand-forest">{role}</span>
-                </div>
-              )}
+              <div
+                aria-hidden={!isExpanded}
+                className={`flex items-center justify-between gap-2 overflow-hidden whitespace-nowrap ${
+                  reducedMotion ? "transition-none" : "transition-all duration-200"
+                } ${
+                  isExpanded
+                    ? "mb-1.5 max-h-5 px-0.5 opacity-100"
+                    : "pointer-events-none mb-0 max-h-0 opacity-0"
+                }`}
+              >
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-metadata">
+                  Dev Role Switcher
+                </span>
+                <span className="font-mono text-[10px] text-brand-forest">{role}</span>
+              </div>
 
               <div
                 role="group"
                 aria-label="Active workspace role"
                 className={
-                  isExpanded
-                    ? "grid grid-cols-3 gap-1"
-                    : "flex w-full flex-col gap-1 rounded-[var(--radius-control)] border border-border-default bg-surface-2 p-0.5"
+                  isExpanded ? "grid grid-cols-3 gap-1" : "flex w-full flex-col gap-1"
                 }
               >
                 {ALL_USER_ROLES.map((option) => {
@@ -413,15 +510,34 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
             </div>
           )}
 
-          {isExpanded && (
-            <div className="flex items-center justify-between gap-2 px-1">
+          {/* Fixed-Height Session Status Row */}
+          <div className="flex h-10 items-center overflow-hidden rounded-[var(--radius-control)] border border-transparent">
+            <div className="relative flex h-full w-[45px] shrink-0 items-center justify-center">
+              <span
+                aria-hidden="true"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-border-default bg-section-sage font-mono text-[11px] font-semibold text-brand-forest"
+              >
+                {identityInitial}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`absolute right-2 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-surface-1 ${
+                  isMock ? "bg-info" : "bg-success"
+                }`}
+              />
+            </div>
+
+            <div
+              aria-hidden={!isExpanded}
+              className={`flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden whitespace-nowrap ${labelMotionClass} ${
+                isExpanded
+                  ? "max-w-[190px] translate-x-0 pr-1.5 opacity-100"
+                  : "pointer-events-none max-w-0 -translate-x-1 opacity-0"
+              }`}
+            >
               <div className="min-w-0">
                 <div className="truncate text-xs font-medium text-text-primary">
-                  {user?.display_name ??
-                    user?.email ??
-                    selectedOrganization?.name ??
-                    user?.client?.name ??
-                    (isDevOrMockMode ? "Dev Mode Session" : "Sign-in required")}
+                  {identityName}
                 </div>
                 <div className="truncate font-mono text-[10px] uppercase tracking-[0.06em] text-text-metadata">
                   {role}
@@ -433,51 +549,65 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
                 showDot
               />
             </div>
-          )}
-
-          <div
-            className={
-              isExpanded ? "grid grid-cols-2 gap-1.5" : "flex flex-col items-center gap-1"
-            }
-          >
-            <Link
-              to="/profile"
-              aria-label="Profile"
-              onMouseEnter={(e) => showItemTooltip(e.currentTarget, "Profile")}
-              onMouseLeave={hideItemTooltip}
-              onFocus={(e) => showItemTooltip(e.currentTarget, "Profile")}
-              onBlur={hideItemTooltip}
-              className={`flex h-9 items-center rounded-[var(--radius-control)] border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none ${
-                isExpanded ? "justify-center gap-1.5 px-2" : "w-10 justify-center"
-              } ${
-                pathname === "/profile"
-                  ? "border-brand-forest/30 bg-brand-forest/10 text-brand-forest"
-                  : "border-border-default bg-surface-elevated text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-              }`}
-            >
-              <ProfileIcon size={15} />
-              <span className={isExpanded ? "" : "sr-only"}>Profile</span>
-            </Link>
-
-            <Link
-              to="/settings"
-              aria-label="Settings"
-              onMouseEnter={(e) => showItemTooltip(e.currentTarget, "Settings")}
-              onMouseLeave={hideItemTooltip}
-              onFocus={(e) => showItemTooltip(e.currentTarget, "Settings")}
-              onBlur={hideItemTooltip}
-              className={`flex h-9 items-center rounded-[var(--radius-control)] border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none ${
-                isExpanded ? "justify-center gap-1.5 px-2" : "w-10 justify-center"
-              } ${
-                pathname === "/settings"
-                  ? "border-brand-forest/30 bg-brand-forest/10 text-brand-forest"
-                  : "border-border-default bg-surface-elevated text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-              }`}
-            >
-              <SettingsIcon size={15} />
-              <span className={isExpanded ? "" : "sr-only"}>Settings</span>
-            </Link>
           </div>
+
+          <Link
+            to="/profile"
+            aria-label="Profile"
+            onClick={handleNavClick}
+            onMouseEnter={(e) => showItemTooltip(e.currentTarget, "Profile")}
+            onMouseLeave={hideItemTooltip}
+            onFocus={(e) => showItemTooltip(e.currentTarget, "Profile")}
+            onBlur={hideItemTooltip}
+            className={`flex h-9 items-center overflow-hidden rounded-[var(--radius-control)] border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none ${
+              pathname === "/profile"
+                ? "border-brand-forest/30 bg-brand-forest/10 text-brand-forest"
+                : "border-border-default bg-surface-elevated text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+            }`}
+          >
+            <span className="flex h-full w-[45px] shrink-0 items-center justify-center">
+              <ProfileIcon size={15} />
+            </span>
+            <span
+              aria-hidden={!isExpanded}
+              className={`min-w-0 flex-1 truncate whitespace-nowrap ${labelMotionClass} ${
+                isExpanded
+                  ? "max-w-[160px] translate-x-0 pr-2.5 opacity-100"
+                  : "pointer-events-none max-w-0 -translate-x-1 opacity-0"
+              }`}
+            >
+              Profile
+            </span>
+          </Link>
+
+          <Link
+            to="/settings"
+            aria-label="Settings"
+            onClick={handleNavClick}
+            onMouseEnter={(e) => showItemTooltip(e.currentTarget, "Settings")}
+            onMouseLeave={hideItemTooltip}
+            onFocus={(e) => showItemTooltip(e.currentTarget, "Settings")}
+            onBlur={hideItemTooltip}
+            className={`flex h-9 items-center overflow-hidden rounded-[var(--radius-control)] border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none ${
+              pathname === "/settings"
+                ? "border-brand-forest/30 bg-brand-forest/10 text-brand-forest"
+                : "border-border-default bg-surface-elevated text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+            }`}
+          >
+            <span className="flex h-full w-[45px] shrink-0 items-center justify-center">
+              <SettingsIcon size={15} />
+            </span>
+            <span
+              aria-hidden={!isExpanded}
+              className={`min-w-0 flex-1 truncate whitespace-nowrap ${labelMotionClass} ${
+                isExpanded
+                  ? "max-w-[160px] translate-x-0 pr-2.5 opacity-100"
+                  : "pointer-events-none max-w-0 -translate-x-1 opacity-0"
+              }`}
+            >
+              Settings
+            </span>
+          </Link>
 
           {authStatus === "authenticated" && (
             <button
@@ -488,12 +618,20 @@ export function ExpandableSidebar({ navItems, pathname }: ExpandableSidebarProps
               onMouseLeave={hideItemTooltip}
               onFocus={(e) => showItemTooltip(e.currentTarget, "Sign out")}
               onBlur={hideItemTooltip}
-              className={`flex h-9 w-full items-center rounded-[var(--radius-control)] border border-border-default bg-surface-elevated text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none ${
-                isExpanded ? "justify-center px-2" : "justify-center"
-              }`}
+              className="flex h-9 w-full items-center overflow-hidden rounded-[var(--radius-control)] border border-border-default bg-surface-elevated text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transition-none"
             >
-              <span className={isExpanded ? "" : "text-[11px]"}>
-                {isExpanded ? "Sign out" : "Exit"}
+              <span className="flex h-full w-[45px] shrink-0 items-center justify-center">
+                <SignOutIcon size={15} />
+              </span>
+              <span
+                aria-hidden={!isExpanded}
+                className={`min-w-0 flex-1 truncate text-left whitespace-nowrap ${labelMotionClass} ${
+                  isExpanded
+                    ? "max-w-[160px] translate-x-0 pr-2.5 opacity-100"
+                    : "pointer-events-none max-w-0 -translate-x-1 opacity-0"
+                }`}
+              >
+                Sign out
               </span>
             </button>
           )}

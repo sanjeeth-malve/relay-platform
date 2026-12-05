@@ -34,6 +34,7 @@ export interface SelectDropdownProps<T extends string> {
   className?: string;
   menuClassName?: string;
   fullWidth?: boolean;
+  size?: "compact" | "header";
 }
 
 /**
@@ -50,6 +51,7 @@ export function SelectDropdown<T extends string>({
   className = "",
   menuClassName = "",
   fullWidth = false,
+  size = "compact",
 }: SelectDropdownProps<T>) {
   const { reducedMotion } = useMotionPreference();
   const generatedId = useId();
@@ -187,7 +189,9 @@ export function SelectDropdown<T extends string>({
         className={`items-center gap-1.5 rounded-[var(--radius-control)] border transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus-ring ${
           fullWidth
             ? "flex h-9 w-full justify-between px-3 font-sans text-[13px]"
-            : "inline-flex min-h-[28px] px-2 py-1 font-mono text-[11px]"
+            : size === "header"
+              ? "inline-flex h-9 justify-between px-2.5 font-mono text-[11.5px]"
+              : "inline-flex min-h-[28px] px-2 py-1 font-mono text-[11px]"
         } ${
           isOpen
             ? "border-accent-sage bg-surface-hover text-text-primary"

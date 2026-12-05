@@ -747,7 +747,7 @@ export interface paths {
     /** List documents for the authorized organization */
     get: operations["list_documents_api_v1_documents_get"];
     put?: never;
-    /** Upload a document (stub) */
+    /** Upload a document for Bookkeeping or Tax Filing */
     post: operations["upload_document_api_v1_documents_post"];
     delete?: never;
     options?: never;
@@ -955,6 +955,54 @@ export interface paths {
      */
     post: operations["submit_registration_api_v1_onboarding_submit_post"];
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/profile": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get the authenticated user's profile, tenant identity, and preferences
+     * @description Return the signed-in user's real DB profile, validated org scope, and preferences.
+     */
+    get: operations["get_my_profile_api_v1_profile_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Update the authenticated user's editable profile fields and preferences
+     * @description Persist validated profile fields and Bookkeeping/GST preferences for `current_user`.
+     */
+    patch: operations["update_my_profile_api_v1_profile_patch"];
+    trace?: never;
+  };
+  "/api/v1/profile/avatar": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Upload and persist a validated profile photo to private Supabase Storage
+     * @description Validate PNG/JPEG/WebP bytes, strip EXIF, store in private user prefix, and persist.
+     */
+    post: operations["upload_my_avatar_api_v1_profile_avatar_post"];
+    /**
+     * Remove the authenticated user's saved profile photo
+     * @description Clear the avatar reference in DB and delete the private object from Storage.
+     */
+    delete: operations["delete_my_avatar_api_v1_profile_avatar_delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -2557,6 +2605,28 @@ export interface components {
        */
       user_id: string;
     };
+    /**
+     * AvatarUploadOut
+     * @description Response payload for `POST /api/v1/profile/avatar`.
+     */
+    AvatarUploadOut: {
+      /** Avatar Url */
+      avatar_url: string;
+      /** Content Type */
+      content_type: string;
+      /**
+       * Has Avatar
+       * @default true
+       */
+      has_avatar: boolean;
+      /** Size Bytes */
+      size_bytes: number;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
     /** BalanceSheetReportOut */
     BalanceSheetReportOut: {
       /** Current Assets */
@@ -3044,7 +3114,12 @@ export interface components {
       /** File */
       file: string;
       /** @default invoice */
-      kind: components["schemas"]["DocumentKind"];
+      kind: components["schemas"]["SupportedDocumentKind"];
+    };
+    /** Body_upload_my_avatar_api_v1_profile_avatar_post */
+    Body_upload_my_avatar_api_v1_profile_avatar_post: {
+      /** File */
+      file: string;
     };
     /** Body_upload_onboarding_logo_api_v1_onboarding_logo_post */
     Body_upload_onboarding_logo_api_v1_onboarding_logo_post: {
@@ -6058,6 +6133,19 @@ export interface components {
       | "skipped_not_requested"
       | "skipped_insufficient_role"
       | "failed";
+    /**
+     * ProfileUpdateRequest
+     * @description Strictly scoped editable fields for `PATCH /api/v1/profile` (`extra="forbid"`).
+     */
+    ProfileUpdateRequest: {
+      /** Display Name */
+      display_name?: string | null;
+      /** Job Title */
+      job_title?: string | null;
+      preferences?: components["schemas"]["UserPreferencesUpdate"] | null;
+      /** Timezone */
+      timezone?: string | null;
+    };
     /** ProfitAndLossReportOut */
     ProfitAndLossReportOut: {
       /** Cogs Items */
@@ -7227,6 +7315,18 @@ export interface components {
       /** Variance Pct */
       variance_pct?: string | null;
     };
+    /**
+     * SupportedDocumentKind
+     * @description Document kinds actively supported by RELAY (Bookkeeping & Tax Filing only).
+     * @enum {string}
+     */
+    SupportedDocumentKind: "invoice" | "bank_statement" | "other";
+    /**
+     * SupportedTaskType
+     * @description Task types actively supported by RELAY (Bookkeeping & Tax Filing only).
+     * @enum {string}
+     */
+    SupportedTaskType: "monthly_close" | "gst_return_prep";
     /** TaskAgentRunOut */
     TaskAgentRunOut: {
       /** Agent Name */
@@ -7296,7 +7396,7 @@ export interface components {
       idempotency_key: string;
       /** Message */
       message?: string | null;
-      type: components["schemas"]["TaskType"];
+      type: components["schemas"]["SupportedTaskType"];
     };
     /**
      * TaskDetailOut
@@ -8022,6 +8122,123 @@ export interface components {
     UnmatchRequest: {
       /** Reason */
       reason: string;
+    };
+    /**
+     * UserPreferences
+     * @description Persisted Bookkeeping and GST Tax Filing workspace preferences.
+     */
+    UserPreferences: {
+      /**
+       * Auto Scroll Sse Logs
+       * @default true
+       */
+      auto_scroll_sse_logs: boolean;
+      /**
+       * Compact Data Density
+       * @default false
+       */
+      compact_data_density: boolean;
+      /** @default invoice */
+      default_document_kind: components["schemas"]["SupportedDocumentKind"];
+      /**
+       * Default Gst Return View
+       * @default gstr1
+       * @enum {string}
+       */
+      default_gst_return_view: "gstr1" | "gstr3b";
+      /** Default Period */
+      default_period?: string | null;
+      /** @default pdf */
+      default_report_export_format: components["schemas"]["ReportExportFormat"];
+      /**
+       * Notify Approval Required
+       * @default true
+       */
+      notify_approval_required: boolean;
+      /**
+       * Notify Gst Filing Updates
+       * @default true
+       */
+      notify_gst_filing_updates: boolean;
+      /**
+       * Reduce Ui Motion
+       * @default false
+       */
+      reduce_ui_motion: boolean;
+    };
+    /**
+     * UserPreferencesUpdate
+     * @description Partial update payload for user Bookkeeping and GST preferences.
+     */
+    UserPreferencesUpdate: {
+      /** Auto Scroll Sse Logs */
+      auto_scroll_sse_logs?: boolean | null;
+      /** Compact Data Density */
+      compact_data_density?: boolean | null;
+      default_document_kind?: components["schemas"]["SupportedDocumentKind"] | null;
+      /** Default Gst Return View */
+      default_gst_return_view?: ("gstr1" | "gstr3b") | null;
+      /** Default Period */
+      default_period?: string | null;
+      default_report_export_format?: components["schemas"]["ReportExportFormat"] | null;
+      /** Notify Approval Required */
+      notify_approval_required?: boolean | null;
+      /** Notify Gst Filing Updates */
+      notify_gst_filing_updates?: boolean | null;
+      /** Reduce Ui Motion */
+      reduce_ui_motion?: boolean | null;
+    };
+    /**
+     * UserProfileOut
+     * @description Authenticated user's profile, tenant identity, session provider, and preferences.
+     */
+    UserProfileOut: {
+      /**
+       * Auth Mode
+       * @enum {string}
+       */
+      auth_mode: "dev" | "prod";
+      /** Auth Provider */
+      auth_provider?: string | null;
+      /** Authorized Organizations */
+      authorized_organizations?: components["schemas"]["Client"][];
+      /** Avatar Url */
+      avatar_url?: string | null;
+      client?: components["schemas"]["Client"] | null;
+      /** Display Name */
+      display_name: string;
+      /** Email */
+      email?: string | null;
+      /** Email Verified */
+      email_verified?: boolean | null;
+      /**
+       * Has Avatar
+       * @default false
+       */
+      has_avatar: boolean;
+      /**
+       * Is Active
+       * @default true
+       */
+      is_active: boolean;
+      /** Job Title */
+      job_title?: string | null;
+      /** Organization Id */
+      organization_id?: string | null;
+      preferences?: components["schemas"]["UserPreferences"];
+      role: components["schemas"]["Role"];
+      /**
+       * Timezone
+       * @default Asia/Kolkata
+       */
+      timezone: string;
+      /** Updated At */
+      updated_at?: string | null;
+      /**
+       * User Id
+       * Format: uuid
+       */
+      user_id: string;
     };
     /** ValidationError */
     ValidationError: {
@@ -10042,7 +10259,7 @@ export interface operations {
   list_documents_api_v1_documents_get: {
     parameters: {
       query?: {
-        kind?: components["schemas"]["DocumentKind"] | null;
+        kind?: components["schemas"]["SupportedDocumentKind"] | null;
         limit?: number;
         offset?: number;
         organization_id?: string | null;
@@ -10437,6 +10654,144 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["OnboardingSubmitResponse"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_my_profile_api_v1_profile_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UserProfileOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_my_profile_api_v1_profile_patch: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ProfileUpdateRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UserProfileOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  upload_my_avatar_api_v1_profile_avatar_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["Body_upload_my_avatar_api_v1_profile_avatar_post"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AvatarUploadOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_my_avatar_api_v1_profile_avatar_delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -11769,7 +12124,7 @@ export interface operations {
         offset?: number;
         organization_id?: string | null;
         status?: components["schemas"]["TaskStatus"] | null;
-        type?: components["schemas"]["TaskType"] | null;
+        type?: components["schemas"]["SupportedTaskType"] | null;
       };
       header?: {
         Authorization?: string | null;

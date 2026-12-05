@@ -312,7 +312,7 @@ export function AdminOperationsPage() {
                         </span>
                         <Badge status={task.status} />
                       </div>
-                      <div className="mt-0.5 font-mono text-[10.5px] text-text-muted">
+                      <div className="mt-0.5 break-all font-mono text-[10.5px] text-text-muted">
                         {task.id} · attempts: {task.attempt_count ?? 0}
                       </div>
                     </button>
@@ -331,7 +331,7 @@ export function AdminOperationsPage() {
               : "Select a task"
           }
           surface={1}
-          className="lg:col-span-2"
+          className="min-w-0 lg:col-span-2"
           action={
             selectedTaskId ? (
               <Link
@@ -369,8 +369,8 @@ export function AdminOperationsPage() {
                 </ReactFlow>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 text-xs">
-                <div className="rounded border border-border-default bg-surface-2 p-3">
+              <div className="grid gap-3 text-xs sm:grid-cols-2">
+                <div className="min-w-0 rounded border border-border-default bg-surface-2 p-3">
                   <div className="mb-1.5 font-mono text-[10.5px] font-semibold uppercase text-text-muted">
                     Agent Runs ({runs.length})
                   </div>
@@ -379,7 +379,7 @@ export function AdminOperationsPage() {
                   ) : (
                     <ul className="space-y-1">
                       {runs.map((r) => (
-                        <li key={r.id} className="flex justify-between gap-2">
+                        <li key={r.id} className="flex flex-wrap justify-between gap-2">
                           <span className="font-mono text-text-primary">
                             {r.agent_name}
                           </span>
@@ -392,7 +392,7 @@ export function AdminOperationsPage() {
                   )}
                 </div>
 
-                <div className="rounded border border-border-default bg-surface-2 p-3">
+                <div className="min-w-0 rounded border border-border-default bg-surface-2 p-3">
                   <div className="mb-1.5 font-mono text-[10.5px] font-semibold uppercase text-text-muted">
                     Tool Executions ({tools.length})
                   </div>
@@ -401,8 +401,8 @@ export function AdminOperationsPage() {
                   ) : (
                     <ul className="space-y-1">
                       {tools.map((t) => (
-                        <li key={t.id} className="flex justify-between gap-2">
-                          <span className="font-mono text-text-primary">
+                        <li key={t.id} className="flex flex-wrap justify-between gap-2">
+                          <span className="break-all font-mono text-text-primary">
                             {t.tool_name}
                           </span>
                           <Badge

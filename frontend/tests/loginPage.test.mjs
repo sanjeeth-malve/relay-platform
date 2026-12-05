@@ -101,10 +101,16 @@ test("LoginPage.tsx uses Warm Ivory + Silk backdrop, editorial copy, real valida
     "LoginPage must reuse SilkHeroCanvas with backdrop variant behind foreground",
   );
   assert.ok(
-    loginSource.includes("Your Business Workspace") &&
-      loginSource.includes("Your business operations, in one place.") &&
+    loginSource.includes("RELAY Business Portal") &&
+      loginSource.includes("Your Business Workspace") &&
+      loginSource.includes("Your bookkeeping and GST tax filing, in one place.") &&
       loginSource.includes("Secure access to your RELAY workspace."),
-    "LoginPage must include approved SMB workspace heading, supporting copy, and footer",
+    "LoginPage must include approved Bookkeeping & GST heading, supporting copy, and footer",
+  );
+  assert.ok(
+    loginSource.includes("requestGoogleSignIn") &&
+      loginSource.includes("Continue with Google"),
+    "LoginPage must preserve Google OAuth sign-in flow alongside email/password",
   );
   assert.equal(
     /Enterprise Workspace|intelligent workforce|Authorized enterprise access only/i.test(

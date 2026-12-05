@@ -92,47 +92,6 @@ export function TaxGstIcon(props: IconProps) {
   );
 }
 
-export function ComplianceIcon(props: IconProps) {
-  return (
-    <SvgIcon {...props}>
-      <circle cx="10" cy="10" r="7" />
-      <path d="M7.25 10.25l1.9 1.9 3.6-3.8" />
-    </SvgIcon>
-  );
-}
-
-export function ClaimsIcon(props: IconProps) {
-  return (
-    <SvgIcon {...props}>
-      <path d="M4.5 6.5h11a1.5 1.5 0 0 1 1.5 1.5v7.25a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.25V8a1.5 1.5 0 0 1 1.5-1.5Z" />
-      <path d="M7.5 6.5V4.75a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V6.5" />
-      <path d="M10 9.5v4.25M7.875 11.625h4.25" />
-    </SvgIcon>
-  );
-}
-
-export function HiringIcon(props: IconProps) {
-  return (
-    <SvgIcon {...props}>
-      <circle cx="7.75" cy="7" r="2.5" />
-      <path d="M3.25 15.75a4.5 4.5 0 0 1 9 0" />
-      <circle cx="14" cy="7.5" r="1.75" />
-      <path d="M13.5 12.25a3.5 3.5 0 0 1 3.75 3.5" />
-    </SvgIcon>
-  );
-}
-
-export function SupportIcon(props: IconProps) {
-  return (
-    <SvgIcon {...props}>
-      <path d="M3.75 11.5V9.75a6.25 6.25 0 1 1 12.5 0v1.75" />
-      <rect x="2.75" y="10.75" width="2.75" height="4.25" rx="1" />
-      <rect x="14.5" y="10.75" width="2.75" height="4.25" rx="1" />
-      <path d="M14.5 15v.5a2 2 0 0 1-2 2H10" />
-    </SvgIcon>
-  );
-}
-
 export function AdminOpsIcon(props: IconProps) {
   return (
     <SvgIcon {...props}>
@@ -212,6 +171,16 @@ export function CloseIcon(props: IconProps) {
   );
 }
 
+export function SignOutIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M8.5 3.75H5.25A1.5 1.5 0 0 0 3.75 5.25v9.5a1.5 1.5 0 0 0 1.5 1.5H8.5" />
+      <path d="M12.5 6.75L16.25 10l-3.75 3.25" />
+      <path d="M8 10h8.25" />
+    </SvgIcon>
+  );
+}
+
 export function ArrowRightIcon(props: IconProps) {
   return (
     <SvgIcon {...props}>
@@ -262,14 +231,6 @@ export function FeatureNavIcon({
       return <BookkeepingIcon size={size} className={className} />;
     case "tax":
       return <TaxGstIcon size={size} className={className} />;
-    case "compliance":
-      return <ComplianceIcon size={size} className={className} />;
-    case "claims":
-      return <ClaimsIcon size={size} className={className} />;
-    case "hiring":
-      return <HiringIcon size={size} className={className} />;
-    case "support":
-      return <SupportIcon size={size} className={className} />;
     case "admin":
       return <AdminOpsIcon size={size} className={className} />;
     default:

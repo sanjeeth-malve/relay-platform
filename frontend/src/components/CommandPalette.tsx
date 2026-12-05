@@ -262,7 +262,7 @@ export function CommandPalette({
               setActiveIndex(0);
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder="Jump to Overview, Documents, Bookkeeping, Review Queue, Reports..."
+            placeholder="Jump to Overview, Documents, Bookkeeping, Tax Filing, Review Queue..."
             className="min-w-0 flex-1 bg-transparent text-sm text-text-primary placeholder:text-text-metadata focus:outline-none"
           />
           <button

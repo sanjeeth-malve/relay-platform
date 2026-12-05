@@ -398,7 +398,7 @@ export function LoginPage() {
                   textShadow: "0 0 14px rgba(245, 242, 234, 0.72)",
                 }}
               >
-                Your business operations, in one place.
+                Your bookkeeping and GST tax filing, in one place.
               </motion.p>
             </div>
 

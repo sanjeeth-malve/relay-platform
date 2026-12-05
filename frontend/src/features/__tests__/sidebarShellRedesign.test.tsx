@@ -193,4 +193,89 @@ describe("WP-1..WP-3 Icon-first expandable sidebar, tooltips, pinning, header & 
     fireEvent.click(gstr1Tab);
     expect(onChange).toHaveBeenCalledWith("gstr1");
   });
+
+  it("applies symmetric transition classes, honors reduced-motion, prevents boundary flicker, and supports touch tap toggle", () => {
+    vi.useFakeTimers();
+    const first = renderShell("/app");
+
+    const sidebar = screen.getByLabelText("Primary sidebar");
+    const pinBtn = screen.getByRole("button", { name: "Pin sidebar open" });
+    expect(pinBtn).toHaveAttribute("aria-controls", "workspace-sidebar-nav");
+    expect(pinBtn).toHaveAttribute("aria-expanded", "false");
+
+    // Bidirectional transition classes stay attached across collapsed & expanded states
+    expect(sidebar.className).toContain("relay-sidebar-rail");
+    const docsLabelContainer = screen.getByText("Documents").parentElement!;
+    expect(docsLabelContainer.className).toContain("relay-sidebar-label");
+    expect(docsLabelContainer).toHaveAttribute("aria-hidden", "true");
+
+    // Simulate pointer boundary leave + tail re-entry hysteresis
+    vi.spyOn(sidebar, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      right: 220,
+      top: 0,
+      bottom: 800,
+      width: 220,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.mouseEnter(sidebar, { clientX: 24 });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(sidebar).toHaveAttribute("data-sidebar-expanded", "true");
+    expect(docsLabelContainer).toHaveAttribute("aria-hidden", "false");
+
+    fireEvent.mouseLeave(sidebar);
+    act(() => {
+      vi.advanceTimersByTime(210);
+    });
+    expect(sidebar).toHaveAttribute("data-sidebar-expanded", "false");
+
+    // Immediate cursor bounce into shrinking tail (clientX > 72) is ignored
+    fireEvent.mouseEnter(sidebar, { clientX: 160 });
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(sidebar).toHaveAttribute("data-sidebar-expanded", "false");
+
+    // Touch pointer uses explicit tap toggle instead of hover
+    fireEvent.pointerDown(sidebar, { pointerType: "touch" });
+    fireEvent.mouseEnter(sidebar, { clientX: 24 });
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(sidebar).toHaveAttribute("data-sidebar-expanded", "false");
+
+    fireEvent.click(pinBtn);
+    expect(sidebar).toHaveAttribute("data-sidebar-expanded", "true");
+    expect(pinBtn).toHaveAttribute("aria-expanded", "true");
+    first.unmount();
+
+    // Reduced motion preference switches off animated rail/label transitions and hover delay
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    window.localStorage.setItem("relay_sidebar_pinned", "false");
+
+    try {
+      renderShell("/app");
+      const reducedSidebar = screen.getByLabelText("Primary sidebar");
+      expect(reducedSidebar.className).toContain("transition-none");
+      expect(reducedSidebar.className).not.toContain("relay-sidebar-rail");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

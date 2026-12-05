@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from backend.auth.dependencies import DEV_ORGANIZATION_ID
 from backend.core.config import get_settings
-from backend.core.errors import ConflictError
+from backend.core.errors import BadRequestError, ConflictError
 from backend.schemas.bookkeeping import Client
 from backend.schemas.shared.documents import DocumentOut
 from backend.schemas.shared.enums import (
@@ -19,6 +19,8 @@ from backend.schemas.shared.enums import (
     ReviewStatus,
     TaskStatus,
     TaskType,
+    format_unsupported_task_type_message,
+    is_supported_task_type,
 )
 from backend.schemas.shared.reviews import ReviewItem
 from backend.schemas.shared.tasks import TaskCreate, TaskEvent, TaskOut
@@ -198,6 +200,9 @@ def create_or_get_stub_task(
     organization_id: UUID,
     payload: TaskCreate,
 ) -> TaskOut:
+    raw_type = str(getattr(payload.type, "value", payload.type))
+    if not is_supported_task_type(raw_type):
+        raise BadRequestError(format_unsupported_task_type_message(raw_type))
     key = (organization_id, payload.idempotency_key)
     payload_hash = _hash_task_payload(payload)
     existing = _IDEMPOTENCY_INDEX.get(key)
@@ -214,7 +219,7 @@ def create_or_get_stub_task(
     task = TaskOut(
         id=uuid4(),
         organization_id=organization_id,
-        type=payload.type,
+        type=TaskType(raw_type),
         status=TaskStatus.queued,
         message=payload.message,
         document_ids=payload.document_ids,
@@ -265,7 +270,7 @@ def build_stub_task_events(task_id: UUID) -> list[TaskEvent]:
         (EventType.task_status, {"status": TaskStatus.planning.value}),
         (
             EventType.plan_created,
-            {"steps": ["intake", "bookkeeping", "verifier", "tax", "compliance"]},
+            {"steps": ["intake", "bookkeeping", "verifier", "tax"]},
         ),
         (EventType.agent_started, {"agent_name": "bookkeeping"}),
         (

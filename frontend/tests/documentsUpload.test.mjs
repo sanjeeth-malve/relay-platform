@@ -86,7 +86,9 @@ const {
   listDocuments,
   uploadDocuments,
 } = loadTsxModule(path.join(SRC_DIR, "lib/api/index.ts"));
-const { DOCUMENT_KIND_OPTIONS } = loadTsxModule(path.join(SRC_DIR, "types/documents.ts"));
+const { DOCUMENT_KIND_OPTIONS, validateDocumentUploadFile } = loadTsxModule(
+  path.join(SRC_DIR, "types/documents.ts"),
+);
 const { SelectDropdown } = loadTsxModule(
   path.join(SRC_DIR, "components/SelectDropdown.tsx"),
 );
@@ -328,16 +330,18 @@ test("DocumentsPage renders documented kind options, dropzone, mobile camera pic
 
   assert.deepEqual(
     DOCUMENT_KIND_OPTIONS.map((opt) => opt.kind),
-    ["invoice", "bank_statement", "other", "policy", "resume"],
+    ["invoice", "bank_statement", "other"],
   );
+  assert.equal(
+    DOCUMENT_KIND_OPTIONS.some((opt) => opt.kind === "policy" || opt.kind === "resume"),
+    false,
+    "Legacy out-of-scope document kinds (policy, resume) must not be offered",
+  );
+  assert.doesNotMatch(html, /Policy \(policy\)|Resume \(resume\)/i);
 
   const documentsPageSource = fs.readFileSync(
     path.join(SRC_DIR, "pages/DocumentsPage.tsx"),
     "utf8",
-  );
-  assert.match(
-    documentsPageSource,
-    /"invoice",\s*"bank_statement",\s*"other",\s*"policy",\s*"resume"/,
   );
   assert.match(documentsPageSource, /Active · Bookkeeping/);
   assert.match(documentsPageSource, /Other & Upcoming Services/);
@@ -367,4 +371,55 @@ test("DocumentsPage renders documented kind options, dropzone, mobile camera pic
     ),
   );
   assert.match(closedGroupedSelect, /Invoice or Bill \(invoice\)/);
+});
+
+test("Unsupported document kinds and invalid upload files are rejected cleanly", async () => {
+  const sampleFile = new File(["pdf-bytes"], "unsupported.pdf", {
+    type: "application/pdf",
+  });
+
+  // Unsupported document kinds (e.g. legacy policy/resume) must be rejected with 422 VALIDATION_ERROR by POST /api/v1/documents
+  for (const unsupportedKind of ["policy", "resume"]) {
+    await assert.rejects(
+      () =>
+        uploadDocuments({
+          files: [sampleFile],
+          kind: unsupportedKind,
+          accessToken: "tok",
+          baseUrlOverride: "http://127.0.0.1:8000",
+          useMocksOverride: false,
+          createXhr: () => ({
+            upload: {},
+            status: 422,
+            responseText: JSON.stringify({
+              error: {
+                code: "VALIDATION_ERROR",
+                message: `Unsupported document kind '${unsupportedKind}'. Allowed: invoice, bank_statement, other.`,
+              },
+            }),
+            open() {},
+            setRequestHeader() {},
+            send() {
+              this.onload?.();
+            },
+          }),
+        }),
+      (err) =>
+        err instanceof ApiError && err.status === 422 && err.code === "VALIDATION_ERROR",
+    );
+  }
+
+  // Unsupported file extensions and empty files are rejected locally before network upload
+  const badExtFile = new File(["notes"], "notes.txt", { type: "text/plain" });
+  const badExtError = validateDocumentUploadFile(badExtFile);
+  assert.ok(badExtError && /unsupported extension/i.test(badExtError));
+
+  const emptyFile = new File([], "empty.pdf", { type: "application/pdf" });
+  const emptyError = validateDocumentUploadFile(emptyFile);
+  assert.ok(emptyError && /empty/i.test(emptyError));
+
+  const validPdf = new File(["%PDF-1.4"], "gst-invoice.pdf", {
+    type: "application/pdf",
+  });
+  assert.equal(validateDocumentUploadFile(validPdf), null);
 });

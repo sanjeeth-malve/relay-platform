@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useAuthRole } from "../../app/roleContext";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -12,6 +12,7 @@ import {
   PageHeader,
   Spinner,
 } from "../../components/ui";
+import { useUserProfile } from "../../hooks/useUserProfile";
 import {
   cancelTask,
   describeError,
@@ -36,8 +37,10 @@ const CANCELLABLE = new Set<TaskStatus>([
 export function TaskDetailPage() {
   const { taskId = "" } = useParams();
   const { role } = useAuthRole();
+  const { preferences } = useUserProfile();
   const queryClient = useQueryClient();
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const timelineEndRef = useRef<HTMLDivElement>(null);
 
   const taskQuery = useQuery({
     queryKey: ["tasks", "detail", taskId],
@@ -86,6 +89,14 @@ export function TaskDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ["tasks", "detail", taskId] });
     },
   });
+
+  useEffect(() => {
+    if (!preferences.auto_scroll_sse_logs || events.length === 0) return;
+    const node = timelineEndRef.current;
+    if (node && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [events.length, preferences.auto_scroll_sse_logs]);
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelTask(taskId),
@@ -292,7 +303,7 @@ export function TaskDetailPage() {
       {/* Main Content Grid */}
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Timeline + Agent Runs + Tool Executions */}
-        <div className="space-y-6 lg:col-span-2">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
           <Card
             title="Live SSE Execution Timeline"
             subtitle="Authenticated fetch stream with cursor replay (`Last-Event-ID`)."
@@ -330,13 +341,14 @@ export function TaskDetailPage() {
                         #{evt.id} · {new Date(evt.created_at).toLocaleTimeString("en-IN")}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-text-secondary">
+                    <p className="mt-1.5 break-words text-text-secondary">
                       {evt.payload.message || JSON.stringify(evt.data)}
                     </p>
                   </li>
                 ))}
               </ol>
             )}
+            <div ref={timelineEndRef} aria-hidden="true" />
           </Card>
 
           {/* Agent Runs */}
@@ -473,7 +485,7 @@ export function TaskDetailPage() {
         </div>
 
         {/* Right sidebar: Reviews + Plan + Summary Output + Simulated Actions */}
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <Card
             title="Human Reviews & Info Requests"
             subtitle="Canonical HITL gates tied to this task."
@@ -493,7 +505,7 @@ export function TaskDetailPage() {
                     className="space-y-2 rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-3"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <span className="text-xs font-semibold text-text-primary">
                           {review.title}
                         </span>

@@ -5,6 +5,7 @@ import { useAuthRole } from "../../app/roleContext";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Badge, PageHeader } from "../../components/ui";
 import { CONTROL_SELECT_CLASS, TabsBar } from "../../components/ui/FormPrimitives";
+import { useUserProfile } from "../../hooks/useUserProfile";
 import { describeError, isMockModeEnabled, listFinancialPeriods } from "../../lib/api";
 import { AccountsAndPartiesTab } from "./tabs/AccountsAndPartiesTab";
 import { InvoicesAndExpensesTab } from "./tabs/InvoicesAndExpensesTab";
@@ -29,6 +30,7 @@ export function BookkeepingWorkspacePage() {
   const { tab } = useParams();
   const navigate = useNavigate();
   const { role, user } = useAuthRole();
+  const { preferences } = useUserProfile();
   const organizationId = user?.organization_id ?? undefined;
   const isMockMode = isMockModeEnabled();
   const isStaff = role === "reviewer" || role === "admin";
@@ -51,10 +53,13 @@ export function BookkeepingWorkspacePage() {
 
   useEffect(() => {
     if (!selectedPeriodCode && periods.length > 0) {
-      const open = periods.find((p) => p.status === "open") ?? periods[0];
+      const preferred = preferences.default_period
+        ? periods.find((p) => p.period_code === preferences.default_period)
+        : undefined;
+      const open = preferred ?? periods.find((p) => p.status === "open") ?? periods[0];
       if (open) setSelectedPeriodCode(open.period_code);
     }
-  }, [periods, selectedPeriodCode]);
+  }, [periods, selectedPeriodCode, preferences.default_period]);
 
   const activePeriod = periods.find((p) => p.period_code === selectedPeriodCode);
   const isPeriodClosed = activePeriod?.status === "closed";
