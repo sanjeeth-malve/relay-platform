@@ -64,31 +64,29 @@ def _sign_es256(
     email_verified: bool | None = True,
     user_metadata_email_verified: bool | None = None,
 ) -> str:
-        now = int(datetime.now(UTC).timestamp())
-        payload = {
-            "sub": str(sub),
-            "aud": "authenticated",
-            "iss": f"{SUPABASE_URL}/auth/v1",
-            "iat": now - 5,
-            "exp": now + 3600,
-            "email": email,
-            "app_metadata": {"provider": provider},
-        }
+    now = int(datetime.now(UTC).timestamp())
+    payload = {
+        "sub": str(sub),
+        "aud": "authenticated",
+        "iss": f"{SUPABASE_URL}/auth/v1",
+        "iat": now - 5,
+        "exp": now + 3600,
+        "email": email,
+        "app_metadata": {"provider": provider},
+    }
 
-        if email_verified is not None:
-            payload["email_verified"] = email_verified
+    if email_verified is not None:
+        payload["email_verified"] = email_verified
 
-        if user_metadata_email_verified is not None:
-            payload["user_metadata"] = {
-                "email_verified": user_metadata_email_verified
-            }
+    if user_metadata_email_verified is not None:
+        payload["user_metadata"] = {"email_verified": user_metadata_email_verified}
 
-        pem = private_key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        )
-        return jwt.encode(payload, pem, algorithm="ES256", headers={"kid": KID})
+    pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    return jwt.encode(payload, pem, algorithm="ES256", headers={"kid": KID})
 
 
 def _make_png_bytes(*, color: tuple[int, int, int] = (20, 90, 50)) -> bytes:
@@ -362,6 +360,7 @@ def test_profile_requires_authentication_in_prod() -> None:
         clear_jwks_cache()
         session.conn.close()
 
+
 def test_profile_does_not_trust_user_metadata_for_email_verification() -> None:
     private_key, jwk = _generate_ec_keypair()
     session = _seed_sqlite_profile_env()
@@ -396,6 +395,7 @@ def test_profile_does_not_trust_user_metadata_for_email_verification() -> None:
         get_jwks_cache().set_transport(None)
         clear_jwks_cache()
         session.conn.close()
+
 
 def test_profile_crud_persistence_validation_and_preferences() -> None:
     private_key, jwk = _generate_ec_keypair()
