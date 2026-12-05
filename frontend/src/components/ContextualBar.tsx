@@ -18,7 +18,7 @@ export interface ContextualBarProps {
  */
 export function ContextualBar({ navRef, stickyTopOffsetPx }: ContextualBarProps = {}) {
   const { pathname } = useLocation();
-  const { businessProfile, selectedPeriod, setSelectedPeriod, snapshot } =
+  const { businessProfile, selectedPeriod, setSelectedPeriod, periodOptions, snapshot } =
     useWorkspaceShell();
 
   if (pathname === "/" || pathname === "/login" || pathname === "/silk-preview") {
@@ -76,6 +76,7 @@ export function ContextualBar({ navRef, stickyTopOffsetPx }: ContextualBarProps 
           <PeriodSelector
             id="shell-accounting-period"
             value={selectedPeriod}
+            options={periodOptions}
             onChange={setSelectedPeriod}
             className="w-full sm:w-auto"
           />

@@ -65,6 +65,7 @@ from backend.rules.bookkeeping.accounting_rules import (
     quantize_money,
     validate_party_gstin_and_state,
 )
+from backend.rules.gst.india_gst import normalize_gstin, normalize_state_code
 from backend.schemas.accounting import (
     AccountingInvoiceCorrectionRequest,
     AccountingInvoiceCreate,
@@ -107,6 +108,7 @@ async def _resolve_or_create_party_for_invoice(
     party_info: PartyInfo | None,
     actor_user_id: UUID | None,
     actor_role: str | None,
+    allow_invalid_gstin_for_review: bool = False,
 ) -> tuple[UUID | None, str, str | None, str | None]:
     expected_party_type = PartyType.customer if direction == "sales" else PartyType.supplier
     if explicit_party_id is not None:
@@ -132,6 +134,13 @@ async def _resolve_or_create_party_for_invoice(
             gstin=party_info.gstin, state_code=party_info.state_code
         )
     except ValueError as exc:
+        if allow_invalid_gstin_for_review:
+            return (
+                None,
+                party_info.name,
+                normalize_gstin(party_info.gstin),
+                normalize_state_code(party_info.state_code),
+            )
         raise BadRequestError(str(exc)) from exc
 
     if norm_gstin is not None:
@@ -309,6 +318,7 @@ async def create_invoice_from_extraction(
         party_info=create_payload.party,
         actor_user_id=actor_user_id,
         actor_role=actor_role,
+        allow_invalid_gstin_for_review=True,
     )
 
     dup_count = await count_duplicate_invoices(
@@ -496,6 +506,28 @@ async def correct_and_revalidate_invoice(
             )
             for line in inv.lines
         ]
+
+    if create_equiv.party_id is None and target_party_gstin is not None:
+        (
+            resolved_party_id,
+            target_party_name,
+            target_party_gstin,
+            target_party_state,
+        ) = await _resolve_or_create_party_for_invoice(
+            session,
+            organization_id=organization_id,
+            direction=create_equiv.direction,
+            explicit_party_id=None,
+            party_info=PartyInfo(
+                name=target_party_name,
+                gstin=target_party_gstin,
+                state_code=target_party_state,
+            ),
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            allow_invalid_gstin_for_review=False,
+        )
+        create_equiv.party_id = resolved_party_id
 
     dup_count = await count_duplicate_invoices(
         session,

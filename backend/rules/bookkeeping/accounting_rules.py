@@ -226,6 +226,15 @@ def normalize_invoice_payload_and_validate(
             f"{KEY_FIELD_CONFIDENCE_THRESHOLD:.2f}"
         )
 
+    # Check counterparty GSTIN validity and tenant GSTIN consistency
+    if payload.party and payload.party.gstin:
+        party_gstin_res = validate_gstin(payload.party.gstin)
+        if not party_gstin_res.is_valid:
+            msg = party_gstin_res.message or f"Invalid GSTIN '{payload.party.gstin}'."
+            code_prefix = "GSTIN_INVALID_CHECKSUM" if "Mod-36" in msg else "GSTIN_INVALID_FORMAT"
+            if not any(msg in existing for existing in issues):
+                issues.append(f"{code_prefix}: {msg}")
+
     # Check tenant GSTIN consistency when client has a GSTIN and counterparty GSTIN is present
     if (
         client.gstin
@@ -256,6 +265,8 @@ def normalize_invoice_payload_and_validate(
         for issue in issues
         if issue.startswith("GRAND_TOTAL_MISMATCH")
         or issue.startswith("LINE_")
+        or issue.startswith("GSTIN_")
+        or issue.startswith("INVALID_PARTY_GSTIN")
         or issue
         in (
             "MIXED_INTRA_AND_INTER_STATE_TAX",
@@ -303,6 +314,14 @@ def build_invoice_create_from_extraction(
         f"{issue.code}: {issue.message}"
         for issue in (extraction.validation_errors + extraction.validation_warnings)
     ]
+
+    if own_party.gstin:
+        own_gstin_res = validate_gstin(own_party.gstin)
+        if not own_gstin_res.is_valid:
+            msg = own_gstin_res.message or f"Invalid GSTIN '{own_party.gstin}'."
+            code_prefix = "GSTIN_INVALID_CHECKSUM" if "Mod-36" in msg else "GSTIN_INVALID_FORMAT"
+            if not any(msg in existing for existing in issues):
+                issues.append(f"{code_prefix}: {msg}")
 
     # Re-Audit Issue B defense: unrelated third-party GSTIN check on B2B invoices
     if client.gstin and own_party.gstin:

@@ -6,7 +6,7 @@
  * without inventing backend REST endpoints.
  */
 
-export type AccountingPeriodId = "2026-11" | "2026-10" | "2026-09" | "2026-08";
+export type AccountingPeriodId = string;
 
 export interface AccountingPeriodOption {
   id: AccountingPeriodId;

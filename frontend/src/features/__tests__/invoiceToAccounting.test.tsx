@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProviders } from "../../app/providers";
+import { ContextualBar } from "../../components/ContextualBar";
 import { setDevMockRole } from "../../lib/api";
 import { BookkeepingWorkspacePage } from "../bookkeeping/BookkeepingWorkspacePage";
 import { DocumentDetailPage } from "../documents/DocumentDetailPage";
@@ -1069,5 +1070,161 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     expect(
       screen.queryByRole("button", { name: /Create Draft Invoice/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it("synchronizes global ContextualBar PeriodSelector and BookkeepingWorkspacePage period across invoices and close readiness", async () => {
+    setDevMockRole("reviewer");
+    const closeStatusPeriods: string[] = [];
+    const invoicePeriods: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/v1/auth/me")) return authMeResponse(init);
+      if (url.includes("/close-status")) {
+        const match = url.match(/periods\/([^/]+)\/close-status/);
+        const p = match?.[1] ?? new URL(url).searchParams.get("period") ?? "";
+        closeStatusPeriods.push(p);
+        return jsonResponse({
+          organization_id: "org-1",
+          period: p,
+          period_status: {
+            client_id: "org-1",
+            has_period_record: true,
+            is_closed: p === "2026-11",
+            is_verified_complete: false,
+            pending_review_items: 0,
+          },
+          unposted_journals_count: 0,
+          pending_review_count: 0,
+          failed_documents_count: 0,
+          failed_extractions_count: 0,
+          deferred_other_period_documents_count: 0,
+          trial_balance: {
+            organization_id: "org-1",
+            period: p,
+            currency: "INR",
+            total_debits: "0.00",
+            total_credits: "0.00",
+            is_balanced: true,
+            rows: [],
+          },
+          can_close: p === "2026-12",
+          blockers: [],
+        });
+      }
+      if (url.includes("/api/v1/bookkeeping/periods") && method === "GET") {
+        return jsonResponse([
+          {
+            id: "per-11",
+            organization_id: "org-1",
+            name: "November 2026",
+            period_code: "2026-11",
+            start_date: "2026-11-01",
+            end_date: "2026-11-30",
+            status: "closed",
+            created_at: "2026-11-01T00:00:00Z",
+            updated_at: "2026-11-01T00:00:00Z",
+          },
+          {
+            id: "per-12",
+            organization_id: "org-1",
+            name: "December 2026",
+            period_code: "2026-12",
+            start_date: "2026-12-01",
+            end_date: "2026-12-31",
+            status: "open",
+            created_at: "2026-12-01T00:00:00Z",
+            updated_at: "2026-12-01T00:00:00Z",
+          },
+        ]);
+      }
+      if (url.includes("/api/v1/bookkeeping/invoices") && method === "GET") {
+        const p = new URL(url).searchParams.get("period") ?? "";
+        invoicePeriods.push(p);
+        return jsonResponse({
+          items:
+            p === "2026-12"
+              ? [
+                  sampleInvoice({
+                    id: "inv-dec-sync",
+                    period: "2026-12",
+                    invoice_number: "DEC-SYNC",
+                  }),
+                ]
+              : [],
+          total: p === "2026-12" ? 1 : 0,
+          limit: 50,
+          offset: 0,
+        });
+      }
+      if (url.includes("/api/v1/bookkeeping/expenses") && method === "GET") {
+        return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    const bkView = render(
+      <AppProviders>
+        <MemoryRouter initialEntries={["/bookkeeping/invoices"]}>
+          <ContextualBar />
+          <Routes>
+            <Route path="/bookkeeping/:tab" element={<BookkeepingWorkspacePage />} />
+          </Routes>
+        </MemoryRouter>
+      </AppProviders>,
+    );
+
+    // 1. Initial open period (2026-12) syncs to BOTH global header and workspace selector.
+    await waitFor(() => {
+      expect(screen.getByLabelText("Active financial period")).toHaveValue("2026-12");
+      expect(
+        screen.getByRole("combobox", { name: /Accounting Period/i }),
+      ).toHaveTextContent(/December 2026 \(2026-12\)/i);
+      expect(screen.getByText("DEC-SYNC")).toBeInTheDocument();
+    });
+    expect(invoicePeriods).toContain("2026-12");
+
+    // 2. Changing the global header PeriodSelector updates BookkeepingWorkspacePage and invoice query.
+    fireEvent.click(screen.getByRole("combobox", { name: /Accounting Period/i }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: /November 2026 \(2026-11\)/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Active financial period")).toHaveValue("2026-11");
+      expect(screen.getByText(/No matching accounting invoices/i)).toBeInTheDocument();
+    });
+    expect(invoicePeriods).toContain("2026-11");
+
+    // 3. Changing the BookkeepingWorkspacePage selector updates the global header PeriodSelector.
+    fireEvent.change(screen.getByLabelText("Active financial period"), {
+      target: { value: "2026-12" },
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("combobox", { name: /Accounting Period/i }),
+      ).toHaveTextContent(/December 2026 \(2026-12\)/i);
+      expect(screen.getByText("DEC-SYNC")).toBeInTheDocument();
+    });
+
+    // 4. Switching to Periods & Close uses the synchronized 2026-12 period for close-status.
+    fireEvent.click(screen.getByRole("button", { name: /Periods & Close/i }));
+    await waitFor(() => {
+      expect(closeStatusPeriods).toContain("2026-12");
+    });
+    bkView.unmount();
+
+    // 5. Non-bookkeeping page preserves existing global ACCOUNTING_PERIOD_OPTIONS (Nov 2026).
+    render(
+      <AppProviders>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <ContextualBar />
+        </MemoryRouter>
+      </AppProviders>,
+    );
+    expect(
+      screen.getByRole("combobox", { name: /Accounting Period/i }),
+    ).toHaveTextContent(/Nov 2026 \(2026-11\)/i);
   });
 });

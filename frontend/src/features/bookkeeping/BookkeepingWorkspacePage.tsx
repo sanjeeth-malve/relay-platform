@@ -5,6 +5,7 @@ import { useAuthRole } from "../../app/roleContext";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Badge, PageHeader } from "../../components/ui";
 import { CONTROL_SELECT_CLASS, TabsBar } from "../../components/ui/FormPrimitives";
+import { useWorkspaceShell } from "../../context/WorkspaceShellContext";
 import { useUserProfile } from "../../hooks/useUserProfile";
 import { describeError, isMockModeEnabled, listFinancialPeriods } from "../../lib/api";
 import { AccountsAndPartiesTab } from "./tabs/AccountsAndPartiesTab";
@@ -53,6 +54,31 @@ export function BookkeepingWorkspacePage() {
   );
   const [selectedPeriodCode, setSelectedPeriodCode] = useState("");
   const appliedUrlPeriodRef = useRef<string | null>(null);
+  const {
+    selectedPeriod: shellSelectedPeriod,
+    setSelectedPeriod: setShellSelectedPeriod,
+    setLivePeriods,
+  } = useWorkspaceShell();
+
+  useEffect(() => {
+    if (periods.length === 0) return;
+    setLivePeriods(
+      periods.map((p) => ({
+        id: p.period_code,
+        label: `${p.name} (${p.period_code})`,
+        shortLabel: p.period_code,
+        fiscalQuarterLabel: p.status,
+      })),
+    );
+    return () => {
+      setLivePeriods(null);
+    };
+  }, [periods, setLivePeriods]);
+
+  const selectPeriod = (nextPeriod: string) => {
+    setSelectedPeriodCode(nextPeriod);
+    setShellSelectedPeriod(nextPeriod);
+  };
 
   useEffect(() => {
     if (periods.length === 0) return;
@@ -61,6 +87,7 @@ export function BookkeepingWorkspacePage() {
       appliedUrlPeriodRef.current = urlPeriod;
       if (matched) {
         setSelectedPeriodCode(matched.period_code);
+        setShellSelectedPeriod(matched.period_code);
         return;
       }
     }
@@ -69,9 +96,29 @@ export function BookkeepingWorkspacePage() {
         ? periods.find((p) => p.period_code === preferences.default_period)
         : undefined;
       const open = preferred ?? periods.find((p) => p.status === "open") ?? periods[0];
-      if (open) setSelectedPeriodCode(open.period_code);
+      if (open) {
+        setSelectedPeriodCode(open.period_code);
+        setShellSelectedPeriod(open.period_code);
+      }
     }
-  }, [periods, selectedPeriodCode, preferences.default_period, urlPeriod]);
+  }, [
+    periods,
+    selectedPeriodCode,
+    preferences.default_period,
+    urlPeriod,
+    setShellSelectedPeriod,
+  ]);
+
+  useEffect(() => {
+    if (
+      selectedPeriodCode &&
+      shellSelectedPeriod &&
+      shellSelectedPeriod !== selectedPeriodCode &&
+      periods.some((p) => p.period_code === shellSelectedPeriod)
+    ) {
+      setSelectedPeriodCode(shellSelectedPeriod);
+    }
+  }, [shellSelectedPeriod, selectedPeriodCode, periods]);
 
   const activePeriod = periods.find((p) => p.period_code === selectedPeriodCode);
   const isPeriodClosed = activePeriod?.status === "closed";
@@ -101,7 +148,7 @@ export function BookkeepingWorkspacePage() {
             <select
               aria-label="Active financial period"
               value={selectedPeriodCode}
-              onChange={(e) => setSelectedPeriodCode(e.target.value)}
+              onChange={(e) => selectPeriod(e.target.value)}
               className={`${CONTROL_SELECT_CLASS} w-auto max-w-[260px] font-mono text-xs`}
             >
               {periods.map((p) => (

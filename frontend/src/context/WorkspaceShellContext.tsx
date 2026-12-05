@@ -16,6 +16,7 @@ export interface WorkspaceShellContextValue {
   selectedPeriod: AccountingPeriodId;
   setSelectedPeriod: (period: AccountingPeriodId) => void;
   periodOptions: readonly AccountingPeriodOption[];
+  setLivePeriods: (options: readonly AccountingPeriodOption[] | null) => void;
   activePeriodOption: AccountingPeriodOption;
   snapshot: MonthlyCloseDemoSnapshot;
 }
@@ -27,6 +28,7 @@ const DEFAULT_VALUE: WorkspaceShellContextValue = {
   selectedPeriod: DEFAULT_PERIOD_ID,
   setSelectedPeriod: () => {},
   periodOptions: ACCOUNTING_PERIOD_OPTIONS,
+  setLivePeriods: () => {},
   activePeriodOption: ACCOUNTING_PERIOD_OPTIONS[0],
   snapshot: OVERVIEW_DEMO_SNAPSHOTS[DEFAULT_PERIOD_ID],
 };
@@ -47,21 +49,29 @@ export function WorkspaceShellProvider({
   children,
 }: WorkspaceShellProviderProps) {
   const [selectedPeriod, setSelectedPeriod] = useState<AccountingPeriodId>(initialPeriod);
+  const [livePeriods, setLivePeriods] = useState<
+    readonly AccountingPeriodOption[] | null
+  >(null);
 
   const value = useMemo<WorkspaceShellContextValue>(() => {
+    const periodOptions =
+      livePeriods && livePeriods.length > 0 ? livePeriods : ACCOUNTING_PERIOD_OPTIONS;
     const activePeriodOption =
-      ACCOUNTING_PERIOD_OPTIONS.find((opt) => opt.id === selectedPeriod) ??
-      ACCOUNTING_PERIOD_OPTIONS[0];
+      periodOptions.find((opt) => opt.id === selectedPeriod) ?? periodOptions[0];
+    const snapshot =
+      OVERVIEW_DEMO_SNAPSHOTS[selectedPeriod] ??
+      OVERVIEW_DEMO_SNAPSHOTS[DEFAULT_PERIOD_ID];
 
     return {
       businessProfile: DEMO_BUSINESS_PROFILE,
       selectedPeriod,
       setSelectedPeriod,
-      periodOptions: ACCOUNTING_PERIOD_OPTIONS,
+      periodOptions,
+      setLivePeriods,
       activePeriodOption,
-      snapshot: OVERVIEW_DEMO_SNAPSHOTS[selectedPeriod],
+      snapshot,
     };
-  }, [selectedPeriod]);
+  }, [selectedPeriod, livePeriods]);
 
   return (
     <WorkspaceShellContext.Provider value={value}>
