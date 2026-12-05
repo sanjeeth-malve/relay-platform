@@ -63,7 +63,7 @@ def create_app(
     app = FastAPI(
         title="RELAY API",
         version="0.1.0",
-        description="RELAY — the full-stack AI firm backend API",
+        description="RELAY — AI Bookkeeping & Tax Filing Platform API",
         lifespan=lifespan,
     )
 

@@ -20,7 +20,6 @@ from backend.schemas.bookkeeping import (
     LedgerEntry,
     PartyInfo,
 )
-from backend.schemas.compliance import Obligation
 from backend.schemas.shared import (
     AgentResult,
     AgentResultStatus,
@@ -175,17 +174,6 @@ def test_domain_schemas_serialize_money_as_strings() -> None:
         explanation="Net GST payable is INR 180.00.",
     )
     assert json.loads(gst.model_dump_json())["tax_payable"]["total"] == "180.00"
-
-    ob = Obligation(
-        id=uuid4(),
-        client_id=cid,
-        kind="gstr_3b",
-        period="2026-11",
-        due_date=date(2026, 12, 20),
-        status="upcoming",
-        source_rule_id="gst_gstr3b_monthly",
-    )
-    assert ob.period == "2026-11"
 
     res = AgentResult(
         agent_name="bookkeeping",

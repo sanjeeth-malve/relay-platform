@@ -46,7 +46,7 @@ from backend.db.runtime.tools import (
     list_tool_executions_for_task,
 )
 from backend.db.session import get_db_manager, get_db_session
-from backend.schemas.shared.enums import TaskStatus, TaskType
+from backend.schemas.shared.enums import SupportedTaskType, TaskStatus, TaskType
 from backend.schemas.shared.tasks import TaskCreate, TaskEvent, TaskOut
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -203,7 +203,7 @@ async def create_task(
 async def list_tasks(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    type: TaskType | None = Query(default=None),
+    type: SupportedTaskType | None = Query(default=None),
     status: TaskStatus | None = Query(default=None),
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
@@ -224,7 +224,7 @@ async def list_tasks(
         items, total = await repo_list_tasks(
             session,
             organization_id=target_org,
-            task_type=type,
+            task_type=TaskType(type.value) if type is not None else None,
             status=status,
             limit=limit,
             offset=offset,

@@ -172,7 +172,7 @@ export function LandingPage() {
               textShadow: "0 0 16px rgba(245, 242, 234, 0.8)",
             }}
           >
-            AI-Run Business Services · Starting with Bookkeeping
+            AI-Run Bookkeeping &amp; GST Tax Filing
           </motion.p>
 
           <h1
@@ -249,8 +249,8 @@ export function LandingPage() {
               textShadow: "0 0 18px rgba(245, 242, 234, 0.85)",
             }}
           >
-            From bookkeeping and GST preparation to everyday business operations, RELAY
-            helps keep your business moving.
+            Automated bookkeeping, monthly close, and GSTR-1 / GSTR-3B preparation with
+            deterministic rules and human review.
           </motion.p>
 
           {/* 4.0s: Primary Centered Get Started CTA */}

@@ -474,8 +474,8 @@ export function ReviewDetailPage() {
         surface={2}
       >
         <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
-          <div className="space-y-1">
-            <div>
+          <div className="min-w-0 space-y-1">
+            <div className="break-all">
               <span className="text-text-muted">Claimed By:</span>{" "}
               <span className="font-mono text-text-primary">
                 {review.claimed_by ?? "Unclaimed"}
@@ -486,7 +486,7 @@ export function ReviewDetailPage() {
                 </span>
               )}
             </div>
-            <div>
+            <div className="break-all">
               <span className="text-text-muted">Assigned Reviewer:</span>{" "}
               <span className="font-mono text-text-primary">
                 {review.assigned_reviewer_id ?? "Queue Pool"}
@@ -687,7 +687,7 @@ export function ReviewDetailPage() {
         </div>
 
         {/* Right 5 cols: Canonical Decision Workbench */}
-        <div className="space-y-6 lg:col-span-5">
+        <div className="min-w-0 space-y-6 lg:col-span-5">
           <Card
             title="Decision Workbench"
             subtitle={

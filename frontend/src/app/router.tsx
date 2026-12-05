@@ -9,28 +9,11 @@ import { OnboardingPage } from "../pages/OnboardingPage";
 import { PlaceholderPage } from "../pages/PlaceholderPage";
 import { loadAutoDiscoveredFeatures } from "./featureLoader";
 
-const ReportsPage = lazy(() =>
-  import("../pages/ReportsPage").then((m) => ({ default: m.ReportsPage })),
-);
-const ReportDetailPage = lazy(() =>
-  import("../pages/ReportDetailPage").then((m) => ({
-    default: m.ReportDetailPage,
-  })),
-);
-const ApprovalsPage = lazy(() =>
-  import("../pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })),
-);
 const ProfilePage = lazy(() =>
   import("../pages/ProfilePage").then((m) => ({ default: m.ProfilePage })),
 );
 const SettingsPage = lazy(() =>
   import("../pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
-);
-const WorkspacePage = lazy(() =>
-  import("../pages/WorkspacePage").then((m) => ({ default: m.WorkspacePage })),
-);
-const TeamPage = lazy(() =>
-  import("../pages/TeamPage").then((m) => ({ default: m.TeamPage })),
 );
 const SilkPreviewPage = lazy(() =>
   import("../pages/SilkPreviewPage").then((m) => ({
@@ -80,58 +63,7 @@ export function AppRoutesTree() {
           <Route key={route.path} path={route.path} element={route.element} />
         ))}
 
-        {/* Preserved Utility & Account Routes */}
-        <Route
-          path="/activity"
-          element={
-            <PlaceholderPage
-              title="Activity & Audit Trail"
-              description="Open individual task timelines under Tasks to stream live agent execution and review events."
-              routePath="/activity"
-              ownerNote="Live SSE timelines live under /tasks/:taskId"
-            />
-          }
-        />
-        <Route
-          path="/reports"
-          element={
-            <Suspense fallback={<RouteLoader label="Loading reports" />}>
-              <ReportsPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/reports/:reportId"
-          element={
-            <Suspense fallback={<RouteLoader label="Loading report detail" />}>
-              <ReportDetailPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/approvals"
-          element={
-            <Suspense fallback={<RouteLoader label="Loading approvals" />}>
-              <ApprovalsPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/workspace"
-          element={
-            <Suspense fallback={<RouteLoader label="Loading workspace" />}>
-              <WorkspacePage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/team"
-          element={
-            <Suspense fallback={<RouteLoader label="Loading team" />}>
-              <TeamPage />
-            </Suspense>
-          }
-        />
+        {/* Preserved Account Routes */}
         <Route
           path="/profile"
           element={

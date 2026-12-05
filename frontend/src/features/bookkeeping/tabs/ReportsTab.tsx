@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { Badge, Button, Card, EmptyState, Spinner } from "../../../components/ui";
+import { useUserProfile } from "../../../hooks/useUserProfile";
 import {
   describeError,
   downloadFinancialReport,
@@ -79,6 +80,8 @@ export function ReportsTab({
   selectedPeriodCode,
   isMockMode,
 }: ReportsTabProps) {
+  const { preferences } = useUserProfile();
+  const preferredExportFmt = preferences.default_report_export_format;
   const [reportType, setReportType] = useState<FinancialReportType>("profit-and-loss");
   const [useCustomDates, setUseCustomDates] = useState(false);
   const [startDate, setStartDate] = useState("2026-11-01");
@@ -370,7 +373,12 @@ export function ReportsTab({
               <Button
                 key={fmt}
                 size="sm"
-                variant="secondary"
+                variant={fmt === preferredExportFmt ? "primary" : "secondary"}
+                title={
+                  fmt === preferredExportFmt
+                    ? "Default report export format from your Profile settings"
+                    : undefined
+                }
                 disabled={isMockMode || downloadingFmt !== null}
                 onClick={() => void handleExport(fmt)}
               >

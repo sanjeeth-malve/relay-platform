@@ -7,12 +7,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from backend.schemas.shared.enums import EventType, TaskStatus, TaskType
+from backend.schemas.shared.enums import EventType, SupportedTaskType, TaskStatus, TaskType
 from backend.schemas.shared.primitives import UtcDatetime
 
 
 class TaskCreate(BaseModel):
-    type: TaskType
+    type: SupportedTaskType
     message: str | None = None
     document_ids: list[UUID] = Field(default_factory=list)
     idempotency_key: str = Field(min_length=1, max_length=255)

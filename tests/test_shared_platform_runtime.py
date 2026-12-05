@@ -58,6 +58,7 @@ from backend.db.runtime.tables import (
     review_items_table,
     tasks_table,
     tool_executions_table,
+    utcnow,
 )
 from backend.db.runtime.tasks import (
     StaleTaskLeaseError,
@@ -814,20 +815,61 @@ async def test_supervisor_unsupported_verifier_fail_closed_cancel_and_422_json()
         assert r_422.status_code == 422
         assert r_422.json()["error"]["code"] == "VALIDATION_ERROR"
 
-        # Unsupported workflow domain fails closed without fake completion
-        u_resp = http.post(
-            "/api/v1/tasks",
-            json={
-                "type": "insurance_claim",
-                "message": "File claim",
-                "document_ids": [],
-                "idempotency_key": "unsup-1",
-            },
-        )
-        assert u_resp.status_code == 202
-        u_id = UUID(u_resp.json()["id"])
+        # Unsupported workflow domains are rejected server-side at task creation (422)
+        for unsupported_type in (
+            "compliance_check",
+            "insurance_claim",
+            "hiring_shortlist",
+            "support_chat",
+        ):
+            u_resp = http.post(
+                "/api/v1/tasks",
+                json={
+                    "type": unsupported_type,
+                    "message": "Unsupported workflow attempt",
+                    "document_ids": [],
+                    "idempotency_key": f"unsup-{unsupported_type}",
+                },
+            )
+            assert u_resp.status_code == 422
+
+        # Legacy or out-of-band unsupported DB task rows are safely rejected by the worker
+        legacy_task_id = uuid4()
+        async with session.begin():
+            await session.execute(
+                sa.insert(tasks_table).values(
+                    id=legacy_task_id,
+                    organization_id=ORG_A,
+                    created_by=CLIENT_A,
+                    type="insurance_claim",
+                    status=TaskStatus.queued.value,
+                    message="Legacy claim",
+                    document_ids=[],
+                    idempotency_key="legacy-unsup-1",
+                    request_fingerprint="legacy-unsup-fp",
+                    target_period=None,
+                    plan=None,
+                    summary_output=None,
+                    error_code=None,
+                    error_message=None,
+                    attempt_count=0,
+                    max_attempts=3,
+                    next_run_at=utcnow(),
+                    locked_by=None,
+                    locked_at=None,
+                    lease_expires_at=None,
+                    lease_fencing_token=0,
+                    cancel_requested=False,
+                    cancelled_by=None,
+                    cancelled_at=None,
+                    started_at=None,
+                    completed_at=None,
+                    created_at=utcnow(),
+                    updated_at=utcnow(),
+                )
+            )
         await run_worker_once(factory, settings=cfg)
-        u_detail = http.get(f"/api/v1/tasks/{u_id}").json()
+        u_detail = http.get(f"/api/v1/tasks/{legacy_task_id}").json()
         assert u_detail["status"] == "failed"
         assert u_detail["error_code"] == "UNSUPPORTED_WORKFLOW_DOMAIN"
 

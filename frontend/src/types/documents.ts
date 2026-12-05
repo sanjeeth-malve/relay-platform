@@ -46,19 +46,7 @@ export const DOCUMENT_KIND_OPTIONS: readonly DocumentKindOption[] = [
   {
     kind: "other",
     label: "Other Supporting Record (other)",
-    helper: "General supporting vouchers or correspondence",
-    bookkeepingPrimary: false,
-  },
-  {
-    kind: "policy",
-    label: "Insurance Policy (policy)",
-    helper: "Scheduled for Phase 4 Insurance Claims workflow",
-    bookkeepingPrimary: false,
-  },
-  {
-    kind: "resume",
-    label: "Candidate Resume (resume)",
-    helper: "Scheduled for Phase 5 Hiring workflow",
+    helper: "General bookkeeping or GST tax filing supporting records",
     bookkeepingPrimary: false,
   },
 ] as const;

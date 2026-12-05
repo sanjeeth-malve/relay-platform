@@ -9,7 +9,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.core.events import RuntimeEventSink, emit_runtime_event, sanitize_text
-from backend.schemas.shared.enums import EventType, TaskType
+from backend.schemas.shared.enums import (
+    EventType,
+    TaskType,
+    format_unsupported_task_type_message,
+    is_supported_task_type,
+)
 
 
 class SupervisorStep(BaseModel):
@@ -24,7 +29,7 @@ class SupervisorStep(BaseModel):
 class SupervisorPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    task_type: TaskType
+    task_type: str
     supported: bool
     target_domain: str
     target_period: str | None = None
@@ -35,7 +40,7 @@ class SupervisorPlan(BaseModel):
 
 def build_execution_plan(
     *,
-    task_type: TaskType,
+    task_type: TaskType | str,
     message: str | None,
     document_ids: list[UUID],
     documents_meta: list[Mapping[str, Any]],
@@ -44,7 +49,19 @@ def build_execution_plan(
     """Create a deterministic execution plan routed strictly to implemented domains."""
     del message
     doc_strs = [str(d) for d in document_ids]
-    if task_type == TaskType.gst_return_prep:
+    raw_type = str(getattr(task_type, "value", task_type))
+    if not is_supported_task_type(raw_type):
+        return SupervisorPlan(
+            task_type=raw_type,
+            supported=False,
+            target_domain=raw_type,
+            target_period=target_period,
+            document_ids=doc_strs,
+            steps=[],
+            rejection_reason=format_unsupported_task_type_message(raw_type),
+        )
+
+    if raw_type == TaskType.gst_return_prep.value:
         steps = [
             SupervisorStep(
                 step_index=0,
@@ -83,7 +100,7 @@ def build_execution_plan(
             ),
         ]
         return SupervisorPlan(
-            task_type=task_type,
+            task_type=raw_type,
             supported=True,
             target_domain="tax",
             target_period=target_period,
@@ -92,18 +109,15 @@ def build_execution_plan(
             rejection_reason=None,
         )
 
-    if task_type != TaskType.monthly_close:
+    if raw_type != TaskType.monthly_close.value:
         return SupervisorPlan(
-            task_type=task_type,
+            task_type=raw_type,
             supported=False,
-            target_domain=task_type.value,
+            target_domain=raw_type,
             target_period=target_period,
             document_ids=doc_strs,
             steps=[],
-            rejection_reason=(
-                f"Task type '{task_type.value}' is not yet implemented by a live domain agent "
-                "in this runtime; refusing to fabricate results."
-            ),
+            rejection_reason=format_unsupported_task_type_message(raw_type),
         )
 
     kinds = sorted({str(row.get("kind") or "other") for row in documents_meta})
@@ -164,7 +178,7 @@ def build_execution_plan(
         ),
     ]
     return SupervisorPlan(
-        task_type=task_type,
+        task_type=raw_type,
         supported=True,
         target_domain="bookkeeping",
         target_period=target_period,

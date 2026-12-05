@@ -23,8 +23,10 @@ export type AccountingPeriod = string;
 
 export type UserRole = components["schemas"]["Role"];
 export type DocumentKind = components["schemas"]["DocumentKind"];
+export type SupportedDocumentKind = components["schemas"]["SupportedDocumentKind"];
 export type DocumentStatus = components["schemas"]["DocumentStatus"];
 export type TaskType = components["schemas"]["TaskType"];
+export type SupportedTaskType = components["schemas"]["SupportedTaskType"];
 export type TaskStatus = components["schemas"]["TaskStatus"];
 export type ReviewStatus = components["schemas"]["ReviewStatus"];
 export type ReviewLifecycleStatus = components["schemas"]["ReviewLifecycleStatus"];
@@ -429,3 +431,12 @@ export type TaxSubmitReturnRequest = components["schemas"]["TaxSubmitReturnReque
 export type GstFilingSubmitResponse = components["schemas"]["GstFilingSubmitResponse"];
 export type GstFilingPollResponse = components["schemas"]["GstFilingPollResponse"];
 export type TaxAcknowledgementOut = components["schemas"]["TaxAcknowledgementOut"];
+
+/** User profile, avatar, and Bookkeeping/GST preference contract aliases */
+export type GstReturnViewPreference =
+  components["schemas"]["UserPreferences"]["default_gst_return_view"];
+export type UserPreferences = components["schemas"]["UserPreferences"];
+export type UserPreferencesUpdate = components["schemas"]["UserPreferencesUpdate"];
+export type ProfileUpdateRequest = components["schemas"]["ProfileUpdateRequest"];
+export type UserProfileOut = components["schemas"]["UserProfileOut"];
+export type AvatarUploadOut = components["schemas"]["AvatarUploadOut"];

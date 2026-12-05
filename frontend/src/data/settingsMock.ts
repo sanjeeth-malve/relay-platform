@@ -1,86 +1,71 @@
-import type {
-  AuthorizedToolInfo,
-  EditableSettingsState,
-  EvidenceOrderPreference,
-  ExportFormatPreference,
-  NotificationDigestMode,
-} from "../types/settings";
-
-export const EXPORT_FORMAT_OPTIONS: readonly ExportFormatPreference[] = [
-  "Markdown Report (.md)",
-  "JSON + Evidence Package",
-  "Executive Summary (.pdf)",
-];
-
-export const EVIDENCE_ORDER_OPTIONS: readonly EvidenceOrderPreference[] = [
-  "Verified Facts First",
-  "Chronological Collection Order",
-];
-
-export const NOTIFICATION_DIGEST_OPTIONS: readonly NotificationDigestMode[] = [
-  "Immediate Alerts (In-App)",
-  "Hourly Summary",
-  "Daily Digest",
-];
+import type { AuthorizedToolInfo, EditableSettingsState } from "../types/settings";
 
 export const SETTINGS_INITIAL_STATE: EditableSettingsState = {
   autoScrollSseLogs: true,
   compactDataDensity: false,
   reduceUiMotion: false,
-  logBufferLimit: "250",
-  defaultExportFormat: "Markdown Report (.md)",
-  evidenceOrder: "Verified Facts First",
-
+  defaultPeriod: "",
+  defaultDocumentKind: "invoice",
+  defaultReportExportFormat: "pdf",
+  defaultGstReturnView: "gstr1",
   notifyApprovalRequired: true,
-  notifyReportReady: true,
-  notifyWorkerRetry: false,
-  notificationDigest: "Immediate Alerts (In-App)",
-
-  crawlUrlCap: "10",
-  verificationThreshold: "90",
+  notifyGstFilingUpdates: true,
 };
 
 /**
- * Authorized provider integrations from AGENTS.md and API_INTEGRATION_CONTRACTS.md.
- * Credentials are stored strictly on the backend outside the frontend bundle.
+ * Read-only inventory of RELAY's active Bookkeeping & Indian GST Tax Filing tools.
+ * Tool execution and provider credentials remain isolated on the backend.
  */
-export const AUTHORIZED_TOOLS_MOCK: readonly AuthorizedToolInfo[] = [
+export const AUTHORIZED_RUNTIME_TOOLS: readonly AuthorizedToolInfo[] = [
   {
-    id: "crustdata",
-    shortCode: "CD",
-    name: "Crustdata API",
-    versionLabel: "Adapter Planned",
-    purpose: "B2B company discovery, firmographics & leadership enrichment",
-    statusLabel: "Pending Backend Validation",
+    id: "bookkeeping",
+    shortCode: "BK",
+    name: "Bookkeeping & Ledger Engine",
+    versionLabel: "Active Runtime",
+    purpose:
+      "Document extraction, GST invoice validation, double-entry posting & bank matching",
+    statusLabel: "Enforced via Tool Executor",
     allowedToolNames: [
-      "crustdata_search_companies",
-      "crustdata_enrich_company",
-      "crustdata_search_people",
-      "crustdata_enrich_person",
+      "bookkeeping.extract_document",
+      "bookkeeping.prepare_invoice_from_extraction",
+      "bookkeeping.prepare_expense_from_extraction",
+      "bookkeeping.post_approved_invoice",
+      "bookkeeping.run_monthly_close",
     ],
     governanceNote:
-      "Calls execute exclusively through backend/tools/ Tool Executor after RBAC & credit quota verification.",
+      "Consequential ledger postings and period close actions require explicit human reviewer approval before execution.",
   },
   {
-    id: "olostep",
-    shortCode: "OC",
-    name: "Olostep Crawler",
-    versionLabel: "Adapter Planned",
-    purpose: "Live public web search, pricing extraction & hiring signals",
-    statusLabel: "Pending Backend Validation",
-    allowedToolNames: ["olostep_search_web", "olostep_scrape_page"],
+    id: "tax",
+    shortCode: "TX",
+    name: "Indian GST Filing Engine",
+    versionLabel: "Active Runtime",
+    purpose:
+      "Deterministic GSTR-1 & GSTR-3B preparation, GSTR-2B reconciliation & approval-gated GST filing",
+    statusLabel: "Enforced via Tool Executor",
+    allowedToolNames: [
+      "tax.get_gst_readiness",
+      "tax.reconcile_gst_period",
+      "tax.prepare_gstr1",
+      "tax.prepare_gstr3b",
+      "tax.submit_gst_return",
+    ],
     governanceNote:
-      "Scraped external content is treated strictly as untrusted data; deep crawls exceeding subtask caps pause for human approval.",
+      "GST computation uses deterministic Indian GST rules backed by verified LedgerReader data; filing remains gated behind reviewer approval.",
   },
   {
-    id: "gemini",
-    shortCode: "GA",
-    name: "Gemini API",
-    versionLabel: "Gemini 4 Hydrogen (Target)",
-    purpose: "Supervisor planning, worker reasoning & evidence verification",
-    statusLabel: "Model ID Pending Validation",
-    allowedToolNames: ["LangGraph StateGraph Runtime", "LangSmith Trace Export"],
+    id: "llm",
+    shortCode: "AI",
+    name: "Document & Agent LLM Runtime",
+    versionLabel: "Server-Configured",
+    purpose: "Document understanding, bookkeeping staging & GST return preparation",
+    statusLabel: "Managed via Backend Env",
+    allowedToolNames: [
+      "bookkeeping.extract_document",
+      "bookkeeping.get_period_close_status",
+      "tax.get_gst_readiness",
+    ],
     governanceNote:
-      "API credentials and model identifiers are configured via server-side environment secrets; never exposed in frontend code.",
+      "LLM providers run exclusively on the backend worker and never access external credentials from the browser.",
   },
 ];

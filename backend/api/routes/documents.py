@@ -19,7 +19,11 @@ from backend.core.config import Settings, get_settings
 from backend.db.session import get_db_session
 from backend.integrations.supabase_storage import SupabaseStorageClient
 from backend.schemas.shared.documents import DocumentOut
-from backend.schemas.shared.enums import DocumentKind, DocumentStatus
+from backend.schemas.shared.enums import (
+    DocumentKind,
+    DocumentStatus,
+    SupportedDocumentKind,
+)
 from backend.schemas.shared.pagination import PaginatedResponse
 from backend.services.document_validation import MAX_UPLOAD_BYTES
 from backend.services.documents import (
@@ -69,11 +73,11 @@ async def _read_bounded_upload(
     "",
     response_model=DocumentOut,
     status_code=status.HTTP_201_CREATED,
-    summary="Upload a document (stub)",
+    summary="Upload a document for Bookkeeping or Tax Filing",
 )
 async def upload_document(
     file: UploadFile = File(...),
-    kind: DocumentKind = Form(DocumentKind.invoice),
+    kind: SupportedDocumentKind = Form(SupportedDocumentKind.invoice),
     current_user: AuthContext = Depends(get_current_user),
     scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
@@ -96,7 +100,7 @@ async def upload_document(
         organization_id=target_org,
         uploader_user_id=current_user.user_id,
         uploader_role=current_user.role,
-        kind=kind,
+        kind=DocumentKind(kind.value),
         filename=file.filename,
         content_type=file.content_type,
         content=content,
@@ -113,7 +117,7 @@ async def upload_document(
 async def list_documents(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    kind: DocumentKind | None = Query(default=None),
+    kind: SupportedDocumentKind | None = Query(default=None),
     doc_status: DocumentStatus | None = Query(default=None, alias="status"),
     organization_id: UUID | None = Query(default=None),
     current_user: AuthContext = Depends(get_current_user),
@@ -139,7 +143,7 @@ async def list_documents(
         actor_role=current_user.role,
         limit=limit,
         offset=offset,
-        kind=kind,
+        kind=DocumentKind(kind.value) if kind is not None else None,
         status=doc_status,
         settings=settings,
     )

@@ -7,7 +7,7 @@ import {
 } from "../featureRegistry";
 
 describe("Feature auto-registration (AGENTS.md Section 5)", () => {
-  it("auto-discovers all ten domain features via import.meta.glob", () => {
+  it("auto-discovers only Bookkeeping, Tax Filing, and shared features via import.meta.glob", () => {
     const registry = loadAutoDiscoveredFeatures();
     const featureNames = Array.from(
       new Set(registry.routes.map((route) => route.featureName)),
@@ -22,12 +22,11 @@ describe("Feature auto-registration (AGENTS.md Section 5)", () => {
         "reviews",
         "bookkeeping",
         "tax",
-        "compliance",
-        "claims",
-        "hiring",
-        "support",
         "admin",
       ]),
+    );
+    expect(featureNames).not.toEqual(
+      expect.arrayContaining(["compliance", "claims", "hiring", "support"]),
     );
     expect(registry.navItems.map((n) => n.path)).toEqual([
       "/app",
@@ -37,10 +36,6 @@ describe("Feature auto-registration (AGENTS.md Section 5)", () => {
       "/reviews",
       "/bookkeeping",
       "/tax",
-      "/compliance",
-      "/claims",
-      "/hiring",
-      "/support",
       "/admin",
     ]);
   });

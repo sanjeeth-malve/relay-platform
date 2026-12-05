@@ -73,6 +73,7 @@ export {
 } from "./reviews";
 export * from "./bookkeeping";
 export * from "./onboarding";
+export * from "./profile";
 export * from "./tax";
 export {
   ApiError,

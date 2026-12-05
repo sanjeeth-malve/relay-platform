@@ -26,6 +26,38 @@ class TaskType(StrEnum):
     support_chat = "support_chat"
 
 
+class SupportedTaskType(StrEnum):
+    """Task types actively supported by RELAY (Bookkeeping & Tax Filing only)."""
+
+    monthly_close = "monthly_close"
+    gst_return_prep = "gst_return_prep"
+
+
+SUPPORTED_TASK_TYPES: frozenset[TaskType] = frozenset(
+    {
+        TaskType.monthly_close,
+        TaskType.gst_return_prep,
+    }
+)
+SUPPORTED_TASK_TYPE_VALUES: frozenset[str] = frozenset(t.value for t in SUPPORTED_TASK_TYPES)
+
+
+def is_supported_task_type(value: str | TaskType | SupportedTaskType) -> bool:
+    """Return True iff the task type belongs to Bookkeeping or Tax Filing."""
+    raw = str(getattr(value, "value", value))
+    return raw in SUPPORTED_TASK_TYPE_VALUES
+
+
+def format_unsupported_task_type_message(value: str | TaskType | SupportedTaskType) -> str:
+    """Canonical error message for unsupported workflow domain rejections."""
+    raw = str(getattr(value, "value", value))
+    return (
+        f"Task type '{raw}' is outside RELAY's supported domains; "
+        "only Bookkeeping ('monthly_close') and Tax Filing ('gst_return_prep') "
+        "workflows are permitted."
+    )
+
+
 class EventType(StrEnum):
     task_status = "task.status"
     plan_created = "plan.created"
@@ -53,6 +85,26 @@ class DocumentKind(StrEnum):
     policy = "policy"
     resume = "resume"
     other = "other"
+
+
+class SupportedDocumentKind(StrEnum):
+    """Document kinds actively supported by RELAY (Bookkeeping & Tax Filing only)."""
+
+    invoice = "invoice"
+    bank_statement = "bank_statement"
+    other = "other"
+
+
+SUPPORTED_DOCUMENT_KINDS: frozenset[DocumentKind] = frozenset(
+    {
+        DocumentKind.invoice,
+        DocumentKind.bank_statement,
+        DocumentKind.other,
+    }
+)
+SUPPORTED_DOCUMENT_KIND_VALUES: frozenset[str] = frozenset(
+    k.value for k in SUPPORTED_DOCUMENT_KINDS
+)
 
 
 class DocumentStatus(StrEnum):

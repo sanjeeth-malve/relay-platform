@@ -1,4 +1,11 @@
-import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { Link } from "react-router";
 import { BusinessProfileCard } from "../components/BusinessProfileCard";
 import { Button } from "../components/Button";
@@ -10,71 +17,41 @@ import {
 } from "../components/SettingsToolsAndPolicies";
 import { StatusBadge } from "../components/StatusBadge";
 import { useMotionPreference } from "../context/MotionPreferenceContext";
+import { AUTHORIZED_RUNTIME_TOOLS, SETTINGS_INITIAL_STATE } from "../data/settingsMock";
+import { DEFAULT_USER_PREFERENCES, useUserProfile } from "../hooks/useUserProfile";
+import { describeError, isMockModeEnabled } from "../lib/api";
 import {
-  AUTHORIZED_TOOLS_MOCK,
-  EVIDENCE_ORDER_OPTIONS,
-  EXPORT_FORMAT_OPTIONS,
-  NOTIFICATION_DIGEST_OPTIONS,
-  SETTINGS_INITIAL_STATE,
-} from "../data/settingsMock";
-import type {
-  EditableSettingsState,
-  EvidenceOrderPreference,
-  ExportFormatPreference,
-  NotificationDigestMode,
-  SettingsTabId,
-  SettingsValidationErrors,
+  PROFILE_DOCUMENT_KIND_OPTIONS,
+  PROFILE_GST_RETURN_VIEW_OPTIONS,
+  PROFILE_REPORT_FORMAT_OPTIONS,
+} from "../types/profile";
+import {
+  preferencesToSettingsState,
+  type EditableSettingsState,
+  type SettingsTabId,
+  type SettingsValidationErrors,
 } from "../types/settings";
+
+const PERIOD_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 const SETTINGS_TABS: readonly {
   id: SettingsTabId;
   label: string;
-  scope: "Personal" | "Org Admin";
+  scope: "Personal" | "Org Governance";
 }[] = [
-  { id: "general", label: "General", scope: "Personal" },
-  { id: "tools", label: "Authorized Tools", scope: "Org Admin" },
-  { id: "policies", label: "Approval Policies", scope: "Org Admin" },
+  { id: "general", label: "General & Defaults", scope: "Personal" },
   { id: "notifications", label: "Notifications", scope: "Personal" },
+  { id: "tools", label: "Authorized Tools", scope: "Org Governance" },
+  { id: "policies", label: "Approval Policies", scope: "Org Governance" },
 ];
-
-function validateIntegerRange(
-  raw: string,
-  min: number,
-  max: number,
-  label: string,
-): string | undefined {
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return `${label} must be a whole number (${min}–${max}).`;
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (parsed < min || parsed > max) {
-    return `${label} must be between ${min} and ${max}.`;
-  }
-  return undefined;
-}
 
 function validateSettings(state: EditableSettingsState): SettingsValidationErrors {
   const errors: SettingsValidationErrors = {};
-  const logErr = validateIntegerRange(
-    state.logBufferLimit,
-    100,
-    1000,
-    "Task log buffer limit",
-  );
-  if (logErr) errors.logBufferLimit = logErr;
-
-  const crawlErr = validateIntegerRange(state.crawlUrlCap, 1, 50, "Autonomous URL cap");
-  if (crawlErr) errors.crawlUrlCap = crawlErr;
-
-  const verErr = validateIntegerRange(
-    state.verificationThreshold,
-    70,
-    99,
-    "Verification review floor",
-  );
-  if (verErr) errors.verificationThreshold = verErr;
-
+  const trimmedPeriod = state.defaultPeriod.trim();
+  if (trimmedPeriod.length > 0 && !PERIOD_REGEX.test(trimmedPeriod)) {
+    errors.defaultPeriod =
+      "Default period must use YYYY-MM format (e.g. 2026-11) or be left blank.";
+  }
   return errors;
 }
 
@@ -83,37 +60,64 @@ function areSettingsEqual(a: EditableSettingsState, b: EditableSettingsState): b
     a.autoScrollSseLogs === b.autoScrollSseLogs &&
     a.compactDataDensity === b.compactDataDensity &&
     a.reduceUiMotion === b.reduceUiMotion &&
-    a.logBufferLimit === b.logBufferLimit &&
-    a.defaultExportFormat === b.defaultExportFormat &&
-    a.evidenceOrder === b.evidenceOrder &&
+    a.defaultPeriod === b.defaultPeriod &&
+    a.defaultDocumentKind === b.defaultDocumentKind &&
+    a.defaultReportExportFormat === b.defaultReportExportFormat &&
+    a.defaultGstReturnView === b.defaultGstReturnView &&
     a.notifyApprovalRequired === b.notifyApprovalRequired &&
-    a.notifyReportReady === b.notifyReportReady &&
-    a.notifyWorkerRetry === b.notifyWorkerRetry &&
-    a.notificationDigest === b.notificationDigest &&
-    a.crawlUrlCap === b.crawlUrlCap &&
-    a.verificationThreshold === b.verificationThreshold
+    a.notifyGstFilingUpdates === b.notifyGstFilingUpdates
   );
 }
 
 export function SettingsPage() {
   const { appReducedMotion, osReducedMotion, setAppReducedMotion } =
     useMotionPreference();
+  const isMockMode = isMockModeEnabled();
+  const {
+    profile,
+    isLoading: isProfileLoading,
+    isError: isProfileError,
+    error: profileError,
+    updateProfile,
+    isUpdating,
+  } = useUserProfile();
+
   const [activeTab, setActiveTab] = useState<SettingsTabId>("general");
   const tabRefs = useRef<Partial<Record<SettingsTabId, HTMLButtonElement | null>>>({});
-  const [savedSettings, setSavedSettings] = useState<EditableSettingsState>(() => ({
-    ...SETTINGS_INITIAL_STATE,
-    reduceUiMotion: appReducedMotion,
-  }));
-  const [draftSettings, setDraftSettings] = useState<EditableSettingsState>(() => ({
-    ...SETTINGS_INITIAL_STATE,
-    reduceUiMotion: appReducedMotion,
-  }));
+
+  const initialFromHook = useMemo(
+    () =>
+      profile
+        ? preferencesToSettingsState(profile.preferences ?? DEFAULT_USER_PREFERENCES)
+        : { ...SETTINGS_INITIAL_STATE, reduceUiMotion: appReducedMotion },
+    [profile, appReducedMotion],
+  );
+
+  const [savedSettings, setSavedSettings] =
+    useState<EditableSettingsState>(initialFromHook);
+  const [draftSettings, setDraftSettings] =
+    useState<EditableSettingsState>(initialFromHook);
+  const savedSettingsRef = useRef(savedSettings);
+  const draftSettingsRef = useRef(draftSettings);
+  savedSettingsRef.current = savedSettings;
+  draftSettingsRef.current = draftSettings;
   const [errors, setErrors] = useState<SettingsValidationErrors>({});
   const [feedback, setFeedback] = useState<{
     tone: "emerald" | "neutral" | "danger";
     title: string;
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!profile) return;
+    const next = preferencesToSettingsState(
+      profile.preferences ?? DEFAULT_USER_PREFERENCES,
+    );
+    if (areSettingsEqual(draftSettingsRef.current, savedSettingsRef.current)) {
+      setDraftSettings(next);
+    }
+    setSavedSettings(next);
+  }, [profile]);
 
   const isDirty = useMemo(
     () => !areSettingsEqual(draftSettings, savedSettings),
@@ -125,22 +129,13 @@ export function SettingsPage() {
     [draftSettings],
   );
 
-  const hasGeneralError = Boolean(errors.logBufferLimit);
-  const hasPoliciesError = Boolean(errors.crawlUrlCap || errors.verificationThreshold);
-
   const updateField = <K extends keyof EditableSettingsState>(
     key: K,
     value: EditableSettingsState[K],
   ) => {
     setDraftSettings((prev) => ({ ...prev, [key]: value }));
-    if (key === "logBufferLimit" && errors.logBufferLimit) {
-      setErrors((prev) => ({ ...prev, logBufferLimit: undefined }));
-    }
-    if (key === "crawlUrlCap" && errors.crawlUrlCap) {
-      setErrors((prev) => ({ ...prev, crawlUrlCap: undefined }));
-    }
-    if (key === "verificationThreshold" && errors.verificationThreshold) {
-      setErrors((prev) => ({ ...prev, verificationThreshold: undefined }));
+    if (key === "defaultPeriod" && errors.defaultPeriod) {
+      setErrors((prev) => ({ ...prev, defaultPeriod: undefined }));
     }
     if (feedback) {
       setFeedback(null);
@@ -153,7 +148,7 @@ export function SettingsPage() {
     setFeedback({
       tone: "neutral",
       title: "Changes Reverted",
-      message: "Restored settings to your latest local UI prototype state.",
+      message: "Restored personal workspace settings to your last saved configuration.",
     });
   };
 
@@ -167,56 +162,63 @@ export function SettingsPage() {
       tone: "neutral",
       title: "Defaults Loaded",
       message:
-        "Restored recommended baseline settings into draft. Click Save Preferences to apply locally.",
+        "Loaded recommended defaults into the form. Click Save Preferences to persist.",
     });
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const validationErrors = validateSettings(draftSettings);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
+      setActiveTab("general");
       setFeedback({
         tone: "danger",
         title: "Validation Error",
-        message: "Fix the highlighted configuration value before saving.",
+        message: "Fix the highlighted preference field before saving.",
       });
-      if (validationErrors.logBufferLimit) {
-        setActiveTab("general");
-        window.setTimeout(() => {
-          document.getElementById("settings-log-buffer-limit")?.focus();
-        }, 0);
-      } else {
-        setActiveTab("policies");
-        window.setTimeout(() => {
-          const targetId = validationErrors.crawlUrlCap
-            ? "settings-crawl-url-cap"
-            : "settings-verification-threshold";
-          document.getElementById(targetId)?.focus();
-        }, 0);
-      }
+      setTimeout(() => {
+        document.getElementById("settings-default-period")?.focus();
+      }, 0);
       return;
     }
 
-    const normalized: EditableSettingsState = {
-      ...draftSettings,
-      logBufferLimit: String(Number.parseInt(draftSettings.logBufferLimit, 10)),
-      crawlUrlCap: String(Number.parseInt(draftSettings.crawlUrlCap, 10)),
-      verificationThreshold: String(
-        Number.parseInt(draftSettings.verificationThreshold, 10),
-      ),
-    };
-
-    setSavedSettings(normalized);
-    setDraftSettings(normalized);
-    setAppReducedMotion(normalized.reduceUiMotion);
-    setErrors({});
-    setFeedback({
-      tone: "emerald",
-      title: "Preferences Saved (Prototype)",
-      message:
-        "Applied settings locally in UI prototype state. Endpoint PATCH /api/v1/settings is not connected; resets on reload.",
-    });
+    const cleanPeriod = draftSettings.defaultPeriod.trim();
+    try {
+      const updated = await updateProfile({
+        preferences: {
+          default_period: cleanPeriod.length > 0 ? cleanPeriod : null,
+          default_document_kind: draftSettings.defaultDocumentKind,
+          default_report_export_format: draftSettings.defaultReportExportFormat,
+          default_gst_return_view: draftSettings.defaultGstReturnView,
+          notify_approval_required: draftSettings.notifyApprovalRequired,
+          notify_gst_filing_updates: draftSettings.notifyGstFilingUpdates,
+          auto_scroll_sse_logs: draftSettings.autoScrollSseLogs,
+          compact_data_density: draftSettings.compactDataDensity,
+          reduce_ui_motion: draftSettings.reduceUiMotion,
+        },
+      });
+      const persistedState = preferencesToSettingsState(
+        updated.preferences ?? DEFAULT_USER_PREFERENCES,
+      );
+      setSavedSettings(persistedState);
+      setDraftSettings(persistedState);
+      setAppReducedMotion(persistedState.reduceUiMotion);
+      setErrors({});
+      setFeedback({
+        tone: "emerald",
+        title: isMockMode ? "Saved in Preview Store" : "Preferences Saved",
+        message: isMockMode
+          ? "Updated personal workspace preferences in preview mode."
+          : "Persisted your Bookkeeping, GST Tax Filing, and interface preferences to your user profile.",
+      });
+    } catch (err) {
+      setFeedback({
+        tone: "danger",
+        title: "Save Failed",
+        message: describeError(err).message,
+      });
+    }
   };
 
   const activeScope = SETTINGS_TABS.find((t) => t.id === activeTab)?.scope ?? "Personal";
@@ -248,7 +250,11 @@ export function SettingsPage() {
     <div className="mx-auto flex w-full max-w-[820px] min-w-0 flex-col gap-6 pb-4">
       <BusinessProfileCard />
 
-      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        noValidate
+        className="flex flex-col gap-6"
+      >
         {/* Page Header Row */}
         <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
           <div className="min-w-0 space-y-1.5">
@@ -262,22 +268,35 @@ export function SettingsPage() {
               {isDirty ? (
                 <StatusBadge
                   tone="amber"
-                  label="Unsaved Local Edits"
+                  label="Unsaved Changes"
                   showDot
+                  className="text-[10px]"
+                />
+              ) : isProfileError ? (
+                <StatusBadge
+                  tone="amber"
+                  label="Profile Sync Unavailable"
+                  showDot={false}
                   className="text-[10px]"
                 />
               ) : (
                 <StatusBadge
-                  tone="neutral"
-                  label="Mock Settings · PATCH /api/v1/settings pending"
+                  tone={isMockMode ? "amber" : profile ? "emerald" : "neutral"}
+                  label={
+                    isMockMode
+                      ? "Preview Mode (VITE_USE_MOCKS)"
+                      : !profile || isProfileLoading
+                        ? "Loading Preferences..."
+                        : "Synced with Backend Profile"
+                  }
                   showDot={false}
                   className="max-w-full !whitespace-normal text-left text-[10px] sm:!whitespace-nowrap"
                 />
               )}
             </div>
             <p className="text-[13px] text-text-secondary">
-              Configure workspace interface preferences, notification triggers, and
-              organization integration governance.
+              Configure personal Bookkeeping &amp; GST defaults, interface density, and
+              review server-enforced tool and approval governance.
             </p>
           </div>
 
@@ -286,29 +305,31 @@ export function SettingsPage() {
               type="button"
               variant="secondary"
               size="md"
-              disabled={!isDirty}
+              disabled={!isDirty || isUpdating}
               onClick={handleCancel}
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="md">
-              Save Preferences
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              disabled={!profile || isUpdating}
+            >
+              {isUpdating ? "Saving..." : "Save Preferences"}
             </Button>
           </div>
         </header>
 
-        {/* Horizontal Stitch Sub-Tab Bar */}
+        {/* Horizontal Tabs Bar */}
         <div
           role="tablist"
-          aria-label="Settings categories"
-          className="relay-subtle-scroll flex items-center gap-5 overflow-x-auto border-b border-border-default sm:gap-6"
+          aria-label="Settings configuration sections"
+          className="flex gap-5 overflow-x-auto border-b border-border-default pb-px sm:gap-6"
         >
           {SETTINGS_TABS.map((tab, index) => {
             const isSelected = activeTab === tab.id;
-            const tabHasError =
-              (tab.id === "general" && hasGeneralError) ||
-              (tab.id === "policies" && hasPoliciesError);
-
+            const tabHasError = tab.id === "general" && Boolean(errors.defaultPeriod);
             return (
               <button
                 key={tab.id}
@@ -332,12 +353,12 @@ export function SettingsPage() {
                 <span>{tab.label}</span>
                 <span
                   className={`rounded-[3px] border px-1 py-0 font-mono text-[9px] uppercase ${
-                    tab.scope === "Org Admin"
+                    tab.scope === "Org Governance"
                       ? "border-warning-border/35 bg-section-ochre/70 text-warning"
                       : "border-border-default bg-surface-1 text-text-metadata"
                   }`}
                 >
-                  {tab.scope === "Org Admin" ? "Org" : "User"}
+                  {tab.scope === "Org Governance" ? "Runtime" : "User"}
                 </span>
                 {tabHasError && (
                   <span
@@ -384,7 +405,17 @@ export function SettingsPage() {
           </div>
         )}
 
-        {/* Tab Panel 1: General (Personal Execution & Interface + Research Defaults) */}
+        {isProfileError && !profile && (
+          <div
+            role="alert"
+            className="rounded-[var(--radius-control)] border border-warning/40 bg-section-ochre/45 px-3.5 py-2.5 text-xs text-text-secondary"
+          >
+            User preferences sync unavailable ({describeError(profileError).message}).
+            Business profile updates above remain independent.
+          </div>
+        )}
+
+        {/* Tab Panel 1: General & Bookkeeping/GST Defaults */}
         {activeTab === "general" && (
           <div
             id="settings-panel-general"
@@ -392,7 +423,6 @@ export function SettingsPage() {
             aria-labelledby="settings-tab-general"
             className="space-y-6"
           >
-            {/* Execution & Interface Switches */}
             <section aria-labelledby="settings-execution-heading" className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2
@@ -405,7 +435,7 @@ export function SettingsPage() {
                   to="/profile"
                   className="inline-flex min-h-[28px] items-center rounded-[var(--radius-badge)] px-1.5 font-mono text-[10px] text-brand-forest hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                 >
-                  Personal Identity &amp; Timezone → Profile
+                  Personal Identity &amp; Avatar → Profile
                 </Link>
               </div>
 
@@ -422,7 +452,7 @@ export function SettingsPage() {
                 <SettingsSwitchRow
                   id="toggle-compact-density"
                   label="Compact Data Density"
-                  description="Prefer tighter row spacing across My Tasks, Reports comparison matrices, and Team directory views."
+                  description="Apply tighter row spacing across Bookkeeping ledgers and Tax reconciliation tables."
                   checked={draftSettings.compactDataDensity}
                   onToggle={(val) => updateField("compactDataDensity", val)}
                   scopeBadge="User Preference"
@@ -434,83 +464,80 @@ export function SettingsPage() {
                   description={
                     osReducedMotion
                       ? "Active via OS reduced-motion preference (cannot be overridden by app setting)."
-                      : "Minimize UI overlay transitions, smooth scrolling, and subtle pulse indicators alongside OS prefers-reduced-motion."
+                      : "Minimize UI overlay transitions, smooth scrolling, and subtle pulse indicators."
                   }
                   checked={osReducedMotion || draftSettings.reduceUiMotion}
                   disabled={osReducedMotion}
                   onToggle={(val) => updateField("reduceUiMotion", val)}
                   scopeBadge="Accessibility"
                 />
-
-                {/* Validated numeric input for inspector log buffer */}
-                <div className="flex flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-center">
-                  <div className="min-w-0 space-y-0.5">
-                    <label
-                      htmlFor="settings-log-buffer-limit"
-                      className="block text-[13px] font-medium text-text-primary"
-                    >
-                      Live Log Inspector Buffer Limit
-                    </label>
-                    <p
-                      id="settings-log-buffer-limit-hint"
-                      className="text-xs text-text-secondary"
-                    >
-                      Maximum retained SSE events buffered in client memory per task view
-                      (valid range: 100–1000 lines).
-                    </p>
-                    {errors.logBufferLimit && (
-                      <p
-                        id="settings-log-buffer-limit-error"
-                        role="alert"
-                        className="pt-1 text-xs text-danger"
-                      >
-                        {errors.logBufferLimit}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
-                    <input
-                      id="settings-log-buffer-limit"
-                      type="text"
-                      inputMode="numeric"
-                      value={draftSettings.logBufferLimit}
-                      onChange={(event) =>
-                        updateField("logBufferLimit", event.target.value)
-                      }
-                      aria-invalid={Boolean(errors.logBufferLimit)}
-                      aria-describedby={
-                        errors.logBufferLimit
-                          ? "settings-log-buffer-limit-hint settings-log-buffer-limit-error"
-                          : "settings-log-buffer-limit-hint"
-                      }
-                      className={`h-9 w-24 rounded-[var(--radius-control)] border bg-surface-elevated px-3 text-right font-mono text-xs text-text-primary tabular-nums focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
-                        errors.logBufferLimit
-                          ? "border-danger"
-                          : "border-border-interactive"
-                      }`}
-                    />
-                    <span className="font-mono text-[11px] text-text-metadata">
-                      events
-                    </span>
-                  </div>
-                </div>
               </div>
             </section>
 
-            {/* Report & Research Output Preferences */}
             <section
-              aria-labelledby="settings-report-prefs-heading"
+              aria-labelledby="settings-domain-defaults-heading"
               className="space-y-2.5"
             >
               <h2
-                id="settings-report-prefs-heading"
+                id="settings-domain-defaults-heading"
                 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata"
               >
-                Report &amp; Evidence Preferences
+                Bookkeeping &amp; GST Defaults
               </h2>
 
               <div className="grid grid-cols-1 gap-4 rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-4 sm:grid-cols-2">
+                <div className="flex flex-col">
+                  <label
+                    htmlFor="settings-default-period"
+                    className="mb-1.5 text-xs font-medium text-text-secondary"
+                  >
+                    Default Accounting Period (YYYY-MM)
+                  </label>
+                  <input
+                    id="settings-default-period"
+                    type="text"
+                    value={draftSettings.defaultPeriod}
+                    onChange={(event) => updateField("defaultPeriod", event.target.value)}
+                    aria-invalid={Boolean(errors.defaultPeriod)}
+                    placeholder="Auto (latest open period)"
+                    className={`h-9 rounded-[var(--radius-control)] border bg-surface-elevated px-3 font-mono text-xs text-text-primary focus:border-focus-ring focus:ring-2 focus:ring-focus-ring/15 focus:outline-none ${
+                      errors.defaultPeriod ? "border-danger" : "border-border-interactive"
+                    }`}
+                  />
+                  {errors.defaultPeriod && (
+                    <span role="alert" className="mt-1 text-xs text-danger">
+                      {errors.defaultPeriod}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col">
+                  <label
+                    htmlFor="settings-document-kind-trigger"
+                    className="mb-1.5 text-xs font-medium text-text-secondary"
+                  >
+                    Default Document Upload Kind
+                  </label>
+                  <SelectDropdown
+                    id="settings-document-kind"
+                    label="Default document upload kind"
+                    value={
+                      PROFILE_DOCUMENT_KIND_OPTIONS.find(
+                        (o) => o.value === draftSettings.defaultDocumentKind,
+                      )?.label ?? PROFILE_DOCUMENT_KIND_OPTIONS[0].label
+                    }
+                    options={PROFILE_DOCUMENT_KIND_OPTIONS.map((o) => o.label)}
+                    onChange={(label) => {
+                      const match = PROFILE_DOCUMENT_KIND_OPTIONS.find(
+                        (o) => o.label === label,
+                      );
+                      if (match) updateField("defaultDocumentKind", match.value);
+                    }}
+                    fullWidth
+                    menuClassName="w-full min-w-full"
+                  />
+                </div>
+
                 <div className="flex flex-col">
                   <label
                     htmlFor="settings-export-format-trigger"
@@ -518,12 +545,21 @@ export function SettingsPage() {
                   >
                     Default Report Export Format
                   </label>
-                  <SelectDropdown<ExportFormatPreference>
+                  <SelectDropdown
                     id="settings-export-format"
                     label="Default report export format"
-                    value={draftSettings.defaultExportFormat}
-                    options={EXPORT_FORMAT_OPTIONS}
-                    onChange={(val) => updateField("defaultExportFormat", val)}
+                    value={
+                      PROFILE_REPORT_FORMAT_OPTIONS.find(
+                        (o) => o.value === draftSettings.defaultReportExportFormat,
+                      )?.label ?? PROFILE_REPORT_FORMAT_OPTIONS[0].label
+                    }
+                    options={PROFILE_REPORT_FORMAT_OPTIONS.map((o) => o.label)}
+                    onChange={(label) => {
+                      const match = PROFILE_REPORT_FORMAT_OPTIONS.find(
+                        (o) => o.label === label,
+                      );
+                      if (match) updateField("defaultReportExportFormat", match.value);
+                    }}
                     fullWidth
                     menuClassName="w-full min-w-full"
                   />
@@ -531,17 +567,26 @@ export function SettingsPage() {
 
                 <div className="flex flex-col">
                   <label
-                    htmlFor="settings-evidence-order-trigger"
+                    htmlFor="settings-gst-return-view-trigger"
                     className="mb-1.5 text-xs font-medium text-text-secondary"
                   >
-                    Verification Evidence Ordering
+                    Preferred GST Return Preparation View
                   </label>
-                  <SelectDropdown<EvidenceOrderPreference>
-                    id="settings-evidence-order"
-                    label="Verification evidence ordering"
-                    value={draftSettings.evidenceOrder}
-                    options={EVIDENCE_ORDER_OPTIONS}
-                    onChange={(val) => updateField("evidenceOrder", val)}
+                  <SelectDropdown
+                    id="settings-gst-return-view"
+                    label="Preferred GST return preparation view"
+                    value={
+                      PROFILE_GST_RETURN_VIEW_OPTIONS.find(
+                        (o) => o.value === draftSettings.defaultGstReturnView,
+                      )?.label ?? PROFILE_GST_RETURN_VIEW_OPTIONS[0].label
+                    }
+                    options={PROFILE_GST_RETURN_VIEW_OPTIONS.map((o) => o.label)}
+                    onChange={(label) => {
+                      const match = PROFILE_GST_RETURN_VIEW_OPTIONS.find(
+                        (o) => o.label === label,
+                      );
+                      if (match) updateField("defaultGstReturnView", match.value);
+                    }}
                     fullWidth
                     menuClassName="w-full min-w-full"
                   />
@@ -551,33 +596,7 @@ export function SettingsPage() {
           </div>
         )}
 
-        {/* Tab Panel 2: Authorized Tools (Organization Scope) */}
-        {activeTab === "tools" && (
-          <div
-            id="settings-panel-tools"
-            role="tabpanel"
-            aria-labelledby="settings-tab-tools"
-          >
-            <SettingsToolsPanel tools={AUTHORIZED_TOOLS_MOCK} />
-          </div>
-        )}
-
-        {/* Tab Panel 3: Approval Policies (Organization Scope) */}
-        {activeTab === "policies" && (
-          <div
-            id="settings-panel-policies"
-            role="tabpanel"
-            aria-labelledby="settings-tab-policies"
-          >
-            <SettingsPoliciesPanel
-              draft={draftSettings}
-              errors={errors}
-              onChangeField={updateField}
-            />
-          </div>
-        )}
-
-        {/* Tab Panel 4: Notifications (Personal Scope) */}
+        {/* Tab Panel 2: Notifications */}
         {activeTab === "notifications" && (
           <div
             id="settings-panel-notifications"
@@ -586,84 +605,63 @@ export function SettingsPage() {
             className="space-y-3"
           >
             <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-metadata">
-              Notification Triggers &amp; Delivery Cadence
+              Bookkeeping &amp; GST Notification Preferences
             </h2>
 
             <div className="divide-y divide-border-default overflow-hidden rounded-[var(--radius-control)] border border-border-default bg-surface-1">
               <SettingsSwitchRow
                 id="toggle-notify-approval"
                 label="Human-in-the-Loop Approval Alerts"
-                description="Surface high-priority alerts immediately when a worker pauses at a gated policy checkpoint."
+                description="Highlight review gates immediately when Monthly Close or GST submission awaits reviewer approval."
                 checked={draftSettings.notifyApprovalRequired}
                 onToggle={(val) => updateField("notifyApprovalRequired", val)}
-                scopeBadge="User Alert"
+                scopeBadge="Persisted Alert"
               />
 
               <SettingsSwitchRow
-                id="toggle-notify-report"
-                label="Verified Report Ready"
-                description="Notify when Sales Prospect Research verification finishes and the deliverable is published."
-                checked={draftSettings.notifyReportReady}
-                onToggle={(val) => updateField("notifyReportReady", val)}
-                scopeBadge="User Alert"
+                id="toggle-notify-gst-filing"
+                label="GST Reconciliation &amp; Return Ready"
+                description="Track readiness notifications when GSTR-1, GSTR-3B, or GSTR-2B reconciliation completes."
+                checked={draftSettings.notifyGstFilingUpdates}
+                onToggle={(val) => updateField("notifyGstFilingUpdates", val)}
+                scopeBadge="Persisted Alert"
               />
-
-              <SettingsSwitchRow
-                id="toggle-notify-retry"
-                label="Worker Retry & Timeout Notices"
-                description="Show non-blocking notices when external Crustdata or Olostep calls hit backoff retries."
-                checked={draftSettings.notifyWorkerRetry}
-                onToggle={(val) => updateField("notifyWorkerRetry", val)}
-                scopeBadge="User Alert"
-              />
-
-              <div className="flex flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-center">
-                <div className="min-w-0 space-y-0.5">
-                  <label
-                    htmlFor="settings-notification-digest-trigger"
-                    className="block text-[13px] font-medium text-text-primary"
-                  >
-                    Notification Delivery Cadence
-                  </label>
-                  <p className="text-xs text-text-secondary">
-                    Controls how workspace completion notices are grouped once backend
-                    notifications are enabled.
-                  </p>
-                </div>
-                <SelectDropdown<NotificationDigestMode>
-                  id="settings-notification-digest"
-                  label="Notification delivery cadence"
-                  value={draftSettings.notificationDigest}
-                  options={NOTIFICATION_DIGEST_OPTIONS}
-                  onChange={(val) => updateField("notificationDigest", val)}
-                  fullWidth
-                  className="sm:w-64 shrink-0"
-                  menuClassName="right-0 left-auto sm:min-w-[240px]"
-                />
-              </div>
             </div>
           </div>
         )}
 
-        {/* Honest System & Prototype Telemetry Strip */}
+        {/* Tab Panel 3: Authorized Tools (Read-Only Inventory) */}
+        {activeTab === "tools" && (
+          <div
+            id="settings-panel-tools"
+            role="tabpanel"
+            aria-labelledby="settings-tab-tools"
+          >
+            <SettingsToolsPanel tools={AUTHORIZED_RUNTIME_TOOLS} />
+          </div>
+        )}
+
+        {/* Tab Panel 4: Approval Policies (Read-Only Server Invariants) */}
+        {activeTab === "policies" && (
+          <div
+            id="settings-panel-policies"
+            role="tabpanel"
+            aria-labelledby="settings-tab-policies"
+          >
+            <SettingsPoliciesPanel />
+          </div>
+        )}
+
+        {/* Footer Telemetry Strip */}
         <footer className="flex flex-col justify-between gap-2.5 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-4 py-3 sm:flex-row sm:items-center">
           <div className="flex min-w-0 items-center gap-2.5 text-xs text-text-secondary">
-            <svg
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-text-metadata"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <path d="M12 16v-4M12 8h.01" />
-            </svg>
             <span>
               Viewing{" "}
               <strong className="font-medium text-text-primary">{activeScope}</strong>{" "}
-              scope in local UI prototype mode — edits are saved in memory only and reset
-              on reload.
+              configuration ·{" "}
+              {isMockMode
+                ? "Running in preview mode (VITE_USE_MOCKS=true)."
+                : "Personal preferences persist in PostgreSQL user_profiles."}
             </span>
           </div>
 
@@ -677,9 +675,6 @@ export function SettingsPage() {
                 Restore Defaults
               </button>
             )}
-            <span className="font-mono text-[10px] uppercase tracking-wider text-text-metadata">
-              MODE: LOCAL PROTOTYPE
-            </span>
           </div>
         </footer>
       </form>

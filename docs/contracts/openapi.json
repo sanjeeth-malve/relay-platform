@@ -1882,6 +1882,42 @@
         "title": "AuthMeOut",
         "type": "object"
       },
+      "AvatarUploadOut": {
+        "additionalProperties": false,
+        "description": "Response payload for `POST /api/v1/profile/avatar`.",
+        "properties": {
+          "avatar_url": {
+            "title": "Avatar Url",
+            "type": "string"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "has_avatar": {
+            "default": true,
+            "title": "Has Avatar",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "avatar_url",
+          "content_type",
+          "size_bytes",
+          "updated_at"
+        ],
+        "title": "AvatarUploadOut",
+        "type": "object"
+      },
       "BalanceSheetReportOut": {
         "properties": {
           "current_assets": {
@@ -3068,7 +3104,7 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/DocumentKind",
+            "$ref": "#/components/schemas/SupportedDocumentKind",
             "default": "invoice"
           }
         },
@@ -3076,6 +3112,20 @@
           "file"
         ],
         "title": "Body_upload_document_api_v1_documents_post",
+        "type": "object"
+      },
+      "Body_upload_my_avatar_api_v1_profile_avatar_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_my_avatar_api_v1_profile_avatar_post",
         "type": "object"
       },
       "Body_upload_onboarding_logo_api_v1_onboarding_logo_post": {
@@ -10138,6 +10188,57 @@
         "title": "PostingDecisionStatus",
         "type": "string"
       },
+      "ProfileUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Strictly scoped editable fields for `PATCH /api/v1/profile` (`extra=\"forbid\"`).",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "job_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Title"
+          },
+          "preferences": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserPreferencesUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "title": "ProfileUpdateRequest",
+        "type": "object"
+      },
       "ProfitAndLossReportOut": {
         "properties": {
           "cogs_items": {
@@ -13334,6 +13435,25 @@
         "title": "StatementLineItemOut",
         "type": "object"
       },
+      "SupportedDocumentKind": {
+        "description": "Document kinds actively supported by RELAY (Bookkeeping & Tax Filing only).",
+        "enum": [
+          "invoice",
+          "bank_statement",
+          "other"
+        ],
+        "title": "SupportedDocumentKind",
+        "type": "string"
+      },
+      "SupportedTaskType": {
+        "description": "Task types actively supported by RELAY (Bookkeeping & Tax Filing only).",
+        "enum": [
+          "monthly_close",
+          "gst_return_prep"
+        ],
+        "title": "SupportedTaskType",
+        "type": "string"
+      },
       "TaskAgentRunOut": {
         "properties": {
           "agent_name": {
@@ -13505,7 +13625,7 @@
             "title": "Message"
           },
           "type": {
-            "$ref": "#/components/schemas/TaskType"
+            "$ref": "#/components/schemas/SupportedTaskType"
           }
         },
         "required": [
@@ -15156,6 +15276,328 @@
         "title": "UnmatchRequest",
         "type": "object"
       },
+      "UserPreferences": {
+        "additionalProperties": false,
+        "description": "Persisted Bookkeeping and GST Tax Filing workspace preferences.",
+        "properties": {
+          "auto_scroll_sse_logs": {
+            "default": true,
+            "title": "Auto Scroll Sse Logs",
+            "type": "boolean"
+          },
+          "compact_data_density": {
+            "default": false,
+            "title": "Compact Data Density",
+            "type": "boolean"
+          },
+          "default_document_kind": {
+            "$ref": "#/components/schemas/SupportedDocumentKind",
+            "default": "invoice"
+          },
+          "default_gst_return_view": {
+            "default": "gstr1",
+            "enum": [
+              "gstr1",
+              "gstr3b"
+            ],
+            "title": "Default Gst Return View",
+            "type": "string"
+          },
+          "default_period": {
+            "anyOf": [
+              {
+                "example": "2026-11",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Period"
+          },
+          "default_report_export_format": {
+            "$ref": "#/components/schemas/ReportExportFormat",
+            "default": "pdf"
+          },
+          "notify_approval_required": {
+            "default": true,
+            "title": "Notify Approval Required",
+            "type": "boolean"
+          },
+          "notify_gst_filing_updates": {
+            "default": true,
+            "title": "Notify Gst Filing Updates",
+            "type": "boolean"
+          },
+          "reduce_ui_motion": {
+            "default": false,
+            "title": "Reduce Ui Motion",
+            "type": "boolean"
+          }
+        },
+        "title": "UserPreferences",
+        "type": "object"
+      },
+      "UserPreferencesUpdate": {
+        "additionalProperties": false,
+        "description": "Partial update payload for user Bookkeeping and GST preferences.",
+        "properties": {
+          "auto_scroll_sse_logs": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Scroll Sse Logs"
+          },
+          "compact_data_density": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compact Data Density"
+          },
+          "default_document_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupportedDocumentKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default_gst_return_view": {
+            "anyOf": [
+              {
+                "enum": [
+                  "gstr1",
+                  "gstr3b"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Gst Return View"
+          },
+          "default_period": {
+            "anyOf": [
+              {
+                "example": "2026-11",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Period"
+          },
+          "default_report_export_format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportExportFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notify_approval_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Approval Required"
+          },
+          "notify_gst_filing_updates": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Gst Filing Updates"
+          },
+          "reduce_ui_motion": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reduce Ui Motion"
+          }
+        },
+        "title": "UserPreferencesUpdate",
+        "type": "object"
+      },
+      "UserProfileOut": {
+        "additionalProperties": false,
+        "description": "Authenticated user's profile, tenant identity, session provider, and preferences.",
+        "properties": {
+          "auth_mode": {
+            "enum": [
+              "dev",
+              "prod"
+            ],
+            "title": "Auth Mode",
+            "type": "string"
+          },
+          "auth_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Provider"
+          },
+          "authorized_organizations": {
+            "items": {
+              "$ref": "#/components/schemas/Client"
+            },
+            "title": "Authorized Organizations",
+            "type": "array"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "client": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Client"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "email_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Verified"
+          },
+          "has_avatar": {
+            "default": false,
+            "title": "Has Avatar",
+            "type": "boolean"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "job_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Title"
+          },
+          "organization_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Id"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/UserPreferences"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "timezone": {
+            "default": "Asia/Kolkata",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "role",
+          "auth_mode"
+        ],
+        "title": "UserProfileOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -15199,7 +15641,7 @@
     }
   },
   "info": {
-    "description": "RELAY \u2014 the full-stack AI firm backend API",
+    "description": "RELAY \u2014 AI Bookkeeping & Tax Filing Platform API",
     "title": "RELAY API",
     "version": "0.1.0"
   },
@@ -21853,7 +22295,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/DocumentKind"
+                  "$ref": "#/components/schemas/SupportedDocumentKind"
                 },
                 {
                   "type": "null"
@@ -22055,7 +22497,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Upload a document (stub)",
+        "summary": "Upload a document for Bookkeeping or Tax Filing",
         "tags": [
           "documents"
         ]
@@ -22736,6 +23178,343 @@
         "summary": "Atomically register and provision the owner's single RELAY business organization",
         "tags": [
           "onboarding"
+        ]
+      }
+    },
+    "/api/v1/profile": {
+      "get": {
+        "description": "Return the signed-in user's real DB profile, validated org scope, and preferences.",
+        "operationId": "get_my_profile_api_v1_profile_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Organization-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Dev-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get the authenticated user's profile, tenant identity, and preferences",
+        "tags": [
+          "profile"
+        ]
+      },
+      "patch": {
+        "description": "Persist validated profile fields and Bookkeeping/GST preferences for `current_user`.",
+        "operationId": "update_my_profile_api_v1_profile_patch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Organization-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Dev-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update the authenticated user's editable profile fields and preferences",
+        "tags": [
+          "profile"
+        ]
+      }
+    },
+    "/api/v1/profile/avatar": {
+      "delete": {
+        "description": "Clear the avatar reference in DB and delete the private object from Storage.",
+        "operationId": "delete_my_avatar_api_v1_profile_avatar_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Organization-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Dev-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove the authenticated user's saved profile photo",
+        "tags": [
+          "profile"
+        ]
+      },
+      "post": {
+        "description": "Validate PNG/JPEG/WebP bytes, strip EXIF, store in private user prefix, and persist.",
+        "operationId": "upload_my_avatar_api_v1_profile_avatar_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Organization-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Dev-Role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_my_avatar_api_v1_profile_avatar_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarUploadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload and persist a validated profile photo to private Supabase Storage",
+        "tags": [
+          "profile"
         ]
       }
     },
@@ -26948,7 +27727,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/TaskType"
+                  "$ref": "#/components/schemas/SupportedTaskType"
                 },
                 {
                   "type": "null"

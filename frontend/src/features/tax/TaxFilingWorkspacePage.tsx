@@ -11,6 +11,7 @@ import {
   PageHeader,
   Spinner,
 } from "../../components/ui";
+import { useUserProfile } from "../../hooks/useUserProfile";
 import {
   CONTROL_INPUT_CLASS,
   CONTROL_SELECT_CLASS,
@@ -105,12 +106,23 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 export function TaxFilingWorkspacePage() {
   const queryClient = useQueryClient();
   const { role, user } = useAuthRole();
+  const { preferences } = useUserProfile();
   const organizationId = user?.organization_id ?? undefined;
   const isMockMode = isMockModeEnabled();
   const isStaff = role === "reviewer" || role === "admin";
+  const preferredGstReturnView = preferences.default_gst_return_view;
 
   const [activeTab, setActiveTab] = useState<TaxWorkspaceTab>("overview");
-  const [selectedPeriod, setSelectedPeriod] = useState(DEFAULT_PERIOD);
+  const [selectedPeriod, setSelectedPeriod] = useState(
+    () => preferences.default_period ?? DEFAULT_PERIOD,
+  );
+  const [hasCustomizedPeriod, setHasCustomizedPeriod] = useState(false);
+
+  useEffect(() => {
+    if (!hasCustomizedPeriod && preferences.default_period) {
+      setSelectedPeriod(preferences.default_period);
+    }
+  }, [hasCustomizedPeriod, preferences.default_period]);
   const [gstr2bJsonText, setGstr2bJsonText] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -424,7 +436,10 @@ export function TaxFilingWorkspacePage() {
             <select
               id="gst-period-select"
               value={selectedPeriod}
-              onChange={(e) => setSelectedPeriod(e.target.value)}
+              onChange={(e) => {
+                setHasCustomizedPeriod(true);
+                setSelectedPeriod(e.target.value);
+              }}
               className={`${CONTROL_SELECT_CLASS} w-auto min-w-[116px] font-mono`}
             >
               {availablePeriods.map((code) => (
@@ -437,7 +452,10 @@ export function TaxFilingWorkspacePage() {
               aria-label="Custom GST period"
               type="text"
               value={selectedPeriod}
-              onChange={(e) => setSelectedPeriod(e.target.value)}
+              onChange={(e) => {
+                setHasCustomizedPeriod(true);
+                setSelectedPeriod(e.target.value);
+              }}
               placeholder="YYYY-MM"
               className={`${CONTROL_INPUT_CLASS} w-28 font-mono`}
             />
@@ -452,17 +470,24 @@ export function TaxFilingWorkspacePage() {
               {reconcileMutation.isPending ? "Reconciling..." : "Run Reconciliation"}
             </Button>
             <Button
-              variant="secondary"
+              variant={preferredGstReturnView === "gstr1" ? "primary" : "secondary"}
               disabled={!isStaff || prepareG1Mutation.isPending}
               onClick={() => prepareG1Mutation.mutate()}
             >
               {prepareG1Mutation.isPending ? "Preparing GSTR-1..." : "Prepare GSTR-1"}
             </Button>
             <Button
+              variant={preferredGstReturnView === "gstr3b" ? "primary" : "secondary"}
               disabled={!isStaff || prepareG3bMutation.isPending}
               onClick={() => prepareG3bMutation.mutate()}
             >
               {prepareG3bMutation.isPending ? "Preparing GSTR-3B..." : "Prepare GSTR-3B"}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => setActiveTab(preferredGstReturnView)}
+            >
+              Open Preferred ({preferredGstReturnView.toUpperCase()})
             </Button>
           </div>
         </div>

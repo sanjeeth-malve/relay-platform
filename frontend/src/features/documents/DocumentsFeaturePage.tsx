@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { SelectDropdown } from "../../components/SelectDropdown";
@@ -14,6 +14,7 @@ import {
   type TableColumn,
 } from "../../components/ui";
 import { useWorkspaceShell } from "../../context/WorkspaceShellContext";
+import { useUserProfile } from "../../hooks/useUserProfile";
 import {
   ApiError,
   createTask,
@@ -53,6 +54,7 @@ export function DocumentsFeaturePage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { businessProfile } = useWorkspaceShell();
+  const { preferences } = useUserProfile();
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -60,7 +62,16 @@ export function DocumentsFeaturePage() {
   const apiConfigured = getApiBaseUrl() !== null;
   const serviceReady = mockEnabled || apiConfigured;
 
-  const [selectedKind, setSelectedKind] = useState<DocumentKind>("invoice");
+  const [selectedKind, setSelectedKind] = useState<DocumentKind>(
+    () => preferences.default_document_kind ?? "invoice",
+  );
+  const [hasCustomizedKind, setHasCustomizedKind] = useState(false);
+
+  useEffect(() => {
+    if (!hasCustomizedKind && preferences.default_document_kind) {
+      setSelectedKind(preferences.default_document_kind);
+    }
+  }, [hasCustomizedKind, preferences.default_document_kind]);
   const [kindFilter, setKindFilter] = useState<"all" | DocumentKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | DocumentStatus>("all");
   const [offset, setOffset] = useState(0);
@@ -279,7 +290,7 @@ export function DocumentsFeaturePage() {
           <div className="min-w-0">
             <Link
               to={`/documents/${doc.id}`}
-              className="truncate font-medium text-brand-forest hover:underline"
+              className="block truncate font-medium text-brand-forest hover:underline"
             >
               {displayName}
             </Link>
@@ -373,7 +384,7 @@ export function DocumentsFeaturePage() {
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-        <div className="lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <Card
             title="Upload Documents"
             subtitle="Multi-file local queue uploaded individually via POST /api/v1/documents."
@@ -389,7 +400,10 @@ export function DocumentsFeaturePage() {
                   const found = DOCUMENT_KIND_OPTIONS.find(
                     (opt) => opt.label === nextLabel,
                   );
-                  if (found) setSelectedKind(found.kind);
+                  if (found) {
+                    setHasCustomizedKind(true);
+                    setSelectedKind(found.kind);
+                  }
                 }}
                 fullWidth
               />
@@ -523,7 +537,7 @@ export function DocumentsFeaturePage() {
           </Card>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           <Card
             title="Uploaded Documents"
             subtitle={`Showing ${docRows.length} of ${totalDocs} organization documents.`}
@@ -538,8 +552,6 @@ export function DocumentsFeaturePage() {
                       { id: "invoice", label: "Invoices" },
                       { id: "bank_statement", label: "Bank Statements" },
                       { id: "other", label: "Other" },
-                      { id: "policy", label: "Policy" },
-                      { id: "resume", label: "Resume" },
                     ] as const
                   ).map((chip) => (
                     <button

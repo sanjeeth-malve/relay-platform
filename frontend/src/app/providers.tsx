@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MotionPreferenceProvider } from "../context/MotionPreferenceContext";
 import { WorkspaceShellProvider } from "../context/WorkspaceShellContext";
+import { UserPreferencesSync } from "../hooks/useUserProfile";
 import { loadAutoDiscoveredFeatures } from "./featureLoader";
 import { AuthRoleProvider } from "./roleContext";
 
@@ -21,7 +22,10 @@ export function AppProviders({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <MotionPreferenceProvider>
         <WorkspaceShellProvider>
-          <AuthRoleProvider>{children}</AuthRoleProvider>
+          <AuthRoleProvider>
+            <UserPreferencesSync />
+            {children}
+          </AuthRoleProvider>
         </WorkspaceShellProvider>
       </MotionPreferenceProvider>
     </QueryClientProvider>

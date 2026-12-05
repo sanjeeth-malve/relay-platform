@@ -52,26 +52,34 @@ export function BusinessIdentityBadge({
   }
 
   return (
-    <div
-      className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 ${className}`.trim()}
-    >
+    <div className={`flex min-w-0 items-center gap-2.5 ${className}`.trim()}>
       <span
         aria-hidden="true"
-        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-badge)] border border-section-sage-border bg-section-sage font-serif text-xs font-semibold text-brand-forest"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-section-sage-border bg-section-sage font-serif text-xs font-semibold text-brand-forest"
       >
         {profile.organizationName.slice(0, 1).toUpperCase()}
       </span>
-      <span className="truncate text-xs font-semibold text-text-primary sm:text-[12.5px]">
-        {profile.organizationName}
-      </span>
-      <span className="hidden rounded-[var(--radius-badge)] border border-border-default bg-surface-elevated px-1.5 py-0.5 font-mono text-[10.5px] text-text-metadata sm:inline-block">
-        GSTIN {profile.gstin}
-      </span>
-      {profile.isDemoFixture && (
-        <span className="rounded-[var(--radius-badge)] border border-border-default bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-text-metadata">
-          Demo Data
-        </span>
-      )}
+      <div className="min-w-0 leading-tight">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[13px] font-semibold text-text-primary">
+            {profile.organizationName}
+          </span>
+          {profile.isDemoFixture && (
+            <span className="hidden shrink-0 rounded-[var(--radius-badge)] border border-border-default bg-surface-2 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-text-metadata sm:inline-block">
+              Demo Data
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[10.5px] text-text-metadata">
+          <span className="truncate">GSTIN {profile.gstin}</span>
+          {profile.legalTypeLabel && (
+            <span className="hidden shrink-0 items-center gap-1.5 xl:inline-flex">
+              <span aria-hidden="true">·</span>
+              <span className="max-w-[140px] truncate">{profile.legalTypeLabel}</span>
+            </span>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

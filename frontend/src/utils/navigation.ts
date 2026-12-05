@@ -44,13 +44,13 @@ export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
     id: "reviews",
     label: "Review Queue",
     path: "/reviews",
-    matchPrefixes: ["/reviews", "/approvals"],
+    matchPrefixes: ["/reviews"],
   },
   {
     id: "reports",
     label: "Reports",
-    path: "/reports",
-    matchPrefixes: ["/reports"],
+    path: "/bookkeeping/reports",
+    matchPrefixes: ["/bookkeeping/reports"],
   },
 ];
 
@@ -69,14 +69,14 @@ export const ACCOUNT_MENU_ITEMS: readonly AccountMenuItem[] = [
   },
   {
     id: "activity",
-    label: "Activity & Audit",
-    description: "Monthly close log & simulated actions",
-    path: "/activity",
+    label: "Tasks & Workflows",
+    description: "Monthly close & GST return execution log",
+    path: "/tasks",
   },
   {
     id: "login",
     label: "Sign in screen",
-    description: "Auth not connected yet · Preview shell",
+    description: "Authentication & session entry",
     path: "/login",
   },
 ];
@@ -85,15 +85,16 @@ export const COMMAND_PALETTE_ITEMS: readonly CommandDestinationItem[] = [
   {
     id: "cmd-overview",
     label: "Overview",
-    description: "Financial summary, Monthly Close progress, and items needing review",
+    description:
+      "Bookkeeping & GST Tax Filing progress, periods, and items needing review",
     path: "/app",
     group: "Operations",
-    keywords: ["dashboard", "overview", "home", "profit", "revenue", "monthly close"],
+    keywords: ["dashboard", "overview", "home", "monthly close", "tax", "gst"],
   },
   {
     id: "cmd-upload",
     label: "+ Upload Bills",
-    description: "Add purchase bills, sales invoices, or bank statements (Stage 2)",
+    description: "Upload purchase bills, sales invoices, or bank statements",
     path: "/documents",
     group: "Operations",
     keywords: ["upload", "bills", "invoices", "bank statement", "documents", "pdf"],
@@ -102,34 +103,57 @@ export const COMMAND_PALETTE_ITEMS: readonly CommandDestinationItem[] = [
   {
     id: "cmd-bookkeeping",
     label: "Bookkeeping",
-    description: "Validated invoices, double-entry ledger, and bank matching (Stage 2)",
+    description: "Validated invoices, double-entry ledger, and bank matching",
     path: "/bookkeeping",
     group: "Operations",
-    keywords: ["bookkeeping", "ledger", "transactions", "reconciliation", "gst"],
+    keywords: [
+      "bookkeeping",
+      "ledger",
+      "transactions",
+      "reconciliation",
+      "monthly close",
+    ],
+  },
+  {
+    id: "cmd-tax",
+    label: "GST Tax Filing",
+    description:
+      "GSTR-1 & GSTR-3B return drafts, GSTR-2B matching, and approval-gated filing",
+    path: "/tax",
+    group: "Operations",
+    keywords: ["tax", "gst", "gstr-1", "gstr-3b", "gstr-2b", "itc", "filing"],
+  },
+  {
+    id: "cmd-reports",
+    label: "Financial Statements",
+    description: "Profit & Loss, Balance Sheet, Trial Balance, and GST Summary",
+    path: "/bookkeeping/reports",
+    group: "Operations",
+    keywords: ["reports", "profit and loss", "p&l", "balance sheet", "trial balance"],
   },
   {
     id: "cmd-reviews",
     label: "Review Queue",
-    description: "Confirm flagged bills, unmatched debits, and categorization calls",
+    description: "Confirm flagged bills, ledger postings, and GST return approvals",
     path: "/reviews",
     group: "Operations",
     keywords: ["review", "approvals", "pending", "flagged", "decisions"],
   },
   {
-    id: "cmd-reports",
-    label: "Reports",
-    description: "Monthly Profit & Loss statement and close summaries (Stage 2)",
-    path: "/reports",
+    id: "cmd-requests",
+    label: "Info Requests",
+    description: "Respond to missing-document or clarification prompts",
+    path: "/requests",
     group: "Operations",
-    keywords: ["reports", "profit and loss", "p&l", "financial", "statement"],
+    keywords: ["requests", "clarification", "missing", "documents"],
   },
   {
-    id: "cmd-activity",
-    label: "Activity & Audit",
-    description: "Chronological Monthly Close history and audit log",
-    path: "/activity",
+    id: "cmd-tasks",
+    label: "Tasks & Timelines",
+    description: "Launch and monitor Monthly Close and GST Return Prep workflows",
+    path: "/tasks",
     group: "Account & Audit",
-    keywords: ["activity", "audit", "history", "tasks", "timeline", "simulated"],
+    keywords: ["tasks", "workflows", "timeline", "history", "monthly close", "gst"],
   },
   {
     id: "cmd-profile",
@@ -142,18 +166,10 @@ export const COMMAND_PALETTE_ITEMS: readonly CommandDestinationItem[] = [
   {
     id: "cmd-settings",
     label: "Settings",
-    description: "Business details, review thresholds, and accessibility",
+    description: "Business details, review policies, and interface preferences",
     path: "/settings",
     group: "Account & Audit",
     keywords: ["settings", "preferences", "gstin", "motion", "thresholds"],
-  },
-  {
-    id: "cmd-login",
-    label: "Sign in",
-    description: "Open RELAY authentication screen",
-    path: "/login",
-    group: "Account & Audit",
-    keywords: ["login", "sign in", "auth"],
   },
 ];
 
@@ -183,25 +199,26 @@ export function isMobilePrimaryNavCurrent(
 }
 
 export function getBreadcrumbs(pathname: string): string[] {
-  if (pathname === "/app") return ["Overview"];
+  if (pathname === "/app" || pathname === "/dashboard") return ["Overview"];
   if (pathname === "/documents") return ["Documents", "Bills & Statements"];
+  if (pathname.startsWith("/documents/")) return ["Documents", "Extraction Detail"];
   if (pathname === "/bookkeeping") return ["Bookkeeping", "Ledger & Matching"];
-  if (pathname.startsWith("/bookkeeping/")) return ["Bookkeeping", "Detail"];
-  if (pathname === "/reviews" || pathname === "/approvals") {
+  if (pathname.startsWith("/bookkeeping/")) return ["Bookkeeping", "Workspace"];
+  if (pathname === "/tax") return ["GST Tax Filing", "GSTR-1 & GSTR-3B"];
+  if (pathname === "/reviews") {
     return ["Review Queue"];
   }
-  if (pathname === "/reports") return ["Reports", "Monthly P&L"];
-  if (pathname.startsWith("/reports/")) {
-    const id = pathname.slice("/reports/".length);
-    return ["Reports", id || "Statement"];
+  if (pathname.startsWith("/reviews/")) return ["Review Queue", "Decision"];
+  if (pathname === "/requests") return ["Info Requests"];
+  if (pathname.startsWith("/requests/")) return ["Info Requests", "Response"];
+  if (pathname === "/tasks") {
+    return ["Tasks & Workflows"];
   }
-  if (pathname === "/activity" || pathname === "/tasks") {
-    return ["Activity & Audit"];
+  if (pathname.startsWith("/tasks/")) {
+    const id = pathname.split("/")[2] ?? "Workflow Run";
+    return ["Tasks & Workflows", id];
   }
-  if (pathname.startsWith("/activity/") || pathname.startsWith("/tasks/")) {
-    const id = pathname.split("/")[2] ?? "Close Run";
-    return ["Activity & Audit", id];
-  }
+  if (pathname === "/admin") return ["Admin", "Operations"];
   if (pathname === "/profile") return ["Account", "Profile"];
   if (pathname === "/settings") return ["Account", "Settings"];
   return ["RELAY", "Workspace"];

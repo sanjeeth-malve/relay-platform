@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.errors import ConflictError, NotFoundError
+from backend.core.errors import BadRequestError, ConflictError, NotFoundError
 from backend.core.events import sanitize_event_data, sanitize_text
 from backend.db.documents import documents_table, verify_active_client_and_uploader
 from backend.db.runtime.tables import (
@@ -27,7 +27,14 @@ from backend.db.runtime.tables import (
     workflow_checkpoints_table,
 )
 from backend.db.runtime.tools import record_runtime_audit_event
-from backend.schemas.shared.enums import EventType, Role, TaskStatus, TaskType
+from backend.schemas.shared.enums import (
+    EventType,
+    Role,
+    TaskStatus,
+    TaskType,
+    format_unsupported_task_type_message,
+    is_supported_task_type,
+)
 from backend.schemas.shared.tasks import TaskCreate, TaskEvent, TaskOut
 
 
@@ -273,6 +280,10 @@ async def create_or_get_task(
     secrets: list[str] | None = None,
 ) -> tuple[TaskOut, bool]:
     """Create a queued task idempotently with strict org/document validation."""
+    raw_type = str(getattr(payload.type, "value", payload.type))
+    if not is_supported_task_type(raw_type):
+        raise BadRequestError(format_unsupported_task_type_message(raw_type))
+
     await verify_active_client_and_uploader(
         session,
         organization_id=organization_id,
