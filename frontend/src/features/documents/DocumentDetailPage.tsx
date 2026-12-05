@@ -17,6 +17,7 @@ import {
   correctDocumentExtraction,
   createExpenseFromExtraction,
   createInvoiceFromExtraction,
+  describeError,
   extractBookkeepingDocument,
   getDocument,
   isMockModeEnabled,
@@ -222,12 +223,11 @@ export function DocumentDetailPage() {
     },
     onError: (err) => {
       void queryClient.invalidateQueries({ queryKey: ["bookkeeping", "invoices"] });
+      void invoicesQuery.refetch();
+      const desc = describeError(err);
       setActionBanner({
         tone: "danger",
-        message:
-          err instanceof ApiError
-            ? `${err.code}: ${err.message}`
-            : "Failed to convert extraction into accounting invoice.",
+        message: `${desc.code ? `${desc.code}: ` : ""}${desc.message}`,
       });
     },
   });
@@ -251,12 +251,11 @@ export function DocumentDetailPage() {
     },
     onError: (err) => {
       void queryClient.invalidateQueries({ queryKey: ["bookkeeping", "expenses"] });
+      void expensesQuery.refetch();
+      const desc = describeError(err);
       setActionBanner({
         tone: "danger",
-        message:
-          err instanceof ApiError
-            ? `${err.code}: ${err.message}`
-            : "Failed to convert extraction into expense draft.",
+        message: `${desc.code ? `${desc.code}: ` : ""}${desc.message}`,
       });
     },
   });
@@ -652,6 +651,15 @@ export function DocumentDetailPage() {
               {isInvoiceDocType ? (
                 existingInvoice ? (
                   <div className="space-y-3 text-xs">
+                    {createdInvoice && createdInvoice.id === existingInvoice.id && (
+                      <div
+                        role="status"
+                        className="rounded border border-success/40 bg-success/10 px-2.5 py-2 text-success"
+                      >
+                        Draft invoice {existingInvoice.invoice_number} created (status:{" "}
+                        <strong>{existingInvoice.workflow_status}</strong>).
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge
                         tone={
@@ -703,6 +711,31 @@ export function DocumentDetailPage() {
                         ? "This extraction has validation errors (such as GSTIN checksum failures). Creating a draft will stage a needs_review accounting invoice for staff correction and approval."
                         : "Convert this validated extraction into a draft accounting invoice. Posting to the General Ledger remains a separate staff action."}
                     </p>
+                    {convertInvoiceMutation.isPending && (
+                      <div
+                        role="status"
+                        className="flex items-center gap-2 rounded border border-border-default bg-surface-1 px-2.5 py-2 text-text-secondary"
+                      >
+                        <Spinner size="sm" label="Creating draft invoice..." />
+                        <span>Creating draft invoice...</span>
+                      </div>
+                    )}
+                    {Boolean(convertInvoiceMutation.error) && (
+                      <div role="alert" className="space-y-1.5">
+                        <ErrorBanner
+                          title="Draft invoice conversion failed"
+                          {...describeError(convertInvoiceMutation.error)}
+                        />
+                        {convertInvoiceMutation.error instanceof ApiError &&
+                          convertInvoiceMutation.error.code === "NETWORK_ERROR" && (
+                            <p className="font-mono text-[11px] text-text-secondary">
+                              A network or timeout error does not mean the backend failed.
+                              Existing drafts are refreshed automatically; retrying is
+                              idempotent.
+                            </p>
+                          )}
+                      </div>
+                    )}
                     <Button
                       variant="primary"
                       size="sm"
@@ -716,7 +749,7 @@ export function DocumentDetailPage() {
                       onClick={() => convertInvoiceMutation.mutate(latestExtraction.id)}
                     >
                       {convertInvoiceMutation.isPending
-                        ? "Creating Draft Invoice..."
+                        ? "Creating draft invoice..."
                         : "Create Draft Invoice"}
                     </Button>
                   </div>
@@ -724,6 +757,15 @@ export function DocumentDetailPage() {
               ) : isReceiptDocType ? (
                 existingExpense ? (
                   <div className="space-y-3 text-xs">
+                    {createdExpense && createdExpense.id === existingExpense.id && (
+                      <div
+                        role="status"
+                        className="rounded border border-success/40 bg-success/10 px-2.5 py-2 text-success"
+                      >
+                        Draft expense created (status:{" "}
+                        <strong>{existingExpense.workflow_status}</strong>).
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge
                         tone={
@@ -760,6 +802,23 @@ export function DocumentDetailPage() {
                     <p className="text-text-secondary">
                       Promote this expense receipt extraction into a staged expense draft.
                     </p>
+                    {convertExpenseMutation.isPending && (
+                      <div
+                        role="status"
+                        className="flex items-center gap-2 rounded border border-border-default bg-surface-1 px-2.5 py-2 text-text-secondary"
+                      >
+                        <Spinner size="sm" label="Creating draft expense..." />
+                        <span>Creating draft expense...</span>
+                      </div>
+                    )}
+                    {Boolean(convertExpenseMutation.error) && (
+                      <div role="alert">
+                        <ErrorBanner
+                          title="Draft expense conversion failed"
+                          {...describeError(convertExpenseMutation.error)}
+                        />
+                      </div>
+                    )}
                     <Button
                       variant="primary"
                       size="sm"
@@ -773,7 +832,7 @@ export function DocumentDetailPage() {
                       onClick={() => convertExpenseMutation.mutate(latestExtraction.id)}
                     >
                       {convertExpenseMutation.isPending
-                        ? "Creating Draft Expense..."
+                        ? "Creating draft expense..."
                         : "Create Draft Expense"}
                     </Button>
                   </div>

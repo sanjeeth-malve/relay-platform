@@ -358,7 +358,10 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     conflictMode = true;
     fireEvent.click(screen.getByRole("button", { name: /Create Draft Invoice/i }));
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/Duplicate invoice exists/i);
+      const alerts = screen.getAllByRole("alert");
+      expect(
+        alerts.some((el) => /Duplicate invoice exists/i.test(el.textContent ?? "")),
+      ).toBe(true);
     });
     first.unmount();
 
@@ -923,9 +926,12 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     const invBtn = await screen.findByRole("button", { name: /Create Draft Invoice/i });
     fireEvent.click(invBtn);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        /NETWORK_ERROR: Request timed out/i,
-      );
+      const alerts = screen.getAllByRole("alert");
+      expect(
+        alerts.some((el) =>
+          /NETWORK_ERROR: Request timed out/i.test(el.textContent ?? ""),
+        ),
+      ).toBe(true);
     });
     expect(invoiceConvertAttempts).toBe(1);
 
@@ -942,6 +948,126 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     expect(invoiceConvertAttempts).toBe(2);
     expect(
       screen.queryByText(/NETWORK_ERROR: Request timed out/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows inline loading state, blocks repeated clicks, surfaces errors in card, and detects existing drafts on reload", async () => {
+    setDevMockRole("client");
+    let resolvePending!: (value: Response) => void;
+    let convertCalls = 0;
+    const invoicesStore: Array<Record<string, unknown>> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/v1/auth/me")) return authMeResponse(init);
+      if (url.includes("/api/v1/documents/doc-ux") && method === "GET") {
+        return jsonResponse({
+          id: "doc-ux",
+          organization_id: "org-1",
+          original_filename: "ux-test.pdf",
+          kind: "invoice",
+          content_type: "application/pdf",
+          size_bytes: 2416,
+          status: "processed",
+          created_at: "2026-12-05T14:00:00Z",
+        });
+      }
+      if (url.includes("/api/v1/bookkeeping/documents/doc-ux/extractions")) {
+        return jsonResponse([
+          sampleExtraction({
+            id: "ext-ux",
+            document_id: "doc-ux",
+            status: "needs_review",
+            validation_status: "invalid",
+          }),
+        ]);
+      }
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/from-extraction") &&
+        method === "POST"
+      ) {
+        convertCalls += 1;
+        return await new Promise<Response>((resolve) => {
+          resolvePending = resolve;
+        });
+      }
+      if (url.includes("/api/v1/bookkeeping/invoices") && method === "GET") {
+        return jsonResponse({
+          items: invoicesStore,
+          total: invoicesStore.length,
+          limit: 100,
+          offset: 0,
+        });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    const firstMount = render(
+      <AppProviders>
+        <MemoryRouter initialEntries={["/documents/doc-ux"]}>
+          <Routes>
+            <Route path="/documents/:documentId" element={<DocumentDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AppProviders>,
+    );
+
+    const btn = await screen.findByRole("button", { name: /Create Draft Invoice/i });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(/Creating draft invoice\.\.\./i).length,
+      ).toBeGreaterThanOrEqual(1);
+    });
+    expect(convertCalls).toBe(1);
+
+    const staged = sampleInvoice({
+      id: "inv-ux-1",
+      extraction_id: "ext-ux",
+      invoice_number: "DOS/2026-27/0142",
+      period: "2026-12",
+      workflow_status: "needs_review",
+      validation_status: "invalid",
+    });
+    invoicesStore.push(staged);
+    resolvePending(jsonResponse(staged, 201));
+
+    await waitFor(() => {
+      expect(screen.getByText("inv-ux-1")).toBeInTheDocument();
+      expect(
+        screen.getByText(/Draft invoice DOS\/2026-27\/0142 created/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: /Open Draft Invoice in Books & Reports/i }),
+      ).toHaveAttribute(
+        "href",
+        "/bookkeeping/invoices?invoiceId=inv-ux-1&period=2026-12",
+      );
+    });
+    firstMount.unmount();
+
+    // Simulate page reload: existing draft is detected and displayed without Create button.
+    render(
+      <AppProviders>
+        <MemoryRouter initialEntries={["/documents/doc-ux"]}>
+          <Routes>
+            <Route path="/documents/:documentId" element={<DocumentDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AppProviders>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("inv-ux-1")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: /Open Draft Invoice in Books & Reports/i }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("button", { name: /Create Draft Invoice/i }),
     ).not.toBeInTheDocument();
   });
 });
