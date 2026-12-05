@@ -15,16 +15,77 @@ import { useAuthRole } from "../../app/roleContext";
 import {
   ApiError,
   correctDocumentExtraction,
+  createExpenseFromExtraction,
+  createInvoiceFromExtraction,
   extractBookkeepingDocument,
   getDocument,
+  isMockModeEnabled,
+  listAccountingInvoices,
   listDocumentExtractions,
+  listExpenses,
 } from "../../lib/api";
 import type {
+  AccountingInvoiceOut,
   BookkeepingDocType,
   DocumentExtractionOut,
+  ExpenseOut,
   ExtractionCorrectionRequest,
 } from "../../types/api";
 import { formatInr } from "../../utils/inr";
+
+const INVOICE_ELIGIBLE_DOC_TYPES = new Set<BookkeepingDocType>([
+  "purchase_invoice",
+  "sales_invoice",
+]);
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function readExtractedParty(
+  payload: Record<string, unknown>,
+  role: "supplier" | "buyer",
+): { name: string | null; gstin: string | null; stateCode: string | null } {
+  const nested = asRecord(payload[role]);
+  if (role === "supplier") {
+    return {
+      name:
+        asString(nested?.name) ??
+        asString(payload.vendor_name) ??
+        asString(payload.party_name),
+      gstin:
+        asString(nested?.gstin) ??
+        asString(payload.supplier_gstin) ??
+        asString(payload.party_gstin),
+      stateCode: asString(nested?.state_code) ?? asString(payload.party_state_code),
+    };
+  }
+  return {
+    name: asString(nested?.name) ?? asString(payload.customer_name),
+    gstin: asString(nested?.gstin) ?? asString(payload.buyer_gstin),
+    stateCode: asString(nested?.state_code),
+  };
+}
+
+function readAmountField(
+  payload: Record<string, unknown>,
+  primaryKey: string,
+  fallbackKey?: string,
+): unknown {
+  if (payload[primaryKey] !== undefined && payload[primaryKey] !== null) {
+    return payload[primaryKey];
+  }
+  if (fallbackKey && payload[fallbackKey] !== undefined && payload[fallbackKey] !== null) {
+    return payload[fallbackKey];
+  }
+  return undefined;
+}
 
 function asText(value: unknown): string {
   if (typeof value === "string") return value;
@@ -85,9 +146,12 @@ export function DocumentDetailPage() {
       ),
   });
 
+  const isMockMode = isMockModeEnabled();
+
   const extractMutation = useMutation({
     mutationFn: () =>
       extractBookkeepingDocument(documentId, {}, { organizationId: orgId }),
+    onMutate: () => setActionBanner(null),
     onSuccess: (res) => {
       setActionBanner({
         tone: "success",
@@ -112,6 +176,86 @@ export function DocumentDetailPage() {
   });
 
   const latestExtraction: DocumentExtractionOut | undefined = extractionsQuery.data?.[0];
+
+  const isInvoiceDocType =
+    latestExtraction !== undefined &&
+    INVOICE_ELIGIBLE_DOC_TYPES.has(latestExtraction.doc_type);
+  const isReceiptDocType = latestExtraction?.doc_type === "expense_receipt";
+
+  const invoicesQuery = useQuery({
+    queryKey: ["bookkeeping", "invoices", "by-extraction", orgId],
+    enabled: Boolean(latestExtraction && isInvoiceDocType && !isMockMode),
+    queryFn: () => listAccountingInvoices({ limit: 100 }, { organizationId: orgId }),
+  });
+
+  const expensesQuery = useQuery({
+    queryKey: ["bookkeeping", "expenses", "by-extraction", orgId],
+    enabled: Boolean(latestExtraction && isReceiptDocType && !isMockMode),
+    queryFn: () => listExpenses({ limit: 100 }, { organizationId: orgId }),
+  });
+
+  const [createdInvoice, setCreatedInvoice] = useState<AccountingInvoiceOut | null>(null);
+  const [createdExpense, setCreatedExpense] = useState<ExpenseOut | null>(null);
+
+  const convertInvoiceMutation = useMutation({
+    mutationFn: (extractionId: string) =>
+      createInvoiceFromExtraction(
+        {
+          extraction_id: extractionId,
+          document_kind: "invoice",
+          allow_duplicate_for_review: true,
+        },
+        { organizationId: orgId },
+      ),
+    onMutate: () => setActionBanner(null),
+    onSuccess: (inv) => {
+      setCreatedInvoice(inv);
+      setActionBanner({
+        tone: "success",
+        message: `Accounting invoice ${inv.invoice_number} (${inv.id}) is staged with status "${inv.workflow_status}".`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["bookkeeping", "invoices"] });
+    },
+    onError: (err) => {
+      void queryClient.invalidateQueries({ queryKey: ["bookkeeping", "invoices"] });
+      setActionBanner({
+        tone: "danger",
+        message:
+          err instanceof ApiError
+            ? `${err.code}: ${err.message}`
+            : "Failed to convert extraction into accounting invoice.",
+      });
+    },
+  });
+
+  const convertExpenseMutation = useMutation({
+    mutationFn: (extractionId: string) =>
+      createExpenseFromExtraction(
+        {
+          extraction_id: extractionId,
+        },
+        { organizationId: orgId },
+      ),
+    onMutate: () => setActionBanner(null),
+    onSuccess: (exp) => {
+      setCreatedExpense(exp);
+      setActionBanner({
+        tone: "success",
+        message: `Expense draft for ${exp.vendor_name} (${exp.id}) is staged with status "${exp.workflow_status}".`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["bookkeeping", "expenses"] });
+    },
+    onError: (err) => {
+      void queryClient.invalidateQueries({ queryKey: ["bookkeeping", "expenses"] });
+      setActionBanner({
+        tone: "danger",
+        message:
+          err instanceof ApiError
+            ? `${err.code}: ${err.message}`
+            : "Failed to convert extraction into expense draft.",
+      });
+    },
+  });
 
   // Correction state scoped cleanly to active extraction
   const [showCorrectForm, setShowCorrectForm] = useState(false);
@@ -141,45 +285,27 @@ export function DocumentDetailPage() {
     }
     lastPopulatedIdRef.current = latestExtraction.id;
     const p = latestExtraction.extracted_payload ?? {};
+    const supplier = readExtractedParty(p, "supplier");
+    const buyer = readExtractedParty(p, "buyer");
+    const rawTaxable = readAmountField(p, "taxable_total", "taxable_amount");
+    const rawCgst = readAmountField(p, "cgst_total", "cgst_amount");
+    const rawSgst = readAmountField(p, "sgst_total", "sgst_amount");
+    const rawIgst = readAmountField(p, "igst_total", "igst_amount");
+    const rawTotal = readAmountField(p, "grand_total", "total_amount");
+
     setDocTypeOverride(latestExtraction.doc_type);
     setInvoiceNumber(typeof p.invoice_number === "string" ? p.invoice_number : "");
     setInvoiceDate(typeof p.invoice_date === "string" ? p.invoice_date : "");
     setDueDate(typeof p.due_date === "string" ? p.due_date : "");
-    setVendorName(
-      typeof p.vendor_name === "string"
-        ? p.vendor_name
-        : typeof p.party_name === "string"
-          ? p.party_name
-          : "",
-    );
-    setCustomerName(typeof p.customer_name === "string" ? p.customer_name : "");
-    setSupplierGstin(
-      typeof p.supplier_gstin === "string"
-        ? p.supplier_gstin
-        : typeof p.party_gstin === "string"
-          ? p.party_gstin
-          : "",
-    );
-    setBuyerGstin(typeof p.buyer_gstin === "string" ? p.buyer_gstin : "");
-    setTaxableAmount(
-      p.taxable_amount !== undefined && p.taxable_amount !== null
-        ? String(p.taxable_amount)
-        : "",
-    );
-    setCgstAmount(
-      p.cgst_amount !== undefined && p.cgst_amount !== null ? String(p.cgst_amount) : "",
-    );
-    setSgstAmount(
-      p.sgst_amount !== undefined && p.sgst_amount !== null ? String(p.sgst_amount) : "",
-    );
-    setIgstAmount(
-      p.igst_amount !== undefined && p.igst_amount !== null ? String(p.igst_amount) : "",
-    );
-    setTotalAmount(
-      p.total_amount !== undefined && p.total_amount !== null
-        ? String(p.total_amount)
-        : "",
-    );
+    setVendorName(supplier.name ?? "");
+    setCustomerName(buyer.name ?? "");
+    setSupplierGstin(supplier.gstin ?? "");
+    setBuyerGstin(buyer.gstin ?? "");
+    setTaxableAmount(rawTaxable !== undefined ? String(rawTaxable) : "");
+    setCgstAmount(rawCgst !== undefined ? String(rawCgst) : "");
+    setSgstAmount(rawSgst !== undefined ? String(rawSgst) : "");
+    setIgstAmount(rawIgst !== undefined ? String(rawIgst) : "");
+    setTotalAmount(rawTotal !== undefined ? String(rawTotal) : "");
     setCurrency(typeof p.currency === "string" && p.currency ? p.currency : "INR");
   }, [latestExtraction]);
 
@@ -209,6 +335,7 @@ export function DocumentDetailPage() {
         organizationId: orgId,
       });
     },
+    onMutate: () => setActionBanner(null),
     onSuccess: (updated) => {
       setConfirmCorrectOpen(false);
       setShowCorrectForm(false);
@@ -269,10 +396,50 @@ export function DocumentDetailPage() {
     doc.original_filename ?? doc.filename ?? `Document ${doc.id.slice(0, 8)}`;
   const extracted = latestExtraction?.extracted_payload ?? {};
   const rawExtracted = latestExtraction?.raw_extracted_payload ?? null;
-  const lineItems = Array.isArray(extracted.line_items)
-    ? (extracted.line_items as Array<Record<string, unknown>>)
-    : [];
+  const supplierInfo = readExtractedParty(extracted, "supplier");
+  const buyerInfo = readExtractedParty(extracted, "buyer");
+  const extractedDirection =
+    asString(extracted.direction) ??
+    (latestExtraction?.doc_type === "purchase_invoice"
+      ? "purchase"
+      : latestExtraction?.doc_type === "sales_invoice"
+        ? "sales"
+        : null);
+  const taxableVal = readAmountField(extracted, "taxable_total", "taxable_amount");
+  const cgstVal = readAmountField(extracted, "cgst_total", "cgst_amount");
+  const sgstVal = readAmountField(extracted, "sgst_total", "sgst_amount");
+  const igstVal = readAmountField(extracted, "igst_total", "igst_amount");
+  const cessVal = readAmountField(extracted, "cess_total", "cess_amount");
+  const grandTotalVal = readAmountField(extracted, "grand_total", "total_amount");
+  const lineItems = Array.isArray(extracted.lines)
+    ? (extracted.lines as Array<Record<string, unknown>>)
+    : Array.isArray(extracted.line_items)
+      ? (extracted.line_items as Array<Record<string, unknown>>)
+      : [];
   const docCurrency = typeof extracted.currency === "string" ? extracted.currency : "INR";
+  const allExtractions = extractionsQuery.data ?? [];
+  const sourceEvidence = latestExtraction?.source_evidence ?? [];
+
+  const invoiceList = Array.isArray(invoicesQuery.data?.items)
+    ? invoicesQuery.data.items
+    : [];
+  const expenseList = Array.isArray(expensesQuery.data?.items)
+    ? expensesQuery.data.items
+    : [];
+  const existingInvoice =
+    createdInvoice && createdInvoice.extraction_id === latestExtraction?.id
+      ? createdInvoice
+      : latestExtraction
+        ? invoiceList.find((inv) => inv.extraction_id === latestExtraction.id) ?? null
+        : null;
+  const existingExpense =
+    createdExpense && createdExpense.extraction_id === latestExtraction?.id
+      ? createdExpense
+      : latestExtraction
+        ? expenseList.find((exp) => exp.extraction_id === latestExtraction.id) ?? null
+        : null;
+  const extractionInFlight =
+    extractMutation.isPending || latestExtraction?.status === "processing";
 
   return (
     <div className="mx-auto flex w-full max-w-[1280px] min-w-0 flex-col gap-6 pb-10">
@@ -297,10 +464,14 @@ export function DocumentDetailPage() {
           <Button
             variant="primary"
             size="sm"
-            disabled={extractMutation.isPending}
+            disabled={extractionInFlight}
             onClick={() => extractMutation.mutate()}
           >
-            {extractMutation.isPending ? "Extracting..." : "Run / Refresh Extraction"}
+            {extractMutation.isPending
+              ? "Extracting..."
+              : latestExtraction
+                ? "Refresh Extraction"
+                : "Run Extraction"}
           </Button>
         </div>
       </div>
@@ -467,6 +638,144 @@ export function DocumentDetailPage() {
               </div>
             </Card>
           )}
+
+          {latestExtraction && (
+            <Card
+              title="Accounting Conversion"
+              subtitle="Promote extracted bookkeeping data into a staged draft without auto-posting to the ledger."
+              surface="elevated"
+            >
+              {isInvoiceDocType ? (
+                existingInvoice ? (
+                  <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        tone={
+                          existingInvoice.workflow_status === "posted" ||
+                          existingInvoice.workflow_status === "paid"
+                            ? "success"
+                            : existingInvoice.workflow_status === "needs_review"
+                              ? "warning"
+                              : "info"
+                        }
+                        label={`Invoice: ${existingInvoice.workflow_status}`}
+                      />
+                      <Badge
+                        tone={
+                          existingInvoice.validation_status === "valid"
+                            ? "success"
+                            : existingInvoice.validation_status === "invalid"
+                              ? "danger"
+                              : "warning"
+                        }
+                        label={`validation: ${existingInvoice.validation_status}`}
+                      />
+                    </div>
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px]">
+                      <dt className="text-text-metadata">Invoice ID</dt>
+                      <dd className="break-all text-text-primary">{existingInvoice.id}</dd>
+                      <dt className="text-text-metadata">Invoice No.</dt>
+                      <dd className="text-text-primary">{existingInvoice.invoice_number}</dd>
+                      <dt className="text-text-metadata">Grand Total</dt>
+                      <dd className="text-text-primary">
+                        {formatInr(existingInvoice.grand_total)}
+                      </dd>
+                    </dl>
+                    <Link
+                      to={`/bookkeeping/invoices?invoiceId=${encodeURIComponent(existingInvoice.id)}&period=${encodeURIComponent(existingInvoice.period)}`}
+                      className="inline-flex h-8 items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-2 px-3 text-xs font-medium text-text-primary hover:bg-surface-hover"
+                    >
+                      Open Draft Invoice in Books & Reports →
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-xs">
+                    <p className="text-text-secondary">
+                      {latestExtraction.validation_status === "invalid"
+                        ? "This extraction has validation errors (such as GSTIN checksum failures). Creating a draft will stage a needs_review accounting invoice for staff correction and approval."
+                        : "Convert this validated extraction into a draft accounting invoice. Posting to the General Ledger remains a separate staff action."}
+                    </p>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={
+                        isMockMode ||
+                        extractionInFlight ||
+                        latestExtraction.status === "failed" ||
+                        convertInvoiceMutation.isPending ||
+                        invoicesQuery.isLoading
+                      }
+                      onClick={() => convertInvoiceMutation.mutate(latestExtraction.id)}
+                    >
+                      {convertInvoiceMutation.isPending
+                        ? "Creating Draft Invoice..."
+                        : "Create Draft Invoice"}
+                    </Button>
+                  </div>
+                )
+              ) : isReceiptDocType ? (
+                existingExpense ? (
+                  <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        tone={
+                          existingExpense.workflow_status === "posted"
+                            ? "success"
+                            : existingExpense.workflow_status === "needs_review"
+                              ? "warning"
+                              : "info"
+                        }
+                        label={`Expense: ${existingExpense.workflow_status}`}
+                      />
+                    </div>
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px]">
+                      <dt className="text-text-metadata">Expense ID</dt>
+                      <dd className="break-all text-text-primary">{existingExpense.id}</dd>
+                      <dt className="text-text-metadata">Vendor</dt>
+                      <dd className="text-text-primary">{existingExpense.vendor_name}</dd>
+                      <dt className="text-text-metadata">Total</dt>
+                      <dd className="text-text-primary">
+                        {formatInr(existingExpense.total_amount)}
+                      </dd>
+                    </dl>
+                    <Link
+                      to="/bookkeeping/invoices"
+                      className="inline-flex h-8 items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-2 px-3 text-xs font-medium text-text-primary hover:bg-surface-hover"
+                    >
+                      Open Expense in Books & Reports →
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-xs">
+                    <p className="text-text-secondary">
+                      Promote this expense receipt extraction into a staged expense draft.
+                    </p>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={
+                        isMockMode ||
+                        extractionInFlight ||
+                        latestExtraction.status === "failed" ||
+                        convertExpenseMutation.isPending ||
+                        expensesQuery.isLoading
+                      }
+                      onClick={() => convertExpenseMutation.mutate(latestExtraction.id)}
+                    >
+                      {convertExpenseMutation.isPending
+                        ? "Creating Draft Expense..."
+                        : "Create Draft Expense"}
+                    </Button>
+                  </div>
+                )
+              ) : (
+                <p className="text-xs text-text-muted">
+                  Document type <code className="font-mono">{latestExtraction.doc_type}</code>{" "}
+                  cannot be converted directly into an accounting invoice or expense draft.
+                </p>
+              )}
+            </Card>
+          )}
         </div>
 
         <div className="min-w-0 space-y-5 lg:col-span-7">
@@ -518,26 +827,27 @@ export function DocumentDetailPage() {
                     </div>
                     <dl className="mt-2 space-y-1.5">
                       <div className="flex justify-between gap-2">
-                        <dt className="text-text-metadata">Doc Type</dt>
-                        <dd className="font-mono">{latestExtraction.doc_type}</dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-text-metadata">Supplier / Vendor</dt>
-                        <dd>{asText(extracted.vendor_name ?? extracted.party_name)}</dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-text-metadata">Customer</dt>
-                        <dd>{asText(extracted.customer_name)}</dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-text-metadata">Supplier GSTIN</dt>
+                        <dt className="text-text-metadata">Doc Type / Direction</dt>
                         <dd className="font-mono">
-                          {asText(extracted.supplier_gstin ?? extracted.party_gstin)}
+                          {latestExtraction.doc_type}
+                          {extractedDirection ? ` (${extractedDirection})` : ""}
                         </dd>
                       </div>
                       <div className="flex justify-between gap-2">
+                        <dt className="text-text-metadata">Supplier / Vendor</dt>
+                        <dd>{asText(supplierInfo.name)}</dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-text-metadata">Customer / Buyer</dt>
+                        <dd>{asText(buyerInfo.name)}</dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-text-metadata">Supplier GSTIN</dt>
+                        <dd className="font-mono">{asText(supplierInfo.gstin)}</dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
                         <dt className="text-text-metadata">Buyer GSTIN</dt>
-                        <dd className="font-mono">{asText(extracted.buyer_gstin)}</dd>
+                        <dd className="font-mono">{asText(buyerInfo.gstin)}</dd>
                       </div>
                       <div className="flex justify-between gap-2">
                         <dt className="text-text-metadata">Invoice No.</dt>
@@ -558,33 +868,31 @@ export function DocumentDetailPage() {
                     </div>
                     <dl className="mt-2 space-y-1.5">
                       <div className="flex justify-between gap-2">
-                        <dt className="text-text-metadata">Taxable Amount</dt>
-                        <dd className="font-mono">
-                          {asMoney(extracted.taxable_amount, docCurrency)}
-                        </dd>
+                        <dt className="text-text-metadata">Taxable Total</dt>
+                        <dd className="font-mono">{asMoney(taxableVal, docCurrency)}</dd>
                       </div>
                       <div className="flex justify-between gap-2">
                         <dt className="text-text-metadata">CGST</dt>
-                        <dd className="font-mono">
-                          {asMoney(extracted.cgst_amount, docCurrency)}
-                        </dd>
+                        <dd className="font-mono">{asMoney(cgstVal, docCurrency)}</dd>
                       </div>
                       <div className="flex justify-between gap-2">
                         <dt className="text-text-metadata">SGST</dt>
-                        <dd className="font-mono">
-                          {asMoney(extracted.sgst_amount, docCurrency)}
-                        </dd>
+                        <dd className="font-mono">{asMoney(sgstVal, docCurrency)}</dd>
                       </div>
                       <div className="flex justify-between gap-2">
                         <dt className="text-text-metadata">IGST</dt>
-                        <dd className="font-mono">
-                          {asMoney(extracted.igst_amount, docCurrency)}
-                        </dd>
+                        <dd className="font-mono">{asMoney(igstVal, docCurrency)}</dd>
                       </div>
+                      {cessVal !== undefined && (
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-text-metadata">Cess</dt>
+                          <dd className="font-mono">{asMoney(cessVal, docCurrency)}</dd>
+                        </div>
+                      )}
                       <div className="flex justify-between gap-2 border-t border-border-default pt-1.5 font-medium">
-                        <dt className="text-text-primary">Total Amount</dt>
+                        <dt className="text-text-primary">Grand Total</dt>
                         <dd className="font-mono text-text-primary">
-                          {asMoney(extracted.total_amount, docCurrency)}
+                          {asMoney(grandTotalVal, docCurrency)}
                         </dd>
                       </div>
                     </dl>
@@ -597,14 +905,18 @@ export function DocumentDetailPage() {
                       Extracted Line Items ({lineItems.length})
                     </div>
                     <div className="overflow-x-auto rounded-[var(--radius-control)] border border-border-default">
-                      <table className="w-full min-w-[480px] border-collapse text-left text-xs">
+                      <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                         <thead>
                           <tr className="border-b border-border-default bg-surface-2/80 font-mono text-[10.5px] uppercase text-text-metadata">
                             <th className="px-3 py-2">Description</th>
                             <th className="px-3 py-2">HSN</th>
                             <th className="px-3 py-2 text-right">Qty</th>
+                            <th className="px-3 py-2 text-right">Rate</th>
                             <th className="px-3 py-2 text-right">Taxable</th>
-                            <th className="px-3 py-2 text-right">GST Rate</th>
+                            <th className="px-3 py-2 text-right">GST</th>
+                            <th className="px-3 py-2 text-right">CGST</th>
+                            <th className="px-3 py-2 text-right">SGST</th>
+                            <th className="px-3 py-2 text-right">IGST</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border-default">
@@ -618,10 +930,22 @@ export function DocumentDetailPage() {
                                 {asText(line.quantity)}
                               </td>
                               <td className="px-3 py-2 text-right font-mono">
+                                {asMoney(line.unit_price, docCurrency)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
                                 {asMoney(line.taxable_value, docCurrency)}
                               </td>
                               <td className="px-3 py-2 text-right font-mono">
                                 {asText(line.gst_rate)}%
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {asMoney(line.cgst, docCurrency)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {asMoney(line.sgst, docCurrency)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono">
+                                {asMoney(line.igst, docCurrency)}
                               </td>
                             </tr>
                           ))}
@@ -629,6 +953,52 @@ export function DocumentDetailPage() {
                       </table>
                     </div>
                   </div>
+                )}
+
+                {sourceEvidence.length > 0 && (
+                  <details className="rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-3 text-xs">
+                    <summary className="cursor-pointer font-mono text-[11px] font-medium text-text-secondary">
+                      Field Provenance ({sourceEvidence.length} traces)
+                    </summary>
+                    <ul className="mt-2 space-y-1.5">
+                      {sourceEvidence.map((trace, idx) => (
+                        <li
+                          key={`${trace.field_path}-${idx}`}
+                          className="rounded border border-border-default bg-surface-2 px-2.5 py-1.5 font-mono text-[11px]"
+                        >
+                          <span className="font-semibold text-text-primary">
+                            {trace.field_path}
+                          </span>{" "}
+                          <span className="text-text-metadata">
+                            (p.{trace.source_page ?? "?"}, {trace.source_method})
+                          </span>
+                          {trace.source_excerpt ? `: ${trace.source_excerpt}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+
+                {allExtractions.length > 1 && (
+                  <details className="rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-3 text-xs">
+                    <summary className="cursor-pointer font-mono text-[11px] font-medium text-text-secondary">
+                      Extraction History ({allExtractions.length} attempts)
+                    </summary>
+                    <ul className="mt-2 space-y-1">
+                      {allExtractions.map((ext) => (
+                        <li
+                          key={ext.id}
+                          className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]"
+                        >
+                          <span>
+                            {ext.id.slice(0, 8)} · attempt #{ext.attempt_count} · {ext.status} (
+                            {ext.validation_status})
+                          </span>
+                          <span className="text-text-metadata">{ext.created_at}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
 
                 {rawExtracted && latestExtraction.corrected_at && (

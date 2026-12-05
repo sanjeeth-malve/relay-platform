@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useAuthRole } from "../../app/roleContext";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Badge, PageHeader } from "../../components/ui";
@@ -28,6 +28,8 @@ const TABS: { id: BookkeepingTabId; label: string }[] = [
 
 export function BookkeepingWorkspacePage() {
   const { tab } = useParams();
+  const [searchParams] = useSearchParams();
+  const urlPeriod = searchParams.get("period") ?? "";
   const navigate = useNavigate();
   const { role, user } = useAuthRole();
   const { preferences } = useUserProfile();
@@ -50,16 +52,26 @@ export function BookkeepingWorkspacePage() {
     [periodsQuery.data],
   );
   const [selectedPeriodCode, setSelectedPeriodCode] = useState("");
+  const appliedUrlPeriodRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!selectedPeriodCode && periods.length > 0) {
+    if (periods.length === 0) return;
+    if (urlPeriod && urlPeriod !== appliedUrlPeriodRef.current) {
+      const matched = periods.find((p) => p.period_code === urlPeriod);
+      appliedUrlPeriodRef.current = urlPeriod;
+      if (matched) {
+        setSelectedPeriodCode(matched.period_code);
+        return;
+      }
+    }
+    if (!selectedPeriodCode) {
       const preferred = preferences.default_period
         ? periods.find((p) => p.period_code === preferences.default_period)
         : undefined;
       const open = preferred ?? periods.find((p) => p.status === "open") ?? periods[0];
       if (open) setSelectedPeriodCode(open.period_code);
     }
-  }, [periods, selectedPeriodCode, preferences.default_period]);
+  }, [periods, selectedPeriodCode, preferences.default_period, urlPeriod]);
 
   const activePeriod = periods.find((p) => p.period_code === selectedPeriodCode);
   const isPeriodClosed = activePeriod?.status === "closed";
