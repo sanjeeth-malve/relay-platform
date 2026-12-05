@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import copy
 import json
 import logging
@@ -15,7 +17,7 @@ from functools import lru_cache
 from typing import Any, Literal, Protocol, TypeVar
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from backend.core.config import Settings, get_settings
 from backend.core.errors import BadGatewayError, ServiceUnavailableError
@@ -216,6 +218,32 @@ class LLMToolDeclaration(BaseModel):
     parameters_json_schema: dict[str, Any] = Field(default_factory=dict)
 
 
+def _normalize_thought_signature_b64(raw: Any) -> str | None:
+    """Convert raw Gemini bytes or base64 ASCII signature to JSON-safe canonical base64."""
+    if raw is None:
+        return None
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        raw_bytes = bytes(raw)
+        return base64.b64encode(raw_bytes).decode("ascii") if raw_bytes else None
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return None
+        try:
+            decoded = base64.b64decode(stripped.encode("ascii"), validate=True)
+        except (ValueError, UnicodeEncodeError, binascii.Error) as exc:
+            raise ValueError("thought_signature must be a valid base64 ASCII string.") from exc
+        return base64.b64encode(decoded).decode("ascii")
+    raise ValueError(f"Unsupported thought_signature type: {type(raw).__name__}.")
+
+
+def _decode_thought_signature_b64(sig: str | None) -> bytes | None:
+    """Decode canonical base64 ASCII thought_signature back into raw SDK bytes."""
+    if sig is None:
+        return None
+    return base64.b64decode(sig.encode("ascii"), validate=True)
+
+
 class LLMToolCall(BaseModel):
     """Model-requested tool call to be intercepted by central Tool Executor."""
 
@@ -224,6 +252,12 @@ class LLMToolCall(BaseModel):
     id: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=128)
     arguments: dict[str, Any] = Field(default_factory=dict)
+    thought_signature: str | None = Field(default=None, max_length=65536)
+
+    @field_validator("thought_signature", mode="before")
+    @classmethod
+    def _validate_thought_signature(cls, value: Any) -> str | None:
+        return _normalize_thought_signature_b64(value)
 
 
 class LLMToolResponse(BaseModel):
@@ -1358,6 +1392,197 @@ def adapt_response_schema_for_gemini(
     return adapted, None
 
 
+def _correlate_gemini_tool_responses(
+    tool_responses: Sequence[LLMToolResponse],
+    pending_calls: Sequence[LLMToolCall],
+) -> list[tuple[str | None, str, dict[str, Any]]]:
+    """Correlate tool responses to originating FunctionCall IDs in call order."""
+    if not tool_responses:
+        return []
+    if not pending_calls:
+        return [(tr.call_id, tr.name, dict(tr.response)) for tr in tool_responses]
+
+    remaining: dict[int, LLMToolResponse] = dict(enumerate(tool_responses))
+    ordered: list[tuple[str | None, str, dict[str, Any]]] = []
+    matched_call_indices: set[int] = set()
+
+    # Pass 1: exact call_id match in originating FunctionCall order
+    for call_idx, tc in enumerate(pending_calls):
+        for resp_idx, tr in list(remaining.items()):
+            if tr.call_id and tr.call_id == tc.id:
+                ordered.append((tc.id, tr.name, dict(tr.response)))
+                remaining.pop(resp_idx)
+                matched_call_indices.add(call_idx)
+                break
+
+    # Pass 2: positional/name fallback when caller omitted call_id
+    for call_idx, tc in enumerate(pending_calls):
+        if call_idx in matched_call_indices:
+            continue
+        for resp_idx, tr in list(remaining.items()):
+            if not tr.call_id and tr.name == tc.name:
+                ordered.append((tc.id, tr.name, dict(tr.response)))
+                remaining.pop(resp_idx)
+                matched_call_indices.add(call_idx)
+                break
+
+    # Append any remaining unmatched responses deterministically
+    for resp_idx in sorted(remaining):
+        tr = remaining[resp_idx]
+        ordered.append((tr.call_id, tr.name, dict(tr.response)))
+
+    return ordered
+
+
+def _build_gemini_contents(genai_types: Any, messages: Sequence[LLMMessage]) -> list[Any]:
+    """Build Gemini Content history preserving part order, IDs, and thought signatures."""
+    contents: list[Any] = []
+    pending_tool_calls: list[LLMToolCall] = []
+
+    for msg in messages:
+        parts: list[Any] = []
+        if msg.text:
+            parts.append(genai_types.Part.from_text(text=msg.text))
+        for img in msg.images:
+            parts.append(genai_types.Part.from_bytes(data=img.data_bytes, mime_type=img.mime_type))
+        if msg.tool_calls:
+            for tc in msg.tool_calls:
+                fc = genai_types.FunctionCall(
+                    id=tc.id,
+                    name=tc.name,
+                    args=dict(tc.arguments),
+                )
+                part_kwargs: dict[str, Any] = {"function_call": fc}
+                try:
+                    sig_bytes = _decode_thought_signature_b64(tc.thought_signature)
+                except (ValueError, UnicodeEncodeError, binascii.Error) as exc:
+                    raise LLMInvocationError(
+                        f"Invalid stored thought_signature for tool call '{tc.name}'.",
+                        retryable=False,
+                        error_category="schema_validation",
+                    ) from exc
+                if sig_bytes is not None:
+                    part_kwargs["thought_signature"] = sig_bytes
+                parts.append(genai_types.Part(**part_kwargs))
+            pending_tool_calls = list(msg.tool_calls)
+        if msg.tool_responses:
+            for corr_id, tr_name, tr_payload in _correlate_gemini_tool_responses(
+                msg.tool_responses,
+                pending_tool_calls,
+            ):
+                fr_kwargs: dict[str, Any] = {"name": tr_name, "response": tr_payload}
+                if corr_id:
+                    fr_kwargs["id"] = corr_id
+                parts.append(
+                    genai_types.Part(function_response=genai_types.FunctionResponse(**fr_kwargs))
+                )
+            pending_tool_calls = []
+        if not parts:
+            continue
+        role = "user" if msg.role in ("user", "tool") else "model"
+        contents.append(genai_types.Content(role=role, parts=parts))
+
+    return contents
+
+
+def _extract_gemini_response_parts(
+    response: Any,
+    *,
+    existing_messages: Sequence[LLMMessage],
+) -> tuple[str | None, list[LLMToolCall]]:
+    """Extract ordered Gemini tool calls (with thought_signature) and non-thought text."""
+    used_ids: set[str] = {tc.id for msg in existing_messages for tc in msg.tool_calls if tc.id}
+    next_seq = len(used_ids) + 1
+
+    def _next_call_id(raw_id: Any) -> str:
+        nonlocal next_seq
+        if raw_id is not None:
+            candidate = str(raw_id).strip()
+            if candidate:
+                used_ids.add(candidate)
+                return candidate
+        while f"call_{next_seq}" in used_ids:
+            next_seq += 1
+        synthetic = f"call_{next_seq}"
+        used_ids.add(synthetic)
+        next_seq += 1
+        return synthetic
+
+    parsed_calls: list[LLMToolCall] = []
+    text_fragments: list[str] = []
+
+    candidates = getattr(response, "candidates", None)
+    cand_parts: list[Any] | None = None
+    if isinstance(candidates, Sequence) and not isinstance(candidates, (str, bytes)) and candidates:
+        content = getattr(candidates[0], "content", None)
+        raw_parts = getattr(content, "parts", None)
+        if isinstance(raw_parts, Sequence) and not isinstance(raw_parts, (str, bytes)):
+            cand_parts = list(raw_parts)
+
+    if cand_parts is not None:
+        for part in cand_parts:
+            fc = getattr(part, "function_call", None)
+            if fc is not None:
+                fc_name = str(getattr(fc, "name", "") or "").strip()
+                fc_args = dict(getattr(fc, "args", None) or {})
+                fc_id = _next_call_id(getattr(fc, "id", None))
+                try:
+                    sig_b64 = _normalize_thought_signature_b64(
+                        getattr(part, "thought_signature", None)
+                    )
+                except ValueError as exc:
+                    raise LLMInvocationError(
+                        "Gemini returned an invalid thought_signature on function_call part.",
+                        retryable=False,
+                        error_category="schema_validation",
+                    ) from exc
+                if fc_name:
+                    parsed_calls.append(
+                        LLMToolCall(
+                            id=fc_id,
+                            name=fc_name,
+                            arguments=fc_args,
+                            thought_signature=sig_b64,
+                        )
+                    )
+                continue
+
+            if bool(getattr(part, "thought", False)):
+                continue
+            part_text = getattr(part, "text", None)
+            if isinstance(part_text, str) and part_text:
+                text_fragments.append(part_text)
+
+        raw_text = "\n".join(text_fragments).strip() or None
+        return raw_text, parsed_calls
+
+    raw_calls = getattr(response, "function_calls", None) or []
+    for fc in raw_calls:
+        fc_name = str(getattr(fc, "name", "") or "").strip()
+        fc_args = dict(getattr(fc, "args", None) or {})
+        fc_id = _next_call_id(getattr(fc, "id", None))
+        try:
+            sig_b64 = _normalize_thought_signature_b64(getattr(fc, "thought_signature", None))
+        except ValueError as exc:
+            raise LLMInvocationError(
+                "Gemini returned an invalid thought_signature on function_call.",
+                retryable=False,
+                error_category="schema_validation",
+            ) from exc
+        if fc_name:
+            parsed_calls.append(
+                LLMToolCall(
+                    id=fc_id,
+                    name=fc_name,
+                    arguments=fc_args,
+                    thought_signature=sig_b64,
+                )
+            )
+
+    raw_text = (getattr(response, "text", None) or "").strip() or None
+    return raw_text, parsed_calls
+
+
 class GeminiAgentModelClient:
     """Official google-genai async wrapper with HttpOptions timeouts and bounded retries."""
 
@@ -1454,23 +1679,7 @@ class GeminiAgentModelClient:
         api_key, model_id, secrets_list = self._resolve_credentials()
         from google.genai import types as genai_types
 
-        contents: list[Any] = []
-        for msg in messages:
-            parts: list[Any] = []
-            if msg.text:
-                parts.append(genai_types.Part.from_text(text=msg.text))
-            for img in msg.images:
-                parts.append(
-                    genai_types.Part.from_bytes(data=img.data_bytes, mime_type=img.mime_type)
-                )
-            for tc in msg.tool_calls:
-                parts.append(genai_types.Part.from_function_call(name=tc.name, args=tc.arguments))
-            for tr in msg.tool_responses:
-                parts.append(
-                    genai_types.Part.from_function_response(name=tr.name, response=tr.response)
-                )
-            role = "user" if msg.role in ("user", "tool") else "model"
-            contents.append(genai_types.Content(role=role, parts=parts))
+        contents = _build_gemini_contents(genai_types, messages)
 
         sdk_tools: list[Any] | None = None
         if tools:
@@ -1487,10 +1696,11 @@ class GeminiAgentModelClient:
         }
         if sdk_tools is not None:
             config_kwargs["tools"] = sdk_tools
-        if response_schema is not None and not tools:
+        if response_schema is not None:
             adapted_schema, schema_decoder = adapt_response_schema_for_gemini(response_schema)
-            config_kwargs["response_mime_type"] = "application/json"
-            config_kwargs["response_schema"] = adapted_schema
+            if not tools:
+                config_kwargs["response_mime_type"] = "application/json"
+                config_kwargs["response_schema"] = adapted_schema
 
         config = genai_types.GenerateContentConfig(**config_kwargs)
 
@@ -1523,16 +1733,10 @@ class GeminiAgentModelClient:
                 extra_secrets=secrets_list,
             )
 
-        raw_calls = getattr(response, "function_calls", None) or []
-        parsed_calls: list[LLMToolCall] = []
-        for idx, fc in enumerate(raw_calls):
-            fc_name = str(getattr(fc, "name", "") or "").strip()
-            fc_args = dict(getattr(fc, "args", None) or {})
-            fc_id = str(getattr(fc, "id", None) or f"call_{idx + 1}")
-            if fc_name:
-                parsed_calls.append(LLMToolCall(id=fc_id, name=fc_name, arguments=fc_args))
-
-        raw_text = (getattr(response, "text", None) or "").strip() or None
+        raw_text, parsed_calls = _extract_gemini_response_parts(
+            response,
+            existing_messages=messages,
+        )
         structured_data: dict[str, Any] | None = None
         strict_structured_turn = response_schema is not None and not tools
 
@@ -1544,7 +1748,7 @@ class GeminiAgentModelClient:
             )
         if raw_text and not parsed_calls:
             candidate_json = (
-                _strip_unambiguous_json_fence(raw_text) if strict_structured_turn else raw_text
+                _strip_unambiguous_json_fence(raw_text) if response_schema is not None else raw_text
             )
             json_parsed = False
             loaded: Any = None
@@ -1569,6 +1773,10 @@ class GeminiAgentModelClient:
                 else:
                     if schema_decoder is not None:
                         loaded = schema_decoder(loaded)
+                    elif response_schema is not None and (
+                        "data_entries" in loaded or "evidence_notes" in loaded
+                    ):
+                        loaded = _decode_gemini_agent_decision(loaded)
                     if response_schema is not None:
                         try:
                             response_schema.model_validate(loaded)
