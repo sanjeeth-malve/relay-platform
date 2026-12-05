@@ -155,12 +155,24 @@ async def _handle_http_exception(_request: Request, exc: StarletteHTTPException)
     )
 
 
-async def _handle_unexpected_error(_request: Request, _exc: Exception) -> JSONResponse:
-    return _error_response(
+async def _handle_unexpected_error(request: Request, _exc: Exception) -> JSONResponse:
+    response = _error_response(
         status_code=500,
         code="INTERNAL_SERVER_ERROR",
         message="An unexpected internal error occurred.",
     )
+    origin = request.headers.get("origin")
+    allowed_origins = getattr(request.app.state, "cors_origins", ())
+    if origin and origin != "*" and origin in allowed_origins:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+        response.headers["Access-Control-Expose-Headers"] = "X-Request-ID, Content-Disposition"
+    request_id = getattr(request.state, "request_id", None)
+    if isinstance(request_id, str) and request_id:
+        response.headers.setdefault("X-Request-ID", request_id)
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 def register_error_handlers(app: FastAPI) -> None:

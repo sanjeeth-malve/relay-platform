@@ -67,22 +67,8 @@ def create_app(
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=cfg.CORS_ORIGINS,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=[
-            "Authorization",
-            "Content-Type",
-            "Accept",
-            "X-Organization-Id",
-            "X-Dev-Role",
-            "Last-Event-ID",
-            "X-Request-ID",
-        ],
-        expose_headers=["X-Request-ID", "Content-Disposition"],
-    )
+    cors_origins = [origin for origin in cfg.CORS_ORIGINS if origin != "*"]
+    app.state.cors_origins = tuple(cors_origins)
 
     @app.middleware("http")
     async def security_and_request_id_middleware(
@@ -123,6 +109,25 @@ def create_app(
         if request.url.path.startswith("/api/") and "Cache-Control" not in response.headers:
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    # Registered after http middleware so CORSMiddleware wraps routes and 413 responses.
+    # RELAY uses Bearer JWT headers (not cookies), so allow_credentials stays disabled.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "X-Organization-Id",
+            "X-Dev-Role",
+            "Last-Event-ID",
+            "X-Request-ID",
+        ],
+        expose_headers=["X-Request-ID", "Content-Disposition"],
+    )
 
     register_error_handlers(app)
 

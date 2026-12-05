@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from functools import lru_cache
 from typing import Annotated, Literal
@@ -16,6 +17,11 @@ DEFAULT_OPENAI_MODEL = "gpt-5.4-mini"
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_DB_POOL_SIZE = 5
 DEFAULT_DB_MAX_OVERFLOW = 10
+DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "https://relay-kzld.onrender.com",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
 FORBIDDEN_DB_SCHEMAS: frozenset[str] = frozenset(
     {
         "public",
@@ -49,15 +55,47 @@ def quote_schema_ident(schema: str) -> str:
     return f'"{validated}"'
 
 
+def _normalize_origin(raw: str) -> str:
+    cleaned = raw.strip().strip("\"'")
+    if cleaned != "*":
+        cleaned = cleaned.rstrip("/")
+    return cleaned
+
+
 def _parse_cors_origins(value: object) -> list[str]:
-    """Parse CORS_ORIGINS from comma-separated text or list."""
+    """Parse CORS_ORIGINS from comma-separated text, JSON array string, or list."""
     if value is None or value == "":
         return []
+    raw_items: list[str]
     if isinstance(value, str):
-        return [item.strip() for item in value.split(",") if item.strip()]
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    raise ValueError("CORS_ORIGINS must be a comma-separated string or list of strings")
+        text = value.strip()
+        if not text:
+            return []
+        if text.startswith("[") and text.endswith("]"):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    "CORS_ORIGINS JSON value must be a valid array of origin strings."
+                ) from exc
+            if not isinstance(parsed, list):
+                raise ValueError("CORS_ORIGINS JSON value must be a list of strings.")
+            raw_items = [str(item) for item in parsed]
+        else:
+            raw_items = text.split(",")
+    elif isinstance(value, list):
+        raw_items = [str(item) for item in value]
+    else:
+        raise ValueError("CORS_ORIGINS must be a comma-separated string or list of strings")
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        origin = _normalize_origin(item)
+        if origin and origin not in seen:
+            seen.add(origin)
+            normalized.append(origin)
+    return normalized
 
 
 class Settings(BaseSettings):
@@ -107,7 +145,7 @@ class Settings(BaseSettings):
     STORAGE_BUCKET: str = "documents"
 
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
+        default_factory=lambda: list(DEFAULT_CORS_ORIGINS)
     )
     LOG_LEVEL: str = "INFO"
 
