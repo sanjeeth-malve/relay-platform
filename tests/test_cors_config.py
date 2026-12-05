@@ -209,7 +209,9 @@ def test_cors_preflight_and_profile_get_with_auth_and_origin_enforcement() -> No
                 },
             )
             assert dev_preflight.status_code == 200
-            assert dev_preflight.headers.get("access-control-allow-origin") == "http://localhost:5173"
+            assert (
+                dev_preflight.headers.get("access-control-allow-origin") == "http://localhost:5173"
+            )
 
             # 3. Authenticated GET /api/v1/profile succeeds with CORS header
             authed = client.get(
