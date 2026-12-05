@@ -293,7 +293,8 @@ export function InvoicesAndExpensesTab({
     }
     if (invSearch.trim()) {
       const q = invSearch.trim().toLowerCase();
-      const hay = `${inv.invoice_number} ${inv.party_name} ${inv.party_gstin ?? ""} ${inv.id}`.toLowerCase();
+      const hay =
+        `${inv.invoice_number} ${inv.party_name} ${inv.party_gstin ?? ""} ${inv.id}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -409,9 +410,7 @@ export function InvoicesAndExpensesTab({
                   (inv.workflow_status === "draft" ||
                     inv.workflow_status === "needs_review");
                 const canPost =
-                  isStaff &&
-                  inv.workflow_status === "approved" &&
-                  !inv.posted_journal_id;
+                  isStaff && inv.workflow_status === "approved" && !inv.posted_journal_id;
 
                 return (
                   <li
@@ -458,9 +457,9 @@ export function InvoicesAndExpensesTab({
                         </div>
                         <div className="font-mono text-[10.5px] text-text-muted">
                           Date {inv.invoice_date} · Period {inv.period} · Taxable{" "}
-                          {formatInr(inv.taxable_total)} · CGST {formatInr(inv.cgst_total)} ·
-                          SGST {formatInr(inv.sgst_total)} · IGST {formatInr(inv.igst_total)} ·
-                          Grand Total{" "}
+                          {formatInr(inv.taxable_total)} · CGST{" "}
+                          {formatInr(inv.cgst_total)} · SGST {formatInr(inv.sgst_total)} ·
+                          IGST {formatInr(inv.igst_total)} · Grand Total{" "}
                           <strong className="text-text-primary">
                             {formatInr(inv.grand_total)}
                           </strong>{" "}
@@ -489,7 +488,9 @@ export function InvoicesAndExpensesTab({
                           {inv.reviewed_at && (
                             <span>
                               Reviewed at {inv.reviewed_at}
-                              {inv.reviewed_by ? ` by ${inv.reviewed_by.slice(0, 8)}` : ""}
+                              {inv.reviewed_by
+                                ? ` by ${inv.reviewed_by.slice(0, 8)}`
+                                : ""}
                             </span>
                           )}
                         </div>
@@ -501,7 +502,9 @@ export function InvoicesAndExpensesTab({
                                 : "border-warning/40 bg-warning/10 text-text-primary"
                             }`}
                           >
-                            {hasDuplicateIssue ? "Duplicate / Validation: " : "Validation: "}
+                            {hasDuplicateIssue
+                              ? "Duplicate / Validation: "
+                              : "Validation: "}
                             {validationIssues.join(" · ")}
                           </div>
                         )}
@@ -511,9 +514,7 @@ export function InvoicesAndExpensesTab({
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() =>
-                            setExpandedInvoiceId(isExpanded ? null : inv.id)
-                          }
+                          onClick={() => setExpandedInvoiceId(isExpanded ? null : inv.id)}
                         >
                           {isExpanded ? "Hide Details" : "Details"}
                         </Button>

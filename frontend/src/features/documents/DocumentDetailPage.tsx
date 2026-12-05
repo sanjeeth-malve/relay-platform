@@ -81,7 +81,11 @@ function readAmountField(
   if (payload[primaryKey] !== undefined && payload[primaryKey] !== null) {
     return payload[primaryKey];
   }
-  if (fallbackKey && payload[fallbackKey] !== undefined && payload[fallbackKey] !== null) {
+  if (
+    fallbackKey &&
+    payload[fallbackKey] !== undefined &&
+    payload[fallbackKey] !== null
+  ) {
     return payload[fallbackKey];
   }
   return undefined;
@@ -430,13 +434,13 @@ export function DocumentDetailPage() {
     createdInvoice && createdInvoice.extraction_id === latestExtraction?.id
       ? createdInvoice
       : latestExtraction
-        ? invoiceList.find((inv) => inv.extraction_id === latestExtraction.id) ?? null
+        ? (invoiceList.find((inv) => inv.extraction_id === latestExtraction.id) ?? null)
         : null;
   const existingExpense =
     createdExpense && createdExpense.extraction_id === latestExtraction?.id
       ? createdExpense
       : latestExtraction
-        ? expenseList.find((exp) => exp.extraction_id === latestExtraction.id) ?? null
+        ? (expenseList.find((exp) => exp.extraction_id === latestExtraction.id) ?? null)
         : null;
   const extractionInFlight =
     extractMutation.isPending || latestExtraction?.status === "processing";
@@ -673,9 +677,13 @@ export function DocumentDetailPage() {
                     </div>
                     <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px]">
                       <dt className="text-text-metadata">Invoice ID</dt>
-                      <dd className="break-all text-text-primary">{existingInvoice.id}</dd>
+                      <dd className="break-all text-text-primary">
+                        {existingInvoice.id}
+                      </dd>
                       <dt className="text-text-metadata">Invoice No.</dt>
-                      <dd className="text-text-primary">{existingInvoice.invoice_number}</dd>
+                      <dd className="text-text-primary">
+                        {existingInvoice.invoice_number}
+                      </dd>
                       <dt className="text-text-metadata">Grand Total</dt>
                       <dd className="text-text-primary">
                         {formatInr(existingInvoice.grand_total)}
@@ -730,7 +738,9 @@ export function DocumentDetailPage() {
                     </div>
                     <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px]">
                       <dt className="text-text-metadata">Expense ID</dt>
-                      <dd className="break-all text-text-primary">{existingExpense.id}</dd>
+                      <dd className="break-all text-text-primary">
+                        {existingExpense.id}
+                      </dd>
                       <dt className="text-text-metadata">Vendor</dt>
                       <dd className="text-text-primary">{existingExpense.vendor_name}</dd>
                       <dt className="text-text-metadata">Total</dt>
@@ -770,8 +780,9 @@ export function DocumentDetailPage() {
                 )
               ) : (
                 <p className="text-xs text-text-muted">
-                  Document type <code className="font-mono">{latestExtraction.doc_type}</code>{" "}
-                  cannot be converted directly into an accounting invoice or expense draft.
+                  Document type{" "}
+                  <code className="font-mono">{latestExtraction.doc_type}</code> cannot be
+                  converted directly into an accounting invoice or expense draft.
                 </p>
               )}
             </Card>
@@ -991,8 +1002,8 @@ export function DocumentDetailPage() {
                           className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]"
                         >
                           <span>
-                            {ext.id.slice(0, 8)} · attempt #{ext.attempt_count} · {ext.status} (
-                            {ext.validation_status})
+                            {ext.id.slice(0, 8)} · attempt #{ext.attempt_count} ·{" "}
+                            {ext.status} ({ext.validation_status})
                           </span>
                           <span className="text-text-metadata">{ext.created_at}</span>
                         </li>

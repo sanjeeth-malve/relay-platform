@@ -199,14 +199,22 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
       if (url.includes("/api/v1/bookkeeping/documents/doc-1/extractions")) {
         return jsonResponse([sampleExtraction()]);
       }
-      if (url.includes("/api/v1/bookkeeping/invoices/from-extraction") && method === "POST") {
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/from-extraction") &&
+        method === "POST"
+      ) {
         createdFromExtBody = JSON.parse(String(init?.body ?? "{}"));
         const created = sampleInvoice();
         invoicesStore.push(created);
         return jsonResponse(created, 201);
       }
       if (url.includes("/api/v1/bookkeeping/invoices") && method === "GET") {
-        return jsonResponse({ items: invoicesStore, total: invoicesStore.length, limit: 100, offset: 0 });
+        return jsonResponse({
+          items: invoicesStore,
+          total: invoicesStore.length,
+          limit: 100,
+          offset: 0,
+        });
       }
       return jsonResponse({});
     }) as unknown as typeof fetch;
@@ -228,7 +236,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
       expect(screen.getByText(/Field Provenance \(1 traces\)/i)).toBeInTheDocument();
     });
 
-    const convertBtn = await screen.findByRole("button", { name: /Create Draft Invoice/i });
+    const convertBtn = await screen.findByRole("button", {
+      name: /Create Draft Invoice/i,
+    });
     fireEvent.click(convertBtn);
 
     await waitFor(() => {
@@ -283,7 +293,10 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
           }),
         ]);
       }
-      if (url.includes("/api/v1/bookkeeping/invoices/from-extraction") && method === "POST") {
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/from-extraction") &&
+        method === "POST"
+      ) {
         if (conflictMode) {
           return jsonResponse(
             { error: { code: "CONFLICT", message: "Duplicate invoice exists" } },
@@ -317,7 +330,11 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
       }
       if (url.includes("/api/v1/bookkeeping/documents/doc-bank/extractions")) {
         return jsonResponse([
-          sampleExtraction({ id: "ext-bank", doc_type: "bank_statement", document_id: "doc-bank" }),
+          sampleExtraction({
+            id: "ext-bank",
+            doc_type: "bank_statement",
+            document_id: "doc-bank",
+          }),
         ]);
       }
       return jsonResponse({});
@@ -358,7 +375,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     await waitFor(() => {
       expect(screen.getByText(/cannot be converted directly/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole("button", { name: /Create Draft/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Create Draft/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("supports reviewer correction, approval, and explicit GL posting while blocking client actions", async () => {
@@ -388,7 +407,10 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
           },
         ]);
       }
-      if (url.includes("/api/v1/bookkeeping/invoices/inv-1/correct") && method === "PATCH") {
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/inv-1/correct") &&
+        method === "PATCH"
+      ) {
         currentInv = sampleInvoice({
           party_gstin: "29AAACD0000A1ZR",
           workflow_status: "draft",
@@ -397,8 +419,15 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
         });
         return jsonResponse(currentInv);
       }
-      if (url.includes("/api/v1/bookkeeping/invoices/inv-1/approve") && method === "POST") {
-        currentInv = { ...currentInv, workflow_status: "approved", reviewed_by: "user-reviewer" };
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/inv-1/approve") &&
+        method === "POST"
+      ) {
+        currentInv = {
+          ...currentInv,
+          workflow_status: "approved",
+          reviewed_by: "user-reviewer",
+        };
         return jsonResponse(currentInv);
       }
       if (url.includes("/api/v1/bookkeeping/invoices/inv-1/post") && method === "POST") {
@@ -434,9 +463,15 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     await waitFor(() => {
       expect(screen.getByText("DOS/2026-27/0142")).toBeInTheDocument();
     });
-    expect(screen.queryByRole("button", { name: /Correct & Revalidate/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Approve Invoice/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Post to Ledger/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Correct & Revalidate/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Approve Invoice/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Post to Ledger/i }),
+    ).not.toBeInTheDocument();
     clientView.unmount();
 
     // Now render as reviewer: invalid invoice cannot be approved until corrected.
@@ -454,7 +489,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Approve Invoice/i })).toBeDisabled();
     });
-    expect(screen.queryByRole("button", { name: /Post to Ledger/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Post to Ledger/i }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Correct & Revalidate/i }));
     fireEvent.change(screen.getByLabelText("Correct party GSTIN"), {
@@ -470,7 +507,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Approve Invoice/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Confirm Approve Invoice/i }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Confirm Approve Invoice/i }),
+    );
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Post to Ledger/i })).toBeInTheDocument();
@@ -482,7 +521,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     await waitFor(() => {
       expect(screen.getByRole("link", { name: /Journal jnl-99/i })).toBeInTheDocument();
     });
-    expect(screen.queryByRole("button", { name: /Post to Ledger/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Post to Ledger/i }),
+    ).not.toBeInTheDocument();
 
     // Status filter works
     fireEvent.change(screen.getByLabelText("Filter invoices by status"), {
@@ -531,7 +572,13 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
         requestedPeriods.push(p);
         if (p === "2026-12") {
           return jsonResponse({
-            items: [sampleInvoice({ id: "inv-dec", period: "2026-12", invoice_number: "DEC-01" })],
+            items: [
+              sampleInvoice({
+                id: "inv-dec",
+                period: "2026-12",
+                invoice_number: "DEC-01",
+              }),
+            ],
             total: 1,
             limit: 50,
             offset: 0,
@@ -548,7 +595,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     // 1. Valid ?period=2026-12 selects 2026-12 even though 2026-11 is first open period.
     const validView = render(
       <AppProviders>
-        <MemoryRouter initialEntries={["/bookkeeping/invoices?invoiceId=inv-dec&period=2026-12"]}>
+        <MemoryRouter
+          initialEntries={["/bookkeeping/invoices?invoiceId=inv-dec&period=2026-12"]}
+        >
           <Routes>
             <Route path="/bookkeeping/:tab" element={<BookkeepingWorkspacePage />} />
           </Routes>
@@ -621,7 +670,10 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
           },
         ]);
       }
-      if (url.includes("/api/v1/bookkeeping/invoices/inv-1/correct") && method === "PATCH") {
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/inv-1/correct") &&
+        method === "PATCH"
+      ) {
         currentInv = sampleInvoice({
           workflow_status: "draft",
           validation_status: "valid",
@@ -629,7 +681,10 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
         });
         return jsonResponse(currentInv);
       }
-      if (url.includes("/api/v1/bookkeeping/invoices/inv-1/approve") && method === "POST") {
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/inv-1/approve") &&
+        method === "POST"
+      ) {
         if (approveShouldConflict) {
           return jsonResponse(
             {
@@ -646,7 +701,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
       }
       if (url.includes("/api/v1/bookkeeping/invoices/inv-1/post") && method === "POST") {
         return jsonResponse(
-          { error: { code: "CONFLICT", message: "Default AP account 2010 is inactive." } },
+          {
+            error: { code: "CONFLICT", message: "Default AP account 2010 is inactive." },
+          },
           409,
         );
       }
@@ -685,17 +742,23 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
 
     // Subsequent 409 on approve clears the green correction banner and shows the 409 error
     fireEvent.click(screen.getByRole("button", { name: /Approve Invoice/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Confirm Approve Invoice/i }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Confirm Approve Invoice/i }),
+    );
     await waitFor(() => {
       expect(screen.getByText(/active duplicate remains/i)).toBeInTheDocument();
     });
     expect(screen.queryByText(/Corrected invoice/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Post to Ledger/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Post to Ledger/i }),
+    ).not.toBeInTheDocument();
 
     // Retry approval succeeds, then failed post clears the green approval banner
     approveShouldConflict = false;
     fireEvent.click(screen.getByRole("button", { name: /Approve Invoice/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Confirm Approve Invoice/i }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Confirm Approve Invoice/i }),
+    );
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(/Approved invoice/i);
     });
@@ -703,7 +766,9 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Post to Ledger/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Confirm Post Invoice/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Default AP account 2010 is inactive/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Default AP account 2010 is inactive/i),
+      ).toBeInTheDocument();
     });
     expect(screen.queryByText(/Approved invoice/i)).not.toBeInTheDocument();
   });
@@ -745,7 +810,10 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
           }),
         ]);
       }
-      if (url.includes("/api/v1/bookkeeping/expenses/from-extraction") && method === "POST") {
+      if (
+        url.includes("/api/v1/bookkeeping/expenses/from-extraction") &&
+        method === "POST"
+      ) {
         expensePayload = JSON.parse(String(init?.body ?? "{}"));
         return jsonResponse(
           {
@@ -789,9 +857,14 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
         });
       }
       if (url.includes("/api/v1/bookkeeping/documents/doc-timeout/extractions")) {
-        return jsonResponse([sampleExtraction({ id: "ext-timeout", document_id: "doc-timeout" })]);
+        return jsonResponse([
+          sampleExtraction({ id: "ext-timeout", document_id: "doc-timeout" }),
+        ]);
       }
-      if (url.includes("/api/v1/bookkeeping/invoices/from-extraction") && method === "POST") {
+      if (
+        url.includes("/api/v1/bookkeeping/invoices/from-extraction") &&
+        method === "POST"
+      ) {
         invoiceConvertAttempts += 1;
         if (invoiceConvertAttempts === 1) {
           throw new Error("Request timed out");
@@ -850,19 +923,25 @@ describe("Invoice-to-Accounting End-to-End Frontend Workflow", () => {
     const invBtn = await screen.findByRole("button", { name: /Create Draft Invoice/i });
     fireEvent.click(invBtn);
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/NETWORK_ERROR: Request timed out/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /NETWORK_ERROR: Request timed out/i,
+      );
     });
     expect(invoiceConvertAttempts).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: /Create Draft Invoice/i }));
     await waitFor(() => {
-      const link = screen.getByRole("link", { name: /Open Draft Invoice in Books & Reports/i });
+      const link = screen.getByRole("link", {
+        name: /Open Draft Invoice in Books & Reports/i,
+      });
       expect(link).toHaveAttribute(
         "href",
         "/bookkeeping/invoices?invoiceId=inv-existing&period=2026-12",
       );
     });
     expect(invoiceConvertAttempts).toBe(2);
-    expect(screen.queryByText(/NETWORK_ERROR: Request timed out/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/NETWORK_ERROR: Request timed out/i),
+    ).not.toBeInTheDocument();
   });
 });
