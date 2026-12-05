@@ -575,6 +575,23 @@ async def run_agent(
                 except ModelOutputValidationError as exc:
                     last_validation_err = exc
                     if attempt < agent_spec.max_retries:
+                        last_role = attempt_messages[-1].role if attempt_messages else None
+                        if last_role in (None, "user", "tool"):
+                            failed_text = (
+                                (gen_result.text or "").strip() if gen_result is not None else ""
+                            )
+                            if (
+                                not failed_text
+                                and gen_result is not None
+                                and gen_result.structured_data is not None
+                            ):
+                                failed_text = json.dumps(gen_result.structured_data, default=str)
+                            attempt_messages.append(
+                                LLMMessage(
+                                    role="model",
+                                    text=failed_text or "(empty or invalid response)",
+                                )
+                            )
                         attempt_messages.append(
                             LLMMessage(
                                 role="user",
