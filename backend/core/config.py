@@ -6,6 +6,7 @@ import json
 import re
 from functools import lru_cache
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -147,6 +148,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_CORS_ORIGINS)
     )
+    WORKER_ORGANIZATION_ID: UUID | None = None
     LOG_LEVEL: str = "INFO"
 
     @field_validator("DB_SCHEMA", mode="before")
@@ -162,6 +164,26 @@ class Settings(BaseSettings):
     def validate_cors_origins(cls, value: object) -> list[str]:
         """Normalize CORS_ORIGINS from env string or list."""
         return _parse_cors_origins(value)
+
+    @field_validator("WORKER_ORGANIZATION_ID", mode="before")
+    @classmethod
+    def validate_worker_organization_id(cls, value: object) -> UUID | None:
+        """Validate optional WORKER_ORGANIZATION_ID strictly as a UUID or None."""
+        if value is None:
+            return None
+        if isinstance(value, UUID):
+            return value
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                return None
+            try:
+                return UUID(cleaned)
+            except ValueError as exc:
+                raise ValueError(
+                    "WORKER_ORGANIZATION_ID must be a valid UUID string or unset."
+                ) from exc
+        raise ValueError("WORKER_ORGANIZATION_ID must be a valid UUID string or unset.")
 
     def secret_values(self) -> list[str]:
         """Return non-empty raw secret values for log redaction filters."""

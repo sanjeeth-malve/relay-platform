@@ -664,6 +664,7 @@ async def claim_next_task(
     worker_id: str,
     lease_seconds: float = 120.0,
     now: datetime | None = None,
+    organization_id: UUID | None = None,
 ) -> Mapping[str, Any] | None:
     """Claim one runnable or lease-expired task safely via FOR UPDATE SKIP LOCKED."""
     ts = ensure_utc(now) or utcnow()
@@ -686,13 +687,17 @@ async def claim_next_task(
         ),
     )
 
+    where_clauses: list[Any] = [
+        eligible_clause,
+        tasks_table.c.cancel_requested.is_(False),
+        tasks_table.c.attempt_count < tasks_table.c.max_attempts,
+    ]
+    if organization_id is not None:
+        where_clauses.append(tasks_table.c.organization_id == organization_id)
+
     stmt = (
         sa.select(tasks_table)
-        .where(
-            eligible_clause,
-            tasks_table.c.cancel_requested.is_(False),
-            tasks_table.c.attempt_count < tasks_table.c.max_attempts,
-        )
+        .where(*where_clauses)
         .order_by(tasks_table.c.created_at.asc(), tasks_table.c.id.asc())
         .limit(1)
     )
@@ -710,15 +715,19 @@ async def claim_next_task(
         if candidate["status"] == TaskStatus.queued.value
         else candidate["status"]
     )
+    update_clauses: list[Any] = [
+        tasks_table.c.id == candidate["id"],
+        tasks_table.c.status == candidate["status"],
+        tasks_table.c.lease_fencing_token == current_token,
+    ]
+    if organization_id is not None:
+        update_clauses.append(tasks_table.c.organization_id == organization_id)
+
     updated = (
         (
             await session.execute(
                 sa.update(tasks_table)
-                .where(
-                    tasks_table.c.id == candidate["id"],
-                    tasks_table.c.status == candidate["status"],
-                    tasks_table.c.lease_fencing_token == current_token,
-                )
+                .where(*update_clauses)
                 .values(
                     status=new_status,
                     attempt_count=candidate["attempt_count"] + 1,
@@ -760,6 +769,7 @@ async def reconcile_expired_task_leases(
     *,
     now: datetime | None = None,
     limit: int = 20,
+    organization_id: UUID | None = None,
 ) -> int:
     """Resolve lease-expired active tasks that cannot be reclaimed by claim_next_task."""
     ts = ensure_utc(now) or utcnow()
@@ -772,9 +782,13 @@ async def reconcile_expired_task_leases(
             tasks_table.c.attempt_count >= tasks_table.c.max_attempts,
         ),
     )
+    where_clauses: list[Any] = [orphaned_clause]
+    if organization_id is not None:
+        where_clauses.append(tasks_table.c.organization_id == organization_id)
+
     stmt = (
         sa.select(tasks_table)
-        .where(orphaned_clause)
+        .where(*where_clauses)
         .order_by(tasks_table.c.lease_expires_at.asc(), tasks_table.c.id.asc())
         .limit(limit)
     )
@@ -791,15 +805,18 @@ async def reconcile_expired_task_leases(
         err_msg = (
             None if is_cancel else "Worker lease expired after reaching maximum retry attempts."
         )
+        update_clauses: list[Any] = [
+            tasks_table.c.id == row["id"],
+            tasks_table.c.status == row["status"],
+            tasks_table.c.lease_fencing_token == cur_token,
+        ]
+        if organization_id is not None:
+            update_clauses.append(tasks_table.c.organization_id == organization_id)
         updated = (
             (
                 await session.execute(
                     sa.update(tasks_table)
-                    .where(
-                        tasks_table.c.id == row["id"],
-                        tasks_table.c.status == row["status"],
-                        tasks_table.c.lease_fencing_token == cur_token,
-                    )
+                    .where(*update_clauses)
                     .values(
                         status=target_status.value,
                         error_code=err_code,

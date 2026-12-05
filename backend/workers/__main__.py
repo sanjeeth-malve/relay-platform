@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import logging
 import signal
 import sys
+from uuid import UUID
 
 from backend.auth.dependencies import resolve_supabase_jwks_config
 from backend.core.config import Settings, get_settings
@@ -46,7 +48,11 @@ def validate_worker_startup_settings(settings: Settings) -> list[str]:
     return issues
 
 
-async def run_worker_process(settings: Settings | None = None) -> int:
+async def run_worker_process(
+    settings: Settings | None = None,
+    *,
+    organization_id: UUID | None = None,
+) -> int:
     """Initialize DB pool and shared clients, poll until signal, and shut down cleanly."""
     cfg = settings or get_settings()
     secrets = collect_redaction_secrets(cfg)
@@ -58,9 +64,23 @@ async def run_worker_process(settings: Settings | None = None) -> int:
             logger.error("Worker startup config error: %s", redact_secrets(issue, secrets))
         return 1
 
+    if (
+        organization_id is not None
+        and cfg.WORKER_ORGANIZATION_ID is not None
+        and organization_id != cfg.WORKER_ORGANIZATION_ID
+    ):
+        logger.error(
+            "Worker startup config error: CLI --organization-id (%s) conflicts with "
+            "WORKER_ORGANIZATION_ID (%s).",
+            organization_id,
+            cfg.WORKER_ORGANIZATION_ID,
+        )
+        return 1
+
+    scoped_org = organization_id or cfg.WORKER_ORGANIZATION_ID
     engine = create_db_engine(cfg)
     session_factory = create_session_factory(engine)
-    worker_cfg = WorkerConfig()
+    worker_cfg = WorkerConfig(organization_id=scoped_org)
     stop_event = asyncio.Event()
 
     loop = asyncio.get_running_loop()
@@ -98,10 +118,11 @@ async def run_worker_process(settings: Settings | None = None) -> int:
                     extractor = resolved_ext
 
             logger.info(
-                "RELAY worker started "
-                "(worker_id=%s schema=%s auth_mode=%s llm_mode=%s provider=%s)",
+                "RELAY worker started (worker_id=%s schema=%s organization_scope=%s "
+                "auth_mode=%s llm_mode=%s provider=%s)",
                 worker_cfg.worker_id,
                 cfg.DB_SCHEMA,
+                str(scoped_org) if scoped_org is not None else "ALL",
                 cfg.AUTH_MODE,
                 cfg.LLM_MODE,
                 active_provider,
@@ -122,8 +143,27 @@ async def run_worker_process(settings: Settings | None = None) -> int:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="RELAY PostgreSQL polling worker")
+    parser.add_argument(
+        "--organization-id",
+        default=None,
+        help="Optional UUID to restrict task claiming and maintenance to one organization.",
+    )
+    args = parser.parse_args()
+    parsed_org_id: UUID | None = None
+    if args.organization_id is not None:
+        cleaned_org_id = args.organization_id.strip()
+        if not cleaned_org_id:
+            print("FAIL: --organization-id cannot be blank.", file=sys.stderr)
+            raise SystemExit(1)
+        try:
+            parsed_org_id = UUID(cleaned_org_id)
+        except ValueError as exc:
+            print(f"FAIL: Invalid --organization-id '{args.organization_id}'.", file=sys.stderr)
+            raise SystemExit(1) from exc
+
     try:
-        code = asyncio.run(run_worker_process())
+        code = asyncio.run(run_worker_process(organization_id=parsed_org_id))
     except KeyboardInterrupt:
         code = 0
     sys.exit(code)

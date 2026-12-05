@@ -2351,14 +2351,17 @@ async def expire_overdue_reviews(
 
     expired_rows: list[Mapping[str, Any]] = []
     if exp_candidate_ids:
+        exp_update_clauses: list[Any] = [
+            review_items_table.c.id.in_(exp_candidate_ids),
+            review_items_table.c.consumed_at.is_(None),
+        ]
+        if organization_id is not None:
+            exp_update_clauses.append(review_items_table.c.organization_id == organization_id)
         expired_rows = (
             (
                 await session.execute(
                     sa.update(review_items_table)
-                    .where(
-                        review_items_table.c.id.in_(exp_candidate_ids),
-                        review_items_table.c.consumed_at.is_(None),
-                    )
+                    .where(*exp_update_clauses)
                     .values(
                         status=ReviewLifecycleStatus.expired.value,
                         claimed_by=None,
@@ -2426,14 +2429,17 @@ async def expire_overdue_reviews(
 
     released_rows: list[Mapping[str, Any]] = []
     if claim_candidate_ids:
+        claim_update_clauses: list[Any] = [
+            review_items_table.c.id.in_(claim_candidate_ids),
+            review_items_table.c.status == ReviewLifecycleStatus.claimed.value,
+        ]
+        if organization_id is not None:
+            claim_update_clauses.append(review_items_table.c.organization_id == organization_id)
         released_rows = (
             (
                 await session.execute(
                     sa.update(review_items_table)
-                    .where(
-                        review_items_table.c.id.in_(claim_candidate_ids),
-                        review_items_table.c.status == ReviewLifecycleStatus.claimed.value,
-                    )
+                    .where(*claim_update_clauses)
                     .values(
                         status=ReviewLifecycleStatus.pending.value,
                         claimed_by=None,

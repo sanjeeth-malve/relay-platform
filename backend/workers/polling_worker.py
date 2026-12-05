@@ -13,7 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from asyncpg import PostgresError
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -74,6 +74,7 @@ class WorkerConfig:
     heartbeat_interval_seconds: float = 15.0
     retry_base_seconds: float = 1.0
     retry_max_seconds: float = 60.0
+    organization_id: UUID | None = None
 
     def __post_init__(self) -> None:
         _validate_interval(
@@ -94,6 +95,29 @@ class WorkerConfig:
             raise ValueError(
                 "retry_max_seconds must be greater than or equal to retry_base_seconds."
             )
+        if self.organization_id is not None and not isinstance(self.organization_id, UUID):
+            if isinstance(self.organization_id, str) and self.organization_id.strip():
+                try:
+                    object.__setattr__(self, "organization_id", UUID(self.organization_id.strip()))
+                except ValueError as exc:
+                    raise ValueError("organization_id must be a valid UUID.") from exc
+            else:
+                raise ValueError("organization_id must be a valid UUID.")
+
+
+def resolve_worker_organization_scope(
+    config: WorkerConfig,
+    settings: Settings,
+) -> UUID | None:
+    """Resolve explicit organization scope, refusing conflicting worker/settings scopes."""
+    cfg_org = config.organization_id
+    env_org = getattr(settings, "WORKER_ORGANIZATION_ID", None)
+    if cfg_org is not None and env_org is not None and cfg_org != env_org:
+        raise ValueError(
+            "Ambiguous worker organization scope: WorkerConfig.organization_id "
+            f"({cfg_org}) conflicts with WORKER_ORGANIZATION_ID ({env_org})."
+        )
+    return cfg_org or env_org
 
 
 async def run_worker_once(
@@ -110,25 +134,42 @@ async def run_worker_once(
     """Claim at most one runnable/expired-lease task and execute with lease heartbeats."""
     cfg_worker = config or WorkerConfig()
     cfg_app = settings or get_settings()
+    scoped_org_id = resolve_worker_organization_scope(cfg_worker, cfg_app)
 
     if run_maintenance:
         async with session_factory() as sweep_session, sweep_session.begin():
-            await expire_overdue_reviews(sweep_session)
-            await reconcile_expired_task_leases(sweep_session)
+            if scoped_org_id is not None:
+                await expire_overdue_reviews(sweep_session, organization_id=scoped_org_id)
+                await reconcile_expired_task_leases(sweep_session, organization_id=scoped_org_id)
+            else:
+                await expire_overdue_reviews(sweep_session)
+                await reconcile_expired_task_leases(sweep_session)
 
     async with session_factory() as claim_session, claim_session.begin():
-        claimed = await claim_next_task(
-            claim_session,
-            worker_id=cfg_worker.worker_id,
-            lease_seconds=cfg_worker.lease_seconds,
-        )
+        if scoped_org_id is not None:
+            claimed = await claim_next_task(
+                claim_session,
+                worker_id=cfg_worker.worker_id,
+                lease_seconds=cfg_worker.lease_seconds,
+                organization_id=scoped_org_id,
+            )
+        else:
+            claimed = await claim_next_task(
+                claim_session,
+                worker_id=cfg_worker.worker_id,
+                lease_seconds=cfg_worker.lease_seconds,
+            )
         claimed_dict = dict(claimed) if claimed is not None else None
+        if claimed_dict is None:
+            return False
 
-    if claimed_dict is None:
-        return False
-
-    task_id = claimed_dict["id"]
-    org_id = claimed_dict["organization_id"]
+        task_id = claimed_dict["id"]
+        org_id = claimed_dict["organization_id"]
+        if scoped_org_id is not None and UUID(str(org_id)) != scoped_org_id:
+            raise RuntimeError(
+                f"Worker scope violation: claimed task {task_id} org {org_id} "
+                f"does not match scoped organization {scoped_org_id}."
+            )
     created_by = claimed_dict["created_by"]
     raw_task_type = str(claimed_dict.get("type") or "")
     attempt = int(claimed_dict.get("attempt_count", 1))
@@ -185,7 +226,6 @@ async def run_worker_once(
     task_type = TaskType(raw_task_type)
     message = claimed_dict.get("message")
     doc_ids = [d if hasattr(d, "hex") else d for d in (claimed_dict.get("document_ids") or [])]
-    from uuid import UUID
 
     parsed_doc_ids = [d if isinstance(d, UUID) else UUID(str(d)) for d in doc_ids]
 
@@ -386,6 +426,7 @@ async def run_worker_loop(
     """Continuously poll for queued/stale-lease tasks until stop_event is set."""
     cfg_worker = config or WorkerConfig()
     cfg_app = settings or get_settings()
+    resolve_worker_organization_scope(cfg_worker, cfg_app)
     consecutive_errors = 0
     last_maintenance_at: float | None = None
 
