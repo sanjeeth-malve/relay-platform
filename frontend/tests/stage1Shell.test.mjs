@@ -171,8 +171,8 @@ test("Stage 1 reusable financial, empty, loading, error, header, and identity co
       onChange: () => {},
     }),
   );
-  assert.match(periodHtml, /Period:/);
-  assert.match(periodHtml, /Nov 2026 \(2026-11\)/);
+  assert.match(periodHtml, />Period</);
+  assert.match(periodHtml, /No periods \(2026-11\)/);
 
   const identityHtml = renderToStaticMarkup(
     React.createElement(BusinessIdentityBadge, {

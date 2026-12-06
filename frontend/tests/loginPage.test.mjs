@@ -146,9 +146,14 @@ test("LoginPage.tsx uses Warm Ivory + Silk backdrop, editorial copy, real valida
     "LoginPage primary action must use Deep Forest #243B35 button style",
   );
   assert.equal(
-    /Forgot password|Remember me|Enterprise SSO/i.test(loginSource),
+    /Remember me|Enterprise SSO/i.test(loginSource),
     false,
-    "LoginPage must not include fake unsupported Forgot password, Remember me, or SSO links",
+    "LoginPage must not include fake unsupported Remember me or SSO links",
+  );
+  assert.ok(
+    loginSource.includes("requestPasswordReset") &&
+      loginSource.includes("Forgot password?"),
+    "LoginPage password recovery must be wired to requestPasswordReset",
   );
   assert.equal(
     /localStorage/i.test(loginSource),

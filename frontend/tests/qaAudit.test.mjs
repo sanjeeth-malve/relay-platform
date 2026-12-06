@@ -14,6 +14,7 @@ const ts = cjsRequire("typescript");
 const React = cjsRequire("react");
 const { renderToStaticMarkup } = cjsRequire("react-dom/server");
 const { MemoryRouter, Route, Routes } = cjsRequire("react-router");
+const { QueryClient, QueryClientProvider } = cjsRequire("@tanstack/react-query");
 
 const moduleCache = new Map();
 
@@ -104,17 +105,22 @@ const { MotionPreferenceProvider } = loadTsxModule(
 );
 
 function renderRoute(initialEntry, routePath, element) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderToStaticMarkup(
     React.createElement(
-      MotionPreferenceProvider,
-      null,
+      QueryClientProvider,
+      { client: queryClient },
       React.createElement(
-        MemoryRouter,
-        { initialEntries: [initialEntry] },
+        MotionPreferenceProvider,
+        null,
         React.createElement(
-          Routes,
-          null,
-          React.createElement(Route, { path: routePath, element }),
+          MemoryRouter,
+          { initialEntries: [initialEntry] },
+          React.createElement(
+            Routes,
+            null,
+            React.createElement(Route, { path: routePath, element }),
+          ),
         ),
       ),
     ),
@@ -143,10 +149,10 @@ test("All App.tsx routes render cleanly without runtime errors and preserve sema
   assert.match(silkPreviewHtml, /aria-label="Preview reduced-motion mode"/);
 
   const dashboardHtml = renderRoute("/app", "/app", React.createElement(DashboardPage));
-  assert.match(dashboardHtml, /November 2026 Financial Overview/);
+  assert.match(dashboardHtml, /<h1[^>]*>.*Financial Overview<\/h1>/);
   assert.match(dashboardHtml, /Monthly Close Status/);
-  assert.match(dashboardHtml, /₹14,82,500\.00/);
-  assert.match(dashboardHtml, /Demonstration Fixture/);
+  assert.match(dashboardHtml, /No financial records added for/);
+  assert.match(dashboardHtml, /Upload Bills &amp; Statements/);
 
   const workspaceHtml = renderRoute(
     "/workspace",
@@ -170,8 +176,11 @@ test("All App.tsx routes render cleanly without runtime errors and preserve sema
   assert.match(approvalsHtml, /min-h-\[28px\][^"]*sm:min-h-\[24px\]/);
 
   const teamHtml = renderRoute("/team", "/team", React.createElement(TeamPage));
-  assert.match(teamHtml, /<h1[^>]*>Workforce<\/h1>/);
-  assert.match(teamHtml, /focus:ring-focus-ring\/15/);
+  assert.match(
+    teamHtml,
+    /<h1[^>]*>(Organization Access|Team &amp; Reviewer Invitations)<\/h1>/,
+  );
+  assert.match(teamHtml, /Team &amp; Access/);
 
   const documentsFallbackHtml = renderRoute(
     "/app/documents",
@@ -250,26 +259,28 @@ test("Topbar mobile triggers, Team invite form a11y, and shared focus-trap dialo
   assert.match(topbarSource, /focus-visible:outline-offset-\[-2px\]/);
 
   const teamSource = fs.readFileSync(path.join(SRC_DIR, "pages/TeamPage.tsx"), "utf8");
-  assert.match(teamSource, /id="invite-member-email-error"/);
-  assert.match(
-    teamSource,
-    /aria-describedby=\{[\s\S]*inviteError \? "invite-member-email-error" : undefined/,
-  );
-  assert.match(teamSource, /htmlFor="invite-member-role-trigger"/);
-  assert.match(
-    teamSource,
-    /document\.getElementById\("invite-member-email"\)\?\.focus\(\)/,
-  );
+  assert.match(teamSource, /htmlFor=\{emailInputId\}/);
+  assert.match(teamSource, /id=\{emailInputId\}/);
+  assert.match(teamSource, /Reviewer email/);
+  assert.match(teamSource, /htmlFor=\{expirySelectId\}/);
+  assert.match(teamSource, /id=\{expirySelectId\}/);
+  assert.match(teamSource, /isValidEmailAddress/);
+  assert.match(teamSource, /role="alert"/);
 
   // AppShell still enforces horizontal overflow protection across all desktop/mobile widths
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const appShellHtml = renderToStaticMarkup(
     React.createElement(
-      MotionPreferenceProvider,
-      null,
+      QueryClientProvider,
+      { client: queryClient },
       React.createElement(
-        MemoryRouter,
-        { initialEntries: ["/app"] },
-        React.createElement(AppShell),
+        MotionPreferenceProvider,
+        null,
+        React.createElement(
+          MemoryRouter,
+          { initialEntries: ["/app"] },
+          React.createElement(AppShell),
+        ),
       ),
     ),
   );
