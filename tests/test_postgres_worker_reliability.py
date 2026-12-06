@@ -201,6 +201,10 @@ async def test_postgres_migration21_interruption_shutdown_and_fencing() -> None:
         finally:
             async with maker() as s, s.begin():
                 await s.execute(
+                    sa.text(f'DELETE FROM "{schema}".audit_events WHERE organization_id = :org'),
+                    {"org": org_id},
+                )
+                await s.execute(
                     sa.text(f'DELETE FROM "{schema}".task_events WHERE organization_id = :org'),
                     {"org": org_id},
                 )
