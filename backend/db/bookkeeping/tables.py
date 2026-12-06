@@ -194,6 +194,8 @@ accounting_expenses_table = sa.Table(
     sa.Column("cgst_amount", sa.Numeric(14, 2), nullable=False),
     sa.Column("sgst_amount", sa.Numeric(14, 2), nullable=False),
     sa.Column("igst_amount", sa.Numeric(14, 2), nullable=False),
+    sa.Column("cess_amount", sa.Numeric(14, 2), nullable=False, server_default="0.00"),
+    sa.Column("round_off", sa.Numeric(14, 2), nullable=False, server_default="0.00"),
     sa.Column("total_amount", sa.Numeric(14, 2), nullable=False),
     sa.Column("expense_classification", sa.Text(), nullable=False),
     sa.Column("is_business_expense", sa.Boolean(), nullable=False),

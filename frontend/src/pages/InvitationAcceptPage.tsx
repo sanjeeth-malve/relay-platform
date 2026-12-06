@@ -70,6 +70,9 @@ export function InvitationAcceptPage() {
     isLoadingUser,
     refreshAuthMe,
     logout,
+    availableWorkspaces,
+    switchWorkspace,
+    selectOrganization,
   } = useAuthRole();
 
   const [token] = useState<string>(() => searchParams.get("token")?.trim() ?? "");
@@ -306,17 +309,31 @@ export function InvitationAcceptPage() {
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={() => navigate("/reviews", { replace: true })}
+                  onClick={() => {
+                    switchWorkspace("review_work");
+                    const joinedOrgId =
+                      acceptedResult.membership.organization_id ||
+                      acceptedResult.invitation.organization_id;
+                    if (joinedOrgId) {
+                      selectOrganization(joinedOrgId);
+                    }
+                    navigate("/reviews", { replace: true });
+                  }}
                 >
                   Open Review Queue
                 </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => navigate("/app", { replace: true })}
-                >
-                  Go to Workspace
-                </Button>
+                {availableWorkspaces.includes("my_business") && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      switchWorkspace("my_business");
+                      navigate("/app", { replace: true });
+                    }}
+                  >
+                    Go to My Business
+                  </Button>
+                )}
               </div>
             </div>
           ) : preview ? (

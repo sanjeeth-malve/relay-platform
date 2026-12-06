@@ -70,10 +70,12 @@ from backend.integrations.gst_provider import (
 )
 from backend.rules.gst.gst_compliance_rules import (
     GST_RULE_VERSION,
+    assert_regular_gst_filing_scheme,
     build_gstr1_return_payload,
     build_gstr3b_return_payload,
     compute_canonical_tax_hash,
     reconcile_gst_period_data,
+    resolve_tax_period_filing_frequency,
     validate_tax_period_data,
 )
 from backend.schemas.reviews import ReviewCategory, ReviewRiskLevel
@@ -344,7 +346,7 @@ async def get_gst_readiness(
     *,
     organization_id: UUID,
     period: str,
-    persist_period: bool = True,
+    persist_period: bool = False,
 ) -> GstReadinessOut:
     """Assess deterministic GST filing readiness for a tenant & period."""
     data = await _load_period_inputs(session, organization_id=organization_id, period=period)
@@ -353,22 +355,24 @@ async def get_gst_readiness(
     org_profile = data["org_profile"]
 
     if persist_period:
-        existing_drafts = await list_tax_return_drafts(
-            session, organization_id=organization_id, period=period
-        )
-        derived_status = _derive_period_status(
-            existing_status=None, drafts=existing_drafts, readiness=readiness
-        )
-        await upsert_tax_period(
-            session,
-            organization_id=organization_id,
-            period=period,
-            financial_period_id=fin_period_id,
-            filing_frequency=org_profile.filing_frequency,
-            status=derived_status,
-            gstin_snapshot=org_profile.gstin,
-            readiness_snapshot=readiness.model_dump(mode="json"),
-        )
+        tax_period_freq = resolve_tax_period_filing_frequency(org_profile.filing_frequency)
+        if tax_period_freq is not None:
+            existing_drafts = await list_tax_return_drafts(
+                session, organization_id=organization_id, period=period
+            )
+            derived_status = _derive_period_status(
+                existing_status=None, drafts=existing_drafts, readiness=readiness
+            )
+            await upsert_tax_period(
+                session,
+                organization_id=organization_id,
+                period=period,
+                financial_period_id=fin_period_id,
+                filing_frequency=tax_period_freq,
+                status=derived_status,
+                gstin_snapshot=org_profile.gstin,
+                readiness_snapshot=readiness.model_dump(mode="json"),
+            )
     return readiness
 
 
@@ -385,6 +389,10 @@ async def run_gst_reconciliation(
     del actor_role
     data = await _load_period_inputs(session, organization_id=organization_id, period=period)
     org_profile = data["org_profile"]
+    try:
+        assert_regular_gst_filing_scheme(org_profile.filing_frequency)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
     invoices = data["invoices"]
     expenses = data["expenses"]
     gl_out_tax: Decimal = data["gl_out_tax"]
@@ -561,6 +569,10 @@ async def _prepare_return_draft(
 ) -> TaxReturnDraftOut:
     data = await _load_period_inputs(session, organization_id=organization_id, period=period)
     org_profile = data["org_profile"]
+    try:
+        tax_period_freq = assert_regular_gst_filing_scheme(org_profile.filing_frequency)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
     invoices = data["invoices"]
     expenses = data["expenses"]
     fin_period_id: UUID | None = data["fin_period_id"]
@@ -608,7 +620,7 @@ async def _prepare_return_draft(
         organization_id=organization_id,
         period=period,
         financial_period_id=fin_period_id,
-        filing_frequency=org_profile.filing_frequency,
+        filing_frequency=tax_period_freq,
         gstin_snapshot=org_profile.gstin,
         readiness_snapshot=readiness.model_dump(mode="json"),
         last_prepared_at=utcnow(),
@@ -2052,7 +2064,9 @@ async def compute_gst_period_summary(
     period: str,
 ) -> GstPeriodSummaryResponse:
     """Return full composite GST compliance workspace state for a tenant & period."""
-    readiness = await get_gst_readiness(session, organization_id=organization_id, period=period)
+    readiness = await get_gst_readiness(
+        session, organization_id=organization_id, period=period, persist_period=False
+    )
     drafts = await list_tax_return_drafts(session, organization_id=organization_id, period=period)
     recon = await get_latest_tax_reconciliation(
         session, organization_id=organization_id, period=period

@@ -437,6 +437,7 @@ async def test_multi_tenant_concurrent_workers_and_cli_validation() -> None:
         DB_SCHEMA="relay_prod",
         DATABASE_URL="postgresql+asyncpg://u:p@db.example.com:5432/postgres?sslmode=require",
         EMAIL_PROVIDER="resend",
+        _env_file=None,
     )
     assert validate_worker_startup_settings(prod_email_settings, mode="email") == []
     assert validate_worker_startup_settings(prod_email_settings, mode="tasks") != []

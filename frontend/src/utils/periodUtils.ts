@@ -195,3 +195,37 @@ export function resolveInitialAccountingPeriod(params: {
     invalidPreferredPeriod,
   };
 }
+
+export interface PeriodDateBounds {
+  periodCode: string;
+  startDate: string;
+  endDate: string;
+  defaultDate: string;
+}
+
+/**
+ * Compute start, end, and mid-period default ISO dates (`YYYY-MM-DD`) for a
+ * financial period code (`YYYY-MM`), falling back dynamically to the current
+ * calendar month when `periodCode` is empty or invalid.
+ */
+export function getPeriodDateBounds(
+  periodCode?: string | null,
+  now?: Date,
+): PeriodDateBounds {
+  const trimmed = periodCode?.trim() ?? "";
+  const resolvedPeriod = isValidPeriodCode(trimmed)
+    ? trimmed
+    : getCurrentCalendarPeriodCode(now);
+  const [yearStr, monthStr] = resolvedPeriod.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const endDay = String(daysInMonth).padStart(2, "0");
+
+  return {
+    periodCode: resolvedPeriod,
+    startDate: `${resolvedPeriod}-01`,
+    endDate: `${resolvedPeriod}-${endDay}`,
+    defaultDate: `${resolvedPeriod}-10`,
+  };
+}

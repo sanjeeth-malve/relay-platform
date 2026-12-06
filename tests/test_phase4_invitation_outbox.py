@@ -268,6 +268,26 @@ async def test_invitation_create_resend_cancel_and_outbox_atomicity(
             assert tok_1 not in caplog.text
             assert tok_1 not in json.dumps(inv_data)
 
+            # Verify exact rendered invitation email content (fallback URL + security instructions)
+            from backend.services.email.templates import render_email_template
+
+            rendered = render_email_template(
+                ob1.template_id,
+                ob1.template_vars,
+                template_version=ob1.template_version,
+                sensitive_context=dec1,
+            )
+            assert rendered.subject == "Invitation to review Phase4 Org on RELAY"
+            assert "Owner A" in rendered.text_body
+            assert "Phase4 Org" in rendered.text_body
+            assert "reviewer" in rendered.text_body
+            assert dec1["invitation_url"] in rendered.text_body
+            assert dec1["invitation_url"] in rendered.html_body
+            assert "explicitly confirm acceptance" in rendered.text_body
+            assert "Do not forward" in rendered.html_body
+            assert str(org_a) not in rendered.text_body
+            assert str(inv_id) not in rendered.text_body
+
             # 3. Resend failure (missing crypto) rolls back token rotation
             raw_inv_before = (
                 (
@@ -452,3 +472,35 @@ async def test_invitation_create_resend_cancel_and_outbox_atomicity(
         get_auth_user_verifier().set_transport(None)
         clear_jwks_cache()
         await session.close()
+
+
+def test_build_invitation_url_prefers_frontend_app_url_and_non_local_https_origin() -> None:
+    from backend.api.routes.invitations import _build_invitation_url
+
+    tok = "tok_test_123"
+    s_explicit = Settings(
+        FRONTEND_APP_URL="https://app.relay.example/",
+        CORS_ORIGINS=["http://localhost:5173", "https://fallback.relay.example"],
+        _env_file=None,
+    )
+    assert _build_invitation_url(s_explicit, raw_token=tok) == (
+        "https://app.relay.example/invitations/accept?token=tok_test_123"
+    )
+
+    s_multi_cors = Settings(
+        FRONTEND_APP_URL="",
+        CORS_ORIGINS=[
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "https://relay.vercel.app/",
+        ],
+        _env_file=None,
+    )
+    assert _build_invitation_url(s_multi_cors, raw_token=tok) == (
+        "https://relay.vercel.app/invitations/accept?token=tok_test_123"
+    )
+
+    s_wildcard = Settings(FRONTEND_APP_URL="", CORS_ORIGINS=["*"], _env_file=None)
+    assert _build_invitation_url(s_wildcard, raw_token=tok) == (
+        "https://app.relay.local/invitations/accept?token=tok_test_123"
+    )

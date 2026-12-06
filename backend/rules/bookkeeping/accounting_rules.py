@@ -628,18 +628,23 @@ def build_expense_posting_lines(
     input_gst_account_id: Any,
     payment_account_id: Any,
     memo_prefix: str,
+    cess_amount: Decimal = Decimal("0.00"),
+    round_off: Decimal = Decimal("0.00"),
+    rounding_account_id: Any = None,
 ) -> list[JournalLineInput]:
     """Construct balanced journal lines keeping business expenses and owner drawings separated."""
     total = quantize_money(total_amount)
     taxable = quantize_money(taxable_amount)
-    gst = quantize_money(gst_total)
+    tax_total = quantize_money(gst_total + cess_amount)
+    ro = quantize_money(round_off)
 
     lines: list[JournalLineInput] = []
     if is_business_expense:
-        if quantize_money(taxable + gst) != total:
+        expected = quantize_money(taxable + tax_total + ro)
+        if expected != total:
             raise ValueError(
                 f"Business expense total ({total:.2f}) != "
-                f"taxable ({taxable:.2f}) + gst ({gst:.2f})."
+                f"taxable ({taxable:.2f}) + tax ({tax_total:.2f}) + round_off ({ro:.2f})."
             )
         if taxable > Decimal("0.00"):
             lines.append(
@@ -651,14 +656,28 @@ def build_expense_posting_lines(
                     memo=f"{memo_prefix} - Business Expense",
                 )
             )
-        if gst > Decimal("0.00"):
+        if tax_total > Decimal("0.00"):
             lines.append(
                 JournalLineInput(
                     account_id=input_gst_account_id,
                     party_id=party_id,
-                    debit=gst,
+                    debit=tax_total,
                     credit=Decimal("0.00"),
                     memo=f"{memo_prefix} - Input GST",
+                )
+            )
+        if ro != Decimal("0.00"):
+            abs_ro = abs(ro)
+            target_rounding_acct = (
+                rounding_account_id if rounding_account_id is not None else expense_account_id
+            )
+            lines.append(
+                JournalLineInput(
+                    account_id=target_rounding_acct,
+                    party_id=party_id,
+                    debit=abs_ro if ro > Decimal("0.00") else Decimal("0.00"),
+                    credit=Decimal("0.00") if ro > Decimal("0.00") else abs_ro,
+                    memo=f"{memo_prefix} - Rounding Adjustment",
                 )
             )
         lines.append(
@@ -720,7 +739,20 @@ def validate_balanced_lines(lines: list[JournalLineInput]) -> tuple[Decimal, Dec
 
 def extract_receipt_defaults(
     extraction: DocumentExtractionOut,
-) -> tuple[str, date, Decimal, Decimal, Decimal, Decimal, Decimal, str, bool, float | None]:
+) -> tuple[
+    str,
+    date,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    Decimal,
+    str,
+    bool,
+    float | None,
+]:
     """Extract normalized amounts, currency, and hints from an expense_receipt extraction."""
     if extraction.doc_type != BookkeepingDocType.expense_receipt:
         raise ValueError(
@@ -737,6 +769,8 @@ def extract_receipt_defaults(
     cgst = quantize_money(receipt.cgst_total)
     sgst = quantize_money(receipt.sgst_total)
     igst = quantize_money(receipt.igst_total)
+    cess = quantize_money(receipt.cess_total)
+    round_off = quantize_money(receipt.round_off)
     total = quantize_money(receipt.grand_total)
     currency = (receipt.currency or "INR").strip().upper()
     return (
@@ -746,6 +780,8 @@ def extract_receipt_defaults(
         cgst,
         sgst,
         igst,
+        cess,
+        round_off,
         total,
         currency,
         receipt.is_business_expense_ambiguous,

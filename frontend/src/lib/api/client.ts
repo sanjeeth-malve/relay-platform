@@ -2,7 +2,7 @@ import type { UserRole } from "../../types/api";
 import { buildAuthHeaders, getApiBaseUrl, notifyUnauthorizedResponse } from "./config";
 import { ApiError, parseApiErrorEnvelope } from "./errors";
 
-export const DEFAULT_JSON_TIMEOUT_MS = 30_000;
+export const DEFAULT_JSON_TIMEOUT_MS = 60_000;
 export const DEFAULT_UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface ApiJsonFetchOptions {

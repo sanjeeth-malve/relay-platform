@@ -157,8 +157,19 @@ class Settings(BaseSettings):
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_CORS_ORIGINS)
     )
+    FRONTEND_APP_URL: str = ""
     WORKER_ORGANIZATION_ID: UUID | None = None
     LOG_LEVEL: str = "INFO"
+
+    @field_validator("FRONTEND_APP_URL", mode="before")
+    @classmethod
+    def validate_frontend_app_url(cls, value: object) -> str:
+        """Normalize optional public frontend base URL for email links."""
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("FRONTEND_APP_URL must be a string.")
+        return _normalize_origin(value)
 
     @field_validator("DB_SCHEMA", mode="before")
     @classmethod

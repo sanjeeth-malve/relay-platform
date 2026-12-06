@@ -1623,6 +1623,36 @@ async def execute_task(
 
         if target_period is not None:
 
+            async def _count_close_iter(s: AsyncSession) -> int:
+                return int(
+                    (
+                        await s.execute(
+                            sa.select(sa.func.count())
+                            .select_from(review_items_table)
+                            .where(
+                                review_items_table.c.organization_id == organization_id,
+                                review_items_table.c.action_type
+                                == "bookkeeping.resolve_close_blockers",
+                                review_items_table.c.entity_type == "task",
+                                review_items_table.c.entity_id == task_id,
+                                review_items_table.c.status.notin_(
+                                    (
+                                        "pending",
+                                        "claimed",
+                                        "information_requested",
+                                        "info_submitted",
+                                        "changes_requested",
+                                    )
+                                ),
+                            )
+                        )
+                    ).scalar_one()
+                )
+
+            # Query close iteration in its own read session so `_run_close_uncommitted`
+            # enters `execute_tool` without an autobegun transaction on `s`.
+            close_iter = await _without_tx(factory, _count_close_iter)
+
             async def _run_close_uncommitted(s: AsyncSession) -> dict[str, Any]:
                 with use_bookkeeping_tool_deps(storage_client=storage_client, settings=cfg):
                     close_res = await execute_tool(
@@ -1631,7 +1661,9 @@ async def execute_task(
                             "period": target_period,
                             "document_ids": [str(d) for d in effective_document_ids],
                             "auto_post_eligible": False,
-                            "idempotency_key": f"task-{task_id}-close-{target_period}",
+                            "idempotency_key": (
+                                f"task-{task_id}-close-{target_period}-iter-{close_iter}"
+                            ),
                         },
                         staff_ctx,
                         session=s,

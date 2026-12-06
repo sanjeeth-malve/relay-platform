@@ -28,6 +28,7 @@ import type {
   ExpenseOut,
 } from "../../../types/api";
 import { formatInr } from "../../../utils/inr";
+import { getPeriodDateBounds } from "../../../utils/periodUtils";
 
 export interface InvoicesAndExpensesTabProps {
   organizationId?: string;
@@ -95,9 +96,11 @@ export function InvoicesAndExpensesTab({
   };
 
   // Invoice create form (submits string amounts directly; backend validates GST/math deterministically)
+  const periodDefaultDate = getPeriodDateBounds(selectedPeriodCode).defaultDate;
   const [invDirection, setInvDirection] = useState<"purchase" | "sales">("purchase");
   const [invNumber, setInvNumber] = useState("");
-  const [invDate, setInvDate] = useState("2026-11-10");
+  const [invDate, setInvDate] = useState(periodDefaultDate);
+  const [invDateDirty, setInvDateDirty] = useState(false);
   const [invPartyName, setInvPartyName] = useState("");
   const [invTaxable, setInvTaxable] = useState("1000.00");
   const [invCgst, setInvCgst] = useState("90.00");
@@ -106,9 +109,19 @@ export function InvoicesAndExpensesTab({
 
   // Expense create form
   const [expVendor, setExpVendor] = useState("");
-  const [expDate, setExpDate] = useState("2026-11-10");
+  const [expDate, setExpDate] = useState(periodDefaultDate);
+  const [expDateDirty, setExpDateDirty] = useState(false);
   const [expTaxable, setExpTaxable] = useState("500.00");
   const [expTotal, setExpTotal] = useState("590.00");
+
+  useEffect(() => {
+    if (!invDateDirty) {
+      setInvDate(periodDefaultDate);
+    }
+    if (!expDateDirty) {
+      setExpDate(periodDefaultDate);
+    }
+  }, [expDateDirty, invDateDirty, periodDefaultDate]);
 
   const [confirmAction, setConfirmAction] = useState<
     | null
@@ -236,6 +249,8 @@ export function InvoicesAndExpensesTab({
           cgst_amount: "0.00",
           sgst_amount: "0.00",
           igst_amount: "0.00",
+          cess_amount: "0.00",
+          round_off: "0.00",
           total_amount: expTotal.trim(),
           is_business_expense: true,
           expense_classification: "business",
@@ -807,7 +822,10 @@ export function InvoicesAndExpensesTab({
               type="date"
               aria-label="Invoice date"
               value={invDate}
-              onChange={(e) => setInvDate(e.target.value)}
+              onChange={(e) => {
+                setInvDateDirty(true);
+                setInvDate(e.target.value);
+              }}
               className="h-8 w-full rounded border border-border-default bg-surface-1 px-2 font-mono"
             />
             <div className="grid grid-cols-2 gap-2">
@@ -998,7 +1016,10 @@ export function InvoicesAndExpensesTab({
               type="date"
               aria-label="Expense date"
               value={expDate}
-              onChange={(e) => setExpDate(e.target.value)}
+              onChange={(e) => {
+                setExpDateDirty(true);
+                setExpDate(e.target.value);
+              }}
               className="h-8 w-full rounded border border-border-default bg-surface-1 px-2 font-mono"
             />
             <div className="grid grid-cols-2 gap-2">

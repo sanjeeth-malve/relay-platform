@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import {
   Badge,
@@ -22,6 +22,7 @@ import {
 } from "../../../lib/api";
 import type { JournalEntryOut, JournalLineInput } from "../../../types/api";
 import { formatInr } from "../../../utils/inr";
+import { getPeriodDateBounds } from "../../../utils/periodUtils";
 
 export interface JournalsAndReportsTabProps {
   organizationId?: string;
@@ -39,7 +40,15 @@ export function JournalsAndReportsTab({
   isStaff,
 }: JournalsAndReportsTabProps) {
   const queryClient = useQueryClient();
-  const [entryDate, setEntryDate] = useState("2026-11-10");
+  const periodDefaultDate = getPeriodDateBounds(selectedPeriodCode).defaultDate;
+  const [entryDate, setEntryDate] = useState(periodDefaultDate);
+  const [entryDateDirty, setEntryDateDirty] = useState(false);
+
+  useEffect(() => {
+    if (!entryDateDirty) {
+      setEntryDate(periodDefaultDate);
+    }
+  }, [entryDateDirty, periodDefaultDate]);
   const [memo, setMemo] = useState("");
   const [lines, setLines] = useState<JournalLineInput[]>([
     { account_id: "", debit: "1000.00", credit: "0.00" },
@@ -344,7 +353,10 @@ export function JournalsAndReportsTab({
               type="date"
               aria-label="Journal entry date"
               value={entryDate}
-              onChange={(e) => setEntryDate(e.target.value)}
+              onChange={(e) => {
+                setEntryDateDirty(true);
+                setEntryDate(e.target.value);
+              }}
               className="h-8 w-full rounded border border-border-default bg-surface-1 px-2 font-mono"
             />
             <input

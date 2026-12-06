@@ -195,7 +195,7 @@ export function PeriodsAndCloseTab({
                 </div>
               </div>
               <div className="rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-3 text-xs">
-                <div className="text-text-muted">Pending Reviews</div>
+                <div className="text-text-muted">Bookkeeping Reviews (Period)</div>
                 <div className="mt-1 font-mono text-base font-semibold tabular-nums text-text-primary">
                   {summary.pending_review_count}
                 </div>

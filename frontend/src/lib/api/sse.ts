@@ -393,6 +393,7 @@ export async function subscribeToTaskEvents({
     try {
       const mockMode = isMockModeEnabled(useMocksOverride);
       let response: Response;
+      let hasAuthorizationHeader = false;
 
       if (mockMode && fetchFn === fetch) {
         response = createMockSseResponse({
@@ -417,6 +418,7 @@ export async function subscribeToTaskEvents({
             "Cache-Control": "no-cache",
           },
         );
+        hasAuthorizationHeader = headers.has("Authorization");
         if (lastEventId) {
           headers.set("Last-Event-ID", lastEventId);
         }
@@ -433,7 +435,7 @@ export async function subscribeToTaskEvents({
         const parsedError = parseApiErrorEnvelope(response.status, errorText);
         if (response.status === 401) {
           notifyUnauthorizedResponse({
-            hadBearerToken: accessToken ? true : !isMockModeEnabled(useMocksOverride),
+            hadBearerToken: hasAuthorizationHeader,
           });
         }
         if (isNonRetryableSseHttpStatus(response.status)) {

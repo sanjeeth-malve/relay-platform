@@ -811,3 +811,134 @@ async def test_pg_real_multi_transaction_crash_and_recovery() -> None:
 
 def _raise_pg(stage: str) -> Any:
     raise _PgCrashSim(stage)
+
+
+@pytest.mark.asyncio
+async def test_postgres_tax_summary_readiness_and_prepare_across_all_filing_frequencies() -> None:
+    """Verify monthly, quarterly (QRMP), composition, and none schemes on live PG 17."""
+    from backend.core.errors import ValidationError
+    from backend.db.tax.gst_returns import get_tax_period
+    from backend.services.tax.gst_service import (
+        compute_gst_period_summary,
+        get_gst_readiness,
+        run_gst_reconciliation,
+    )
+
+    period = "2026-12"
+    async with _open_pg_maker() as (_engine, maker, schema):
+        created: list[tuple[UUID, tuple[UUID, ...]]] = []
+        try:
+            for freq in ("monthly", "quarterly", "composition", "none"):
+                org_id = uuid4()
+                rev_id = uuid4()
+                created.append((org_id, (rev_id,)))
+                now = datetime.now(UTC)
+                gstin_val = None if freq == "none" else _unique_org_gstin(org_id)
+                async with maker() as s, s.begin():
+                    await s.execute(
+                        sa.insert(clients_table).values(
+                            id=org_id,
+                            name=f"PG Scheme {freq} {str(org_id)[:6]}",
+                            gstin=gstin_val,
+                            state_code="29",
+                            business_type="pvt_ltd",
+                            filing_frequency=freq,
+                            is_active=True,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
+                    await s.execute(
+                        sa.insert(user_profiles_table).values(
+                            id=rev_id,
+                            organization_id=None,
+                            role="reviewer",
+                            display_name=f"Rev {freq}",
+                            email=f"rev-{freq}-{str(rev_id)[:8]}@test.local",
+                            is_active=True,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
+
+                # GET readiness & summary on empty/unposted period must NOT write tax_periods rows
+                async with maker() as s_ro, s_ro.begin():
+                    readiness = await get_gst_readiness(
+                        s_ro, organization_id=org_id, period=period, persist_period=False
+                    )
+                    summary = await compute_gst_period_summary(
+                        s_ro, organization_id=org_id, period=period
+                    )
+                    tp_after_get = await get_tax_period(s_ro, organization_id=org_id, period=period)
+
+                assert tp_after_get is None
+                assert summary.tax_period is None
+                assert summary.readiness.filing_frequency == freq
+                assert readiness.filing_frequency == freq
+
+                if freq in ("monthly", "quarterly"):
+                    assert readiness.is_ready_for_preparation is True
+                    async with maker() as s_prep, s_prep.begin():
+                        draft = await prepare_gstr1_return(
+                            s_prep,
+                            organization_id=org_id,
+                            period=period,
+                            change_reason=f"Scheme {freq} test",
+                            actor_user_id=rev_id,
+                            actor_role="reviewer",
+                        )
+                        tp_after_prep = await get_tax_period(
+                            s_prep, organization_id=org_id, period=period
+                        )
+                    assert draft.period == period
+                    assert tp_after_prep is not None
+                    expected_tp_freq = "monthly" if freq == "monthly" else "qrmp"
+                    assert tp_after_prep.filing_frequency == expected_tp_freq
+                elif freq == "composition":
+                    assert readiness.is_ready_for_preparation is False
+                    assert any("Composition Scheme" in b for b in readiness.blockers)
+                    with pytest.raises(ValidationError, match="Composition Scheme"):
+                        async with maker() as s_bad, s_bad.begin():
+                            await prepare_gstr1_return(
+                                s_bad,
+                                organization_id=org_id,
+                                period=period,
+                                change_reason="Should fail",
+                                actor_user_id=rev_id,
+                                actor_role="reviewer",
+                            )
+                    with pytest.raises(ValidationError, match="Composition Scheme"):
+                        async with maker() as s_rec, s_rec.begin():
+                            await run_gst_reconciliation(
+                                s_rec,
+                                organization_id=org_id,
+                                period=period,
+                                actor_user_id=rev_id,
+                            )
+                    async with maker() as s_chk:
+                        assert (
+                            await get_tax_period(s_chk, organization_id=org_id, period=period)
+                            is None
+                        )
+                else:  # none
+                    assert readiness.is_ready_for_preparation is False
+                    assert any("not GST-registered" in b for b in readiness.blockers)
+                    assert not any("missing or invalid" in b.lower() for b in readiness.blockers)
+                    with pytest.raises(ValidationError, match="not GST-registered"):
+                        async with maker() as s_bad, s_bad.begin():
+                            await prepare_gstr1_return(
+                                s_bad,
+                                organization_id=org_id,
+                                period=period,
+                                change_reason="Should fail",
+                                actor_user_id=rev_id,
+                                actor_role="reviewer",
+                            )
+                    async with maker() as s_chk:
+                        assert (
+                            await get_tax_period(s_chk, organization_id=org_id, period=period)
+                            is None
+                        )
+        finally:
+            for oid, uids in created:
+                await _cleanup_pg_tax_tenant(maker, schema=schema, org_id=oid, user_ids=uids)

@@ -530,6 +530,8 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     await waitFor(() => {
       expect(screen.getByText(`You have joined ${CLIENT_ORG.name}`)).toBeInTheDocument();
     });
+    expect(screen.getByRole("button", { name: "Open Review Queue" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Review Queue" })).toBeInTheDocument();
   });
 
   it("TeamPage enforces owner-only gating, preserves summary counts across filters, prevents duplicate submits, and renders all delivery badges and 403/409/500 errors", async () => {

@@ -32,9 +32,9 @@ export function BookkeepingWorkspacePage() {
   const [searchParams] = useSearchParams();
   const urlPeriod = searchParams.get("period") ?? "";
   const navigate = useNavigate();
-  const { role, user } = useAuthRole();
+  const { role, user, selectedOrganizationId } = useAuthRole();
   const { preferences } = useUserProfile();
-  const organizationId = user?.organization_id ?? undefined;
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const isMockMode = isMockModeEnabled();
   const isStaff = role === "reviewer" || role === "admin";
 

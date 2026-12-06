@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.errors import ConflictError, NotFoundError
+from backend.core.errors import ConflictError, NotFoundError, ValidationError
 from backend.db.bookkeeping.tables import (
     acquire_org_advisory_lock,
     as_decimal,
@@ -26,6 +26,7 @@ from backend.db.tax.tables import (
     tax_return_drafts_table,
     tax_return_versions_table,
 )
+from backend.rules.gst.gst_compliance_rules import assert_regular_gst_filing_scheme
 from backend.schemas.tax import (
     DiscrepancyResolutionStatus,
     DiscrepancySeverity,
@@ -203,7 +204,7 @@ async def upsert_tax_period(
     organization_id: UUID,
     period: str,
     financial_period_id: UUID | None = None,
-    filing_frequency: str = "monthly",
+    filing_frequency: str | None = None,
     status: TaxFilingWorkflowStatus | None = None,
     gstin_snapshot: str | None = None,
     readiness_snapshot: dict[str, Any] | None = None,
@@ -213,6 +214,13 @@ async def upsert_tax_period(
     await acquire_org_advisory_lock(
         session, namespace="tax_period", organization_id=organization_id
     )
+    normalized_frequency: str | None = None
+    if filing_frequency is not None:
+        try:
+            normalized_frequency = assert_regular_gst_filing_scheme(filing_frequency)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
     now = utcnow()
     existing = (
         (
@@ -236,7 +244,7 @@ async def upsert_tax_period(
                         organization_id=organization_id,
                         period=period,
                         financial_period_id=financial_period_id,
-                        filing_frequency=filing_frequency,
+                        filing_frequency=normalized_frequency or "monthly",
                         status=(status or TaxFilingWorkflowStatus.draft).value,
                         gstin_snapshot=gstin_snapshot,
                         readiness_snapshot=dict(readiness_snapshot or {}),
@@ -255,6 +263,8 @@ async def upsert_tax_period(
     updates: dict[str, Any] = {"updated_at": now}
     if financial_period_id is not None:
         updates["financial_period_id"] = financial_period_id
+    if normalized_frequency is not None:
+        updates["filing_frequency"] = normalized_frequency
     if status is not None:
         updates["status"] = status.value
     if gstin_snapshot is not None:

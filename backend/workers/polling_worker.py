@@ -107,13 +107,6 @@ class WorkerConfig:
             raise ValueError("organization_id must be a valid UUID when provided.")
         if self.mode not in VALID_WORKER_MODES:
             raise ValueError(f"mode must be one of {sorted(VALID_WORKER_MODES)}.")
-            if isinstance(self.organization_id, str) and self.organization_id.strip():
-                try:
-                    object.__setattr__(self, "organization_id", UUID(self.organization_id.strip()))
-                except ValueError as exc:
-                    raise ValueError("organization_id must be a valid UUID.") from exc
-            else:
-                raise ValueError("organization_id must be a valid UUID.")
 
 
 def resolve_worker_organization_scope(
@@ -302,6 +295,8 @@ async def run_worker_once(
 
     async def _heartbeat_loop() -> None:
         nonlocal cancel_reason
+        last_healthy_at = time.monotonic()
+        sleep_seconds = cfg_worker.heartbeat_interval_seconds
         while not stop_heartbeat.is_set():
             if stop_event is not None and stop_event.is_set():
                 cancel_reason = "worker_shutdown"
@@ -312,7 +307,7 @@ async def run_worker_once(
                 wait_tasks.append(asyncio.create_task(stop_event.wait()))
             done, pending = await asyncio.wait(
                 wait_tasks,
-                timeout=cfg_worker.heartbeat_interval_seconds,
+                timeout=sleep_seconds,
                 return_when=asyncio.FIRST_COMPLETED,
             )
             for p in pending:
@@ -327,23 +322,67 @@ async def run_worker_once(
                 break
             if exec_task_coro.done():
                 break
-            async with session_factory() as hb_session, hb_session.begin():
-                held, cancel_req = await heartbeat_task_lease(
-                    hb_session,
-                    organization_id=org_id,
-                    task_id=task_id,
-                    worker_id=cfg_worker.worker_id,
-                    fencing_token=fencing_token,
-                    lease_seconds=cfg_worker.lease_seconds,
+            try:
+                async with session_factory() as hb_session, hb_session.begin():
+                    held, cancel_req = await heartbeat_task_lease(
+                        hb_session,
+                        organization_id=org_id,
+                        task_id=task_id,
+                        worker_id=cfg_worker.worker_id,
+                        fencing_token=fencing_token,
+                        lease_seconds=cfg_worker.lease_seconds,
+                    )
+            except (
+                BadGatewayError,
+                TimeoutError,
+                OperationalError,
+                PostgresError,
+                OSError,
+            ) as hb_exc:
+                elapsed_without_hb = time.monotonic() - last_healthy_at
+                safe_hb_err = sanitize_text(
+                    redact_secrets(str(hb_exc), collect_redaction_secrets(cfg_app)),
+                    settings=cfg_app,
                 )
-                if not held:
+                logger.warning(
+                    "Heartbeat renewal transient failure for task %s (elapsed=%.2fs/%.2fs): %s",
+                    task_id,
+                    elapsed_without_hb,
+                    cfg_worker.lease_seconds,
+                    safe_hb_err,
+                )
+                if elapsed_without_hb >= cfg_worker.lease_seconds * 0.9:
                     cancel_reason = "lease_lost"
                     exec_task_coro.cancel()
                     break
-                if cancel_req:
-                    cancel_reason = "task_cancelled"
-                    exec_task_coro.cancel()
-                    break
+                sleep_seconds = min(
+                    cfg_worker.heartbeat_interval_seconds,
+                    max(0.05, cfg_worker.lease_seconds / 4.0),
+                )
+                continue
+            except Exception as hb_exc:
+                safe_hb_err = sanitize_text(
+                    redact_secrets(str(hb_exc), collect_redaction_secrets(cfg_app)),
+                    settings=cfg_app,
+                )
+                logger.error(
+                    "Heartbeat loop aborted for task %s due to unexpected error: %s",
+                    task_id,
+                    safe_hb_err,
+                )
+                cancel_reason = "lease_lost"
+                exec_task_coro.cancel()
+                break
+            last_healthy_at = time.monotonic()
+            sleep_seconds = cfg_worker.heartbeat_interval_seconds
+            if not held:
+                cancel_reason = "lease_lost"
+                exec_task_coro.cancel()
+                break
+            if cancel_req:
+                cancel_reason = "task_cancelled"
+                exec_task_coro.cancel()
+                break
 
     hb_task = asyncio.create_task(_heartbeat_loop())
     try:
@@ -353,7 +392,9 @@ async def run_worker_once(
     except asyncio.CancelledError:
         if cancel_reason == "lease_lost":
             return True
-        if cancel_reason == "worker_shutdown":
+        if cancel_reason == "worker_shutdown" or (
+            stop_event is not None and stop_event.is_set() and cancel_reason is None
+        ):
             with suppress(StaleTaskLeaseError):
                 async with session_factory() as ss, ss.begin():
                     await release_task_lease_on_shutdown(

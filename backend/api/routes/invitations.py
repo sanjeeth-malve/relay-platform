@@ -94,12 +94,28 @@ def _client_rate_limit_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _build_invitation_url(settings: Settings, *, raw_token: str) -> str:
-    base_origin = (
-        settings.CORS_ORIGINS[0].rstrip("/")
-        if settings.CORS_ORIGINS and settings.CORS_ORIGINS[0] != "*"
-        else "https://app.relay.local"
+def _is_local_origin(origin: str) -> bool:
+    lowered = origin.lower()
+    return (
+        "://localhost" in lowered
+        or "://127.0.0.1" in lowered
+        or "://[::1]" in lowered
+        or lowered.endswith(".local")
     )
+
+
+def _build_invitation_url(settings: Settings, *, raw_token: str) -> str:
+    explicit = settings.FRONTEND_APP_URL.strip().rstrip("/")
+    if explicit and explicit != "*":
+        return f"{explicit}/invitations/accept?token={raw_token}"
+
+    candidates = [o.rstrip("/") for o in settings.CORS_ORIGINS if o and o != "*"]
+    non_local_https = next(
+        (o for o in candidates if o.lower().startswith("https://") and not _is_local_origin(o)),
+        None,
+    )
+    non_local = non_local_https or next((o for o in candidates if not _is_local_origin(o)), None)
+    base_origin = non_local or (candidates[0] if candidates else "https://app.relay.local")
     return f"{base_origin}/invitations/accept?token={raw_token}"
 
 

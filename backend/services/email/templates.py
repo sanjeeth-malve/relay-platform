@@ -141,22 +141,33 @@ def _render_reviewer_invitation(
     assert isinstance(v, ReviewerInvitationVars)
     assert isinstance(sensitive_model, ReviewerInvitationSensitiveContext)
     subject = _strip_crlf(f"Invitation to review {v.organization_name} on RELAY")
+    escaped_url = _esc(sensitive_model.invitation_url)
     text_body = (
         f"Hello,\n\n"
         f"{v.inviter_display_name} has invited you to join {v.organization_name} on RELAY "
         f"as a {v.invited_role}.\n\n"
         f"Accept your invitation here:\n{sensitive_model.invitation_url}\n\n"
+        f"Account & security instructions:\n"
+        f"- Sign in with the invited email address and explicitly confirm acceptance.\n"
+        f"- Do not forward this invitation link.\n"
+        f"- If you were not expecting this invitation, you can safely ignore this email.\n\n"
         f"This invitation expires at {v.expires_at_iso}.\n"
     )
     html_body = (
         '<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;color:#111827;">'
         f"<h2>Reviewer Invitation — {_esc(v.organization_name)}</h2>"
+        "<p>Hello,</p>"
         f"<p><strong>{_esc(v.inviter_display_name)}</strong> has invited you to join "
         f"<strong>{_esc(v.organization_name)}</strong> on RELAY as a "
         f"<strong>{_esc(v.invited_role)}</strong>.</p>"
-        f'<p><a href="{_esc(sensitive_model.invitation_url)}" '
+        f'<p><a href="{escaped_url}" '
         'style="display:inline-block;padding:10px 18px;background:#111827;color:#ffffff;'
         'text-decoration:none;border-radius:6px;">Accept Invitation</a></p>'
+        '<p style="font-size:13px;color:#374151;">If the button above does not work, '
+        f'copy and open this link in your browser:<br><a href="{escaped_url}">{escaped_url}</a></p>'
+        '<p style="font-size:12px;color:#4b5563;">Sign in with the email address that received '
+        "this invitation and explicitly confirm acceptance. Do not forward this link; if you were "
+        "not expecting it, you can safely ignore this email.</p>"
         f'<p style="font-size:12px;color:#6b7280;">Expires: {_esc(v.expires_at_iso)}</p>'
         "</body></html>"
     )

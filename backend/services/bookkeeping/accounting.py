@@ -9,6 +9,7 @@ Global Lock Order (deadlock prevention on PostgreSQL):
 
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -741,7 +742,7 @@ async def revalidate_accounting_invoice(
             else AccountingInvoiceWorkflowStatus.needs_review
         )
     )
-    return await update_accounting_invoice_fields(
+    updated = await update_accounting_invoice_fields(
         session,
         organization_id=organization_id,
         invoice_id=invoice_id,
@@ -757,6 +758,17 @@ async def revalidate_accounting_invoice(
         event_type="invoice.revalidated",
         audit_details={"validation_status": validation_status},
     )
+    if new_workflow != AccountingInvoiceWorkflowStatus.approved:
+        await invalidate_unconsumed_reviews_for_entity(
+            session,
+            organization_id=organization_id,
+            entity_type="accounting_invoice",
+            entity_id=invoice_id,
+            action_type="bookkeeping.post_invoice",
+            reason="invoice_revalidated_requires_review",
+            actor_user_id=actor_user_id,
+        )
+    return updated
 
 
 async def approve_accounting_invoice(
@@ -1153,6 +1165,8 @@ async def create_expense_from_extraction(
             cgst,
             sgst,
             igst,
+            cess,
+            round_off,
             total,
             currency,
             is_ambiguous,
@@ -1186,6 +1200,8 @@ async def create_expense_from_extraction(
         cgst_amount=cgst,
         sgst_amount=sgst,
         igst_amount=igst,
+        cess_amount=cess,
+        round_off=round_off,
         total_amount=total,
         expense_classification=classification,
         is_business_expense=is_business,
@@ -1261,6 +1277,8 @@ async def approve_accounting_expense(
         raise NotFoundError(f"Expense {expense_id} was not found.")
     if exp.posted_journal_id is not None or exp.workflow_status == ExpenseWorkflowStatus.posted:
         raise ConflictError("Expense is already posted.")
+    if exp.workflow_status == ExpenseWorkflowStatus.rejected:
+        raise ConflictError(f"Rejected expense '{exp.vendor_name}' cannot be approved.")
 
     target_class = classification or exp.expense_classification
     if target_class == ExpenseClassification.ambiguous:
@@ -1399,18 +1417,32 @@ async def post_accounting_expense(
         default_code="1010",
     )
 
+    is_biz = (
+        exp.is_business_expense and exp.expense_classification == ExpenseClassification.business
+    )
+    rounding_acct_id: UUID | None = None
+    if is_biz and quantize_money(exp.round_off) != Decimal("0.00"):
+        rounding_acct_id = await _resolve_default_account_id(
+            session,
+            organization_id=organization_id,
+            explicit_id=None,
+            default_code="5910",
+        )
+
     gst_total = quantize_money(exp.cgst_amount + exp.sgst_amount + exp.igst_amount)
     lines = build_expense_posting_lines(
-        is_business_expense=exp.is_business_expense
-        and exp.expense_classification == ExpenseClassification.business,
+        is_business_expense=is_biz,
         taxable_amount=exp.taxable_amount,
         gst_total=gst_total,
+        cess_amount=exp.cess_amount,
+        round_off=exp.round_off,
         total_amount=exp.total_amount,
         party_id=exp.party_id,
         expense_account_id=expense_acct_id,
         drawings_account_id=drawings_acct_id,
         input_gst_account_id=input_gst_id,
         payment_account_id=payment_acct_id,
+        rounding_account_id=rounding_acct_id,
         memo_prefix=exp.vendor_name,
     )
 

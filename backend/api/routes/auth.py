@@ -35,7 +35,9 @@ from backend.rules.gst.onboarding_rules import normalize_and_validate_business_n
 from backend.schemas.bookkeeping import Client
 from backend.schemas.membership import (
     AccountAuthState,
+    BusinessRole,
     MembershipCollection,
+    MembershipStatus,
     OrganizationMembership,
     WorkspaceType,
 )
@@ -531,8 +533,26 @@ async def update_business_profile(
             "Only a business client owner or authorized organization administrator may update "
             "the business name."
         )
+    if current_user.role == Role.client and current_user.active_membership is not None:
+        am = current_user.active_membership
+        if (
+            am.role != BusinessRole.client
+            or am.status != MembershipStatus.active
+            or not am.is_owner
+        ):
+            raise ForbiddenError(
+                "Only the active Client owner or authorized organization administrator may update "
+                "the business name."
+            )
 
     async def _run_update() -> BusinessProfileUpdateOut:
+        from backend.db.memberships import (
+            has_organization_memberships_table,
+            list_user_memberships,
+            organization_memberships_table,
+            verify_organization_membership,
+        )
+
         if settings.AUTH_MODE == "prod":
             target_client = await resolve_authorized_organization_for_actor(
                 session,
@@ -564,6 +584,40 @@ async def update_business_profile(
             )
             if target_org_id is None:
                 raise ForbiddenError("Organization selection is required.")
+
+        if current_user.role == Role.client and await has_organization_memberships_table(session):
+            if settings.AUTH_MODE == "prod":
+                await verify_organization_membership(
+                    session,
+                    user_id=current_user.user_id,
+                    organization_id=target_org_id,
+                    required_role=BusinessRole.client,
+                    require_owner=True,
+                )
+            else:
+                user_mems = await list_user_memberships(
+                    session, user_id=current_user.user_id, include_inactive=True
+                )
+                org_has_owner = (
+                    await session.execute(
+                        sa.select(organization_memberships_table.c.id).where(
+                            organization_memberships_table.c.organization_id == target_org_id,
+                            organization_memberships_table.c.role == BusinessRole.client.value,
+                            organization_memberships_table.c.is_owner.is_(True),
+                            organization_memberships_table.c.status.in_(
+                                [MembershipStatus.active.value, MembershipStatus.suspended.value]
+                            ),
+                        )
+                    )
+                ).first()
+                if user_mems.memberships or org_has_owner is not None:
+                    await verify_organization_membership(
+                        session,
+                        user_id=current_user.user_id,
+                        organization_id=target_org_id,
+                        required_role=BusinessRole.client,
+                        require_owner=True,
+                    )
 
         updated_client, previous_name, changed = await update_authorized_client_business_name(
             session,

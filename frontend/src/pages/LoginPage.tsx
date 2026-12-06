@@ -69,7 +69,14 @@ interface FormAlertState {
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { authStatus, authError, isSupabaseConfigured, refreshAuthMe } = useAuthRole();
+  const {
+    authStatus,
+    authError,
+    isSupabaseConfigured,
+    sessionEmail,
+    refreshAuthMe,
+    requestLogout,
+  } = useAuthRole();
   const motionPreference = useOptionalMotionPreference();
   const reducedMotion = motionPreference?.reducedMotion ?? false;
   const timeline = LANDING_MOTION.loginEntranceSec;
@@ -546,29 +553,44 @@ export function LoginPage() {
                 </div>
               )}
 
-              {formAlert && (
+              {(formAlert ||
+                (isSupabaseConfigured &&
+                  authStatus === "email_verification_required")) && (
                 <div
                   role="alert"
                   aria-live="polite"
                   className={
-                    formAlert.kind === "auth_unavailable"
+                    formAlert?.kind === "auth_unavailable" ||
+                    (!formAlert && authStatus === "email_verification_required")
                       ? "mb-5 rounded-[var(--rl-radius-md)] border border-[var(--rl-color-status-warning)]/30 bg-[var(--rl-color-status-warning-bg)] px-3.5 py-3 text-[13px] leading-relaxed text-[var(--rl-color-status-warning)]"
-                      : formAlert.kind === "success"
+                      : formAlert?.kind === "success"
                         ? "mb-5 rounded-[var(--rl-radius-md)] border border-[var(--rl-color-accent-sage)]/40 bg-[var(--rl-color-accent-sage)]/10 px-3.5 py-3 text-[13px] leading-relaxed text-[var(--rl-color-text-primary)]"
                         : "mb-5 rounded-[var(--rl-radius-md)] border border-[var(--rl-color-status-error)]/35 bg-[var(--rl-color-status-error-bg)] px-3.5 py-3 text-[13px] leading-relaxed text-[var(--rl-color-status-error)]"
                   }
                 >
-                  <p>{formAlert.message}</p>
-                  {pendingVerificationEmail && (
+                  <p>
+                    {formAlert?.message ??
+                      authError ??
+                      `Verify your email address${sessionEmail ? ` (${sessionEmail})` : ""} before accessing RELAY workspaces.`}
+                  </p>
+                  {(pendingVerificationEmail ??
+                    (authStatus === "email_verification_required"
+                      ? (sessionEmail ?? (email.trim() || null))
+                      : null)) && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-3">
                       <button
                         type="button"
                         disabled={isResending}
                         onClick={async () => {
-                          if (isResending) return;
+                          const targetEmail =
+                            pendingVerificationEmail ??
+                            sessionEmail ??
+                            (email.trim() || null);
+                          if (isResending || !targetEmail) return;
                           setIsResending(true);
                           const res = await requestResendVerificationEmail(
-                            pendingVerificationEmail,
+                            targetEmail,
+                            inviteFlowId ? { inviteFlowId } : undefined,
                           );
                           if (!isMountedRef.current) return;
                           setIsResending(false);
@@ -581,6 +603,24 @@ export function LoginPage() {
                       >
                         {isResending ? "Sending..." : "Resend verification email"}
                       </button>
+                      {authStatus === "email_verification_required" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void refreshAuthMe()}
+                            className="text-xs font-medium text-[var(--rl-color-text-primary)] underline underline-offset-2"
+                          >
+                            Refresh verification status
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => requestLogout()}
+                            className="text-xs font-medium text-[var(--rl-color-text-muted)] underline underline-offset-2"
+                          >
+                            Sign out
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>

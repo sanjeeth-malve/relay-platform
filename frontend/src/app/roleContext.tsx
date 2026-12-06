@@ -1154,14 +1154,23 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
     if (role === "admin" || isDevOrMockMode) {
       return ["review.correct", "review.revalidate", "review.approve", "accounting.post"];
     }
-    if (activeMembership) {
-      if (activeMembership.role !== "reviewer" || activeMembership.status !== "active") {
-        return [];
-      }
-      if (Array.isArray(activeMembership.permissions)) {
-        return activeMembership.permissions;
-      }
-      return ["review.correct", "review.revalidate", "review.approve"];
+    // Fail closed in production when no active reviewer membership is loaded.
+    if (!activeMembership) {
+      return [];
+    }
+    if (activeMembership.role !== "reviewer" || activeMembership.status !== "active") {
+      return [];
+    }
+    if (Array.isArray(activeMembership.permissions)) {
+      const valid = new Set<ReviewerPermission>([
+        "review.correct",
+        "review.revalidate",
+        "review.approve",
+        "accounting.post",
+      ]);
+      return activeMembership.permissions.filter((p): p is ReviewerPermission =>
+        valid.has(p),
+      );
     }
     return ["review.correct", "review.revalidate", "review.approve"];
   }, [activeMembership, isDevOrMockMode, role]);

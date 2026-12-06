@@ -124,9 +124,9 @@ function extractionStatusTone(
 
 export function DocumentDetailPage() {
   const { documentId = "" } = useParams<{ documentId: string }>();
-  const { role, user } = useAuthRole();
+  const { role, user, selectedOrganizationId } = useAuthRole();
   const isStaff = role === "reviewer" || role === "admin";
-  const orgId = user?.organization_id ?? undefined;
+  const orgId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const queryClient = useQueryClient();
 
   const [actionBanner, setActionBanner] = useState<{
@@ -135,9 +135,9 @@ export function DocumentDetailPage() {
   } | null>(null);
 
   const docQuery = useQuery({
-    queryKey: ["document", documentId],
+    queryKey: ["document", documentId, orgId],
     enabled: Boolean(documentId),
-    queryFn: () => getDocument(documentId),
+    queryFn: () => getDocument(documentId, { organizationId: orgId }),
   });
 
   const extractionsQuery = useQuery({

@@ -36,33 +36,38 @@ const CANCELLABLE = new Set<TaskStatus>([
 
 export function TaskDetailPage() {
   const { taskId = "" } = useParams();
-  const { role } = useAuthRole();
+  const { role, user, selectedOrganizationId } = useAuthRole();
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const { preferences } = useUserProfile();
   const queryClient = useQueryClient();
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const timelineEndRef = useRef<HTMLDivElement>(null);
 
   const taskQuery = useQuery({
-    queryKey: ["tasks", "detail", taskId],
-    queryFn: () => getTask(taskId),
+    queryKey: ["tasks", "detail", taskId, organizationId],
+    queryFn: () => getTask(taskId, { organizationId }),
     enabled: Boolean(taskId),
   });
 
   const agentRunsQuery = useQuery({
-    queryKey: ["tasks", "runs", taskId],
-    queryFn: () => listTaskAgentRuns(taskId),
+    queryKey: ["tasks", "runs", taskId, organizationId],
+    queryFn: () => listTaskAgentRuns(taskId, { organizationId }),
     enabled: Boolean(taskId),
   });
 
   const toolExecutionsQuery = useQuery({
-    queryKey: ["tasks", "tools", taskId],
-    queryFn: () => listTaskToolExecutions(taskId),
+    queryKey: ["tasks", "tools", taskId, organizationId],
+    queryFn: () => listTaskToolExecutions(taskId, { organizationId }),
     enabled: Boolean(taskId),
   });
 
   const reviewsQuery = useQuery({
-    queryKey: ["reviews", "by-task", taskId],
-    queryFn: () => listReviewQueue({ task_id: taskId, limit: 50 }),
+    queryKey: ["reviews", "by-task", taskId, organizationId],
+    queryFn: () =>
+      listReviewQueue(
+        { task_id: taskId, limit: 50, organization_id: organizationId },
+        { organizationId },
+      ),
     enabled: Boolean(taskId),
   });
 
@@ -78,6 +83,7 @@ export function TaskDetailPage() {
   } = useTaskEvents(taskId, {
     enabled: Boolean(taskId),
     follow: !isTerminal,
+    organizationId,
     onStatusTransition: () => {
       void queryClient.invalidateQueries({ queryKey: ["tasks", "detail", taskId] });
       void queryClient.invalidateQueries({ queryKey: ["tasks", "runs", taskId] });
@@ -99,7 +105,7 @@ export function TaskDetailPage() {
   }, [events.length, preferences.auto_scroll_sse_logs]);
 
   const cancelMutation = useMutation({
-    mutationFn: () => cancelTask(taskId),
+    mutationFn: () => cancelTask(taskId, { organizationId }),
     onSuccess: () => {
       setConfirmCancelOpen(false);
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });

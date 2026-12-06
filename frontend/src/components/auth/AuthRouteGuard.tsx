@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Navigate, useLocation } from "react-router";
+import { Link, Navigate, useLocation } from "react-router";
 import { useAuthRole } from "../../app/roleContext";
 import {
   resolveRequiredRolesForPath,
@@ -230,18 +230,28 @@ export function AuthRouteGuard({ children }: { children: ReactNode }) {
         eyebrow="Role Restricted"
         title="You do not have access to this workspace area"
         description={`The route ${location.pathname} requires ${requiredRoles.join(" or ")} permissions. Your active backend role is ${role}.`}
+        onRetry={() => void refreshAuthMe()}
+        onSignOut={requestLogout}
       >
-        {canRecoverWorkspace && targetWorkspace && (
-          <button
-            type="button"
-            onClick={() => {
-              switchWorkspace(targetWorkspace);
-            }}
-            className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-brand-forest bg-brand-forest px-4 text-xs font-medium text-on-deep transition-colors hover:bg-brand-forest/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+        <div className="flex flex-wrap items-center gap-2.5">
+          {canRecoverWorkspace && targetWorkspace && (
+            <button
+              type="button"
+              onClick={() => {
+                switchWorkspace(targetWorkspace);
+              }}
+              className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-brand-forest bg-brand-forest px-4 text-xs font-medium text-on-deep transition-colors hover:bg-brand-forest/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              Switch to {targetLabel}
+            </button>
+          )}
+          <Link
+            to="/app"
+            className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-elevated px-4 text-xs font-medium text-text-primary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
           >
-            Switch to {targetLabel}
-          </button>
-        )}
+            Return to Workspace
+          </Link>
+        </div>
       </StatusShellCard>
     );
   }

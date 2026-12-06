@@ -23,8 +23,8 @@ import { DOCUMENT_KIND_OPTIONS, validateDocumentUploadFile } from "../../types/d
 
 export function RequestDetailPage() {
   const { reviewId = "" } = useParams();
-  const { role, user } = useAuthRole();
-  const organizationId = user?.organization_id ?? undefined;
+  const { role, user, selectedOrganizationId } = useAuthRole();
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const queryClient = useQueryClient();
 
   const [responseText, setResponseText] = useState("");
@@ -47,12 +47,12 @@ export function RequestDetailPage() {
 
   const documentsQuery = useQuery({
     queryKey: ["documents", "for-request", organizationId],
-    queryFn: () => listDocuments({ limit: 40 }),
+    queryFn: () => listDocuments({ limit: 40 }, { organizationId }),
   });
 
   const uploadMutation = useMutation({
     mutationFn: async (file: File) =>
-      uploadDocuments({ files: [file], kind: uploadKind }),
+      uploadDocuments({ files: [file], kind: uploadKind, organizationId }),
     onSuccess: (uploaded) => {
       const created = uploaded[0];
       if (created) {

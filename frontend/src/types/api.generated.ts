@@ -4072,6 +4072,12 @@ export interface components {
        */
       category_confidence: number;
       /**
+       * Cess Amount
+       * @default 0.00
+       * @example 1000.00
+       */
+      cess_amount: string;
+      /**
        * Cgst Amount
        * @default 0.00
        * @example 1000.00
@@ -4113,6 +4119,12 @@ export interface components {
       /** Period */
       period?: string | null;
       /**
+       * Round Off
+       * @default 0.00
+       * @example 1000.00
+       */
+      round_off: string;
+      /**
        * Sgst Amount
        * @default 0.00
        * @example 1000.00
@@ -4152,6 +4164,12 @@ export interface components {
     ExpenseOut: {
       /** Category Confidence */
       category_confidence: number;
+      /**
+       * Cess Amount
+       * @default 0.00
+       * @example 1000.00
+       */
+      cess_amount: string;
       /**
        * Cgst Amount
        * @example 1000.00
@@ -4217,6 +4235,12 @@ export interface components {
        * @default 0
        */
       reversal_count: number;
+      /**
+       * Round Off
+       * @default 0.00
+       * @example 1000.00
+       */
+      round_off: string;
       /**
        * Sgst Amount
        * @example 1000.00

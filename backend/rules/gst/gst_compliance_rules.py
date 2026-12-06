@@ -43,6 +43,42 @@ from backend.schemas.tax import (
     TaxBreakup,
 )
 
+SUPPORTED_REGULAR_GST_FREQUENCIES: frozenset[str] = frozenset({"monthly", "quarterly", "qrmp"})
+_TAX_PERIOD_FILING_FREQUENCY_MAP: dict[str, str] = {
+    "monthly": "monthly",
+    "quarterly": "qrmp",
+    "qrmp": "qrmp",
+}
+
+
+def resolve_tax_period_filing_frequency(filing_frequency: str | None) -> str | None:
+    """Map an organization's filing scheme to a tax_periods frequency, or None if inapplicable."""
+    if not isinstance(filing_frequency, str):
+        return None
+    return _TAX_PERIOD_FILING_FREQUENCY_MAP.get(filing_frequency.strip().lower())
+
+
+def assert_regular_gst_filing_scheme(filing_frequency: str | None) -> str:
+    """Validate that GSTR-1 / GSTR-3B regular GST workflows apply and return ('monthly'|'qrmp')."""
+    freq = filing_frequency.strip().lower() if isinstance(filing_frequency, str) else ""
+    mapped = _TAX_PERIOD_FILING_FREQUENCY_MAP.get(freq)
+    if mapped is not None:
+        return mapped
+    if freq == "composition":
+        raise ValueError(
+            "Organization is enrolled under the GST Composition Scheme; standard GSTR-1 and "
+            "GSTR-3B return workflows do not apply (CMP-08 / GSTR-4 workflow required)."
+        )
+    if freq == "none":
+        raise ValueError(
+            "Organization is not GST-registered (filing frequency 'none'); "
+            "GSTR-1 and GSTR-3B return preparation and reconciliation do not apply."
+        )
+    raise ValueError(
+        f"Unsupported GST filing frequency '{filing_frequency}' for GSTR-1 and GSTR-3B workflows."
+    )
+
+
 GST_RULE_VERSION = "in-gst-cbic-2026.1"
 GST_RULE_EFFECTIVE_DATE = "2026-04-01"
 # CBIC Notification No. 12/2024-Central Tax (lowered B2CL threshold from 2,50,000 to 1,00,000 INR)
@@ -252,37 +288,104 @@ def validate_tax_period_data(
     """Run deterministic statutory field, GSTIN, POS, tax-split, HSN & duplicate checks."""
     issues: list[GstValidationIssue] = []
     missing_fields: list[str] = []
+    norm_frequency = (org_profile.filing_frequency or "").strip().lower()
 
-    org_gstin_res = validate_gstin(org_profile.gstin)
-    if not org_gstin_res.is_valid:
-        missing_fields.append("organization.gstin")
+    if norm_frequency == "none":
         issues.append(
             GstValidationIssue(
-                code="ORG_GSTIN_INVALID_OR_MISSING",
+                code="NON_GST_FILING_NOT_APPLICABLE",
                 severity=DiscrepancySeverity.critical,
                 source_record_type="organization",
                 source_record_id=str(org_profile.organization_id),
-                field_name="gstin",
-                message=org_gstin_res.message or "Organization GSTIN is missing or invalid.",
-                suggested_fix=(
-                    "Set a valid 15-character organization GSTIN before statutory filing."
-                ),
-            )
-        )
-    elif org_gstin_res.state_code != normalize_state_code(org_profile.state_code):
-        issues.append(
-            GstValidationIssue(
-                code="ORG_STATE_GSTIN_MISMATCH",
-                severity=DiscrepancySeverity.critical,
-                source_record_type="organization",
-                source_record_id=str(org_profile.organization_id),
-                field_name="state_code",
+                field_name="filing_frequency",
                 message=(
-                    f"Organization state code '{org_profile.state_code}' disagrees with GSTIN "
-                    f"prefix '{org_gstin_res.state_code}'."
+                    "Organization is not GST-registered (filing frequency is 'none'); "
+                    "GSTR-1 and GSTR-3B preparation and filing do not apply."
+                ),
+                suggested_fix=(
+                    "No GST returns are required while non-registered; update GST registration "
+                    "in Business Profile if the entity registers under GST."
                 ),
             )
         )
+    else:
+        if norm_frequency == "composition":
+            issues.append(
+                GstValidationIssue(
+                    code="COMPOSITION_SCHEME_GSTR1_3B_UNSUPPORTED",
+                    severity=DiscrepancySeverity.critical,
+                    source_record_type="organization",
+                    source_record_id=str(org_profile.organization_id),
+                    field_name="filing_frequency",
+                    message=(
+                        "Organization is enrolled under the GST Composition Scheme; regular "
+                        "GSTR-1 and GSTR-3B returns do not apply (file CMP-08 / GSTR-4 instead)."
+                    ),
+                    suggested_fix=(
+                        "Composition taxpayers cannot prepare standard GSTR-1/GSTR-3B drafts "
+                        "or claim ITC; use a CMP-08 / GSTR-4 filing workflow."
+                    ),
+                )
+            )
+        elif norm_frequency not in SUPPORTED_REGULAR_GST_FREQUENCIES:
+            issues.append(
+                GstValidationIssue(
+                    code="UNSUPPORTED_FILING_FREQUENCY",
+                    severity=DiscrepancySeverity.critical,
+                    source_record_type="organization",
+                    source_record_id=str(org_profile.organization_id),
+                    field_name="filing_frequency",
+                    message=(
+                        f"Unsupported GST filing frequency '{org_profile.filing_frequency}'; "
+                        "expected 'monthly', 'quarterly'/'qrmp', 'composition', or 'none'."
+                    ),
+                )
+            )
+        elif norm_frequency in ("quarterly", "qrmp"):
+            issues.append(
+                GstValidationIssue(
+                    code="QRMP_QUARTERLY_SCHEME",
+                    severity=DiscrepancySeverity.info,
+                    source_record_type="organization",
+                    source_record_id=str(org_profile.organization_id),
+                    field_name="filing_frequency",
+                    message=(
+                        "Organization is configured for quarterly QRMP GST filing cadence "
+                        "(mapped to QRMP period tracking)."
+                    ),
+                )
+            )
+
+        org_gstin_res = validate_gstin(org_profile.gstin)
+        if not org_gstin_res.is_valid:
+            missing_fields.append("organization.gstin")
+            issues.append(
+                GstValidationIssue(
+                    code="ORG_GSTIN_INVALID_OR_MISSING",
+                    severity=DiscrepancySeverity.critical,
+                    source_record_type="organization",
+                    source_record_id=str(org_profile.organization_id),
+                    field_name="gstin",
+                    message=org_gstin_res.message or "Organization GSTIN is missing or invalid.",
+                    suggested_fix=(
+                        "Set a valid 15-character organization GSTIN before statutory filing."
+                    ),
+                )
+            )
+        elif org_gstin_res.state_code != normalize_state_code(org_profile.state_code):
+            issues.append(
+                GstValidationIssue(
+                    code="ORG_STATE_GSTIN_MISMATCH",
+                    severity=DiscrepancySeverity.critical,
+                    source_record_type="organization",
+                    source_record_id=str(org_profile.organization_id),
+                    field_name="state_code",
+                    message=(
+                        f"Organization state code '{org_profile.state_code}' disagrees with GSTIN "
+                        f"prefix '{org_gstin_res.state_code}'."
+                    ),
+                )
+            )
 
     seen_keys: dict[tuple[str, str, str, str], UUID] = {}
 

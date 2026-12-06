@@ -160,7 +160,9 @@ async def get_gst_readiness_endpoint(
             require_staff=False,
             scope=scope,
         )
-        return await get_gst_readiness(db_session, organization_id=org_id, period=period)
+        return await get_gst_readiness(
+            db_session, organization_id=org_id, period=period, persist_period=False
+        )
 
     return await _run_in_tx(db_session, _op)
 

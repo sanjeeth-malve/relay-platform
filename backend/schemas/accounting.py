@@ -471,6 +471,8 @@ class ExpenseCreate(BaseModel):
     cgst_amount: Money = Decimal("0.00")
     sgst_amount: Money = Decimal("0.00")
     igst_amount: Money = Decimal("0.00")
+    cess_amount: Money = Decimal("0.00")
+    round_off: Money = Decimal("0.00")
     total_amount: Money
     expense_classification: ExpenseClassification = ExpenseClassification.business
     is_business_expense: bool = True
@@ -503,6 +505,8 @@ class ExpenseOut(BaseModel):
     cgst_amount: Money
     sgst_amount: Money
     igst_amount: Money
+    cess_amount: Money = Decimal("0.00")
+    round_off: Money = Decimal("0.00")
     total_amount: Money
     expense_classification: ExpenseClassification
     is_business_expense: bool

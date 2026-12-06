@@ -57,7 +57,27 @@ const TAX_TABS: { id: TaxWorkspaceTab; label: string }[] = [
 ];
 
 import { useWorkspaceShell } from "../../context/WorkspaceShellContext";
-import { getCurrentCalendarPeriodCode, isValidPeriodCode } from "../../utils/periodUtils";
+import {
+  getCurrentCalendarPeriodCode,
+  getPeriodDateBounds,
+  isValidPeriodCode,
+} from "../../utils/periodUtils";
+
+function formatFilingSchemeLabel(freq: string | undefined): string {
+  switch ((freq ?? "").trim().toLowerCase()) {
+    case "monthly":
+      return "Monthly";
+    case "quarterly":
+    case "qrmp":
+      return "Quarterly (QRMP)";
+    case "composition":
+      return "Composition Scheme (CMP-08 / GSTR-4)";
+    case "none":
+      return "Non-GST Registered";
+    default:
+      return freq || "Monthly";
+  }
+}
 
 function formatInr(val: string | number | null | undefined): string {
   if (val === null || val === undefined || val === "") return "INR 0.00";
@@ -101,7 +121,9 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 export function TaxFilingWorkspacePage() {
@@ -413,6 +435,9 @@ export function TaxFilingWorkspacePage() {
 
   const summary = summaryQuery.data;
   const readiness = summary?.readiness;
+  const normalizedFilingScheme = (readiness?.filing_frequency ?? "").trim().toLowerCase();
+  const isRegularGstrUnsupported =
+    normalizedFilingScheme === "none" || normalizedFilingScheme === "composition";
   const g1Draft = summary?.gstr1_draft ?? null;
   const g3bDraft = summary?.gstr3b_draft ?? null;
   const g1Payload = summary?.gstr1_payload ?? null;
@@ -451,6 +476,12 @@ export function TaxFilingWorkspacePage() {
               tone={statusTone(summary?.tax_period?.status ?? "draft")}
               label={`GST Period ${selectedPeriod}: ${summary?.tax_period?.status ?? "draft"}`}
             />
+            {readiness?.filing_frequency && (
+              <Badge
+                tone={isRegularGstrUnsupported ? "warning" : "neutral"}
+                label={`Scheme: ${formatFilingSchemeLabel(readiness.filing_frequency)}`}
+              />
+            )}
             {readiness?.organization_gstin && (
               <Badge tone="neutral" label={`GSTIN ${readiness.organization_gstin}`} />
             )}
@@ -515,21 +546,27 @@ export function TaxFilingWorkspacePage() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
-              disabled={!isStaff || reconcileMutation.isPending}
+              disabled={
+                !isStaff || isRegularGstrUnsupported || reconcileMutation.isPending
+              }
               onClick={() => reconcileMutation.mutate()}
             >
               {reconcileMutation.isPending ? "Reconciling..." : "Run Reconciliation"}
             </Button>
             <Button
               variant={preferredGstReturnView === "gstr1" ? "primary" : "secondary"}
-              disabled={!isStaff || prepareG1Mutation.isPending}
+              disabled={
+                !isStaff || isRegularGstrUnsupported || prepareG1Mutation.isPending
+              }
               onClick={() => prepareG1Mutation.mutate()}
             >
               {prepareG1Mutation.isPending ? "Preparing GSTR-1..." : "Prepare GSTR-1"}
             </Button>
             <Button
               variant={preferredGstReturnView === "gstr3b" ? "primary" : "secondary"}
-              disabled={!isStaff || prepareG3bMutation.isPending}
+              disabled={
+                !isStaff || isRegularGstrUnsupported || prepareG3bMutation.isPending
+              }
               onClick={() => prepareG3bMutation.mutate()}
             >
               {prepareG3bMutation.isPending ? "Preparing GSTR-3B..." : "Prepare GSTR-3B"}
@@ -542,6 +579,13 @@ export function TaxFilingWorkspacePage() {
             </Button>
           </div>
         </div>
+        {isRegularGstrUnsupported && (
+          <p className="mt-2.5 text-xs font-medium text-warning">
+            {normalizedFilingScheme === "composition"
+              ? "Composition Scheme taxpayers file CMP-08 / GSTR-4 rather than standard GSTR-1 and GSTR-3B returns."
+              : "Non-GST organizations (filing frequency 'none') do not file GSTR-1 or GSTR-3B returns."}
+          </p>
+        )}
         {!isStaff && (
           <p className="mt-2.5 text-xs text-text-muted">
             Client read-only view: preparation, reconciliation, and return filing require
@@ -960,7 +1004,7 @@ export function TaxFilingWorkspacePage() {
                   rows={4}
                   value={gstr2bJsonText}
                   onChange={(e) => setGstr2bJsonText(e.target.value)}
-                  placeholder='[{"supplier_gstin":"27AAACT1234A1Z5","invoice_number":"PINV-1","invoice_date":"2026-11-10","taxable_value":"10000.00","cgst":"900.00","sgst":"900.00","igst":"0.00","itc_available":"Y"}]'
+                  placeholder={`[{"supplier_gstin":"27AAACT1234A1Z5","invoice_number":"PINV-1","invoice_date":"${getPeriodDateBounds(selectedPeriod).defaultDate}","taxable_value":"10000.00","cgst":"900.00","sgst":"900.00","igst":"0.00","itc_available":"Y"}]`}
                   className={`${CONTROL_TEXTAREA_CLASS} font-mono text-xs`}
                 />
                 <div>

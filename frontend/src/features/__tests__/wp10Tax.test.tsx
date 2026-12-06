@@ -1,7 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProviders } from "../../app/providers";
+import { AuthRoleProvider } from "../../app/roleContext";
+import { MotionPreferenceProvider } from "../../context/MotionPreferenceContext";
+import { WorkspaceShellProvider } from "../../context/WorkspaceShellContext";
 import { setDevMockRole } from "../../lib/api";
 import { TaxFilingWorkspacePage } from "../tax/TaxFilingWorkspacePage";
 
@@ -833,5 +837,118 @@ describe("WP-10 Tax Preparation & GST Compliance Workspace", () => {
     expect(screen.getByRole("button", { name: /Prepare GSTR-1/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Prepare GSTR-3B/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Run Reconciliation/i })).toBeDisabled();
+  });
+
+  it("renders quarterly (QRMP), composition, and non-GST (none) schemes safely without errors", async () => {
+    (
+      globalThis as unknown as {
+        __RELAY_VITE_ENV__?: {
+          VITE_USE_MOCKS?: string;
+          VITE_API_BASE_URL?: string;
+          DEV?: boolean;
+        };
+      }
+    ).__RELAY_VITE_ENV__ = {
+      VITE_USE_MOCKS: "false",
+      VITE_API_BASE_URL: "http://localhost:8000",
+      DEV: true,
+    };
+    setDevMockRole("reviewer");
+
+    for (const [freq, expectedBadge, expectsDisabled] of [
+      ["quarterly", /Scheme: Quarterly \(QRMP\)/i, false],
+      ["composition", /Scheme: Composition Scheme \(CMP-08 \/ GSTR-4\)/i, true],
+      ["none", /Scheme: Non-GST Registered/i, true],
+    ] as const) {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/v1/auth/me")) return authMeResponse(init);
+        if (url.includes("/api/v1/bookkeeping/periods")) {
+          return jsonResponse([
+            {
+              id: "fp-2026-12",
+              organization_id: "org-1",
+              period_code: "2026-12",
+              name: "December 2026",
+              start_date: "2026-12-01",
+              end_date: "2026-12-31",
+              status: "open",
+            },
+          ]);
+        }
+        if (url.includes("/api/v1/tax/gst/periods")) {
+          return jsonResponse({ items: [], total: 0 });
+        }
+        if (url.includes("/api/v1/tax/gst/summary")) {
+          return jsonResponse({
+            period: "2026-12",
+            tax_period: null,
+            readiness: {
+              organization_id: "org-1",
+              period: "2026-12",
+              organization_gstin: freq === "none" ? null : "29AABCS1429B1ZS",
+              state_code: "29",
+              filing_frequency: freq,
+              bookkeeping_period_status: "open",
+              reconciliation_completed_count: 0,
+              posted_sales_count: 0,
+              posted_purchase_count: 0,
+              posted_expense_count: 0,
+              draft_or_unposted_invoice_count: 0,
+              draft_or_unposted_expense_count: 0,
+              open_critical_discrepancies: 0,
+              is_ready_for_preparation: !expectsDisabled,
+              ready_to_approve: !expectsDisabled,
+              blockers: expectsDisabled
+                ? [`GSTR-1 and GSTR-3B do not apply for scheme ${freq}.`]
+                : [],
+              warnings: [],
+            },
+            gstr1_draft: null,
+            gstr3b_draft: null,
+            gstr1_payload: null,
+            gstr3b_payload: null,
+            latest_reconciliation: null,
+            filing_attempts: [],
+          });
+        }
+        return jsonResponse({ error: { message: `Unhandled ${url}` } }, 404);
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const view = render(
+        <QueryClientProvider client={qc}>
+          <MotionPreferenceProvider>
+            <WorkspaceShellProvider>
+              <AuthRoleProvider>
+                <MemoryRouter initialEntries={["/tax"]}>
+                  <TaxFilingWorkspacePage />
+                </MemoryRouter>
+              </AuthRoleProvider>
+            </WorkspaceShellProvider>
+          </MotionPreferenceProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText(expectedBadge)).toBeInTheDocument();
+      });
+      await waitFor(() => {
+        expect(
+          screen.queryByText(/Unable to Load GST Workspace/i),
+        ).not.toBeInTheDocument();
+      });
+
+      const g1Btn = screen.getByRole("button", { name: /Prepare GSTR-1/i });
+      const g3bBtn = screen.getByRole("button", { name: /Prepare GSTR-3B/i });
+      if (expectsDisabled) {
+        expect(g1Btn).toBeDisabled();
+        expect(g3bBtn).toBeDisabled();
+      } else {
+        expect(g1Btn).not.toBeDisabled();
+        expect(g3bBtn).not.toBeDisabled();
+      }
+      view.unmount();
+    }
   });
 });

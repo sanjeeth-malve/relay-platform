@@ -421,6 +421,7 @@ async def test_guard_rejects_prod_auth_and_unapproved_schemas(
 
     # Direct helper call with settings=None must honor runtime get_settings() AUTH_MODE=prod.
     guard_conn = _FakeSeedConn()
+    monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("AUTH_MODE", "prod")
     monkeypatch.setenv("DB_SCHEMA", "relay_sanjeet")
     get_settings.cache_clear()
@@ -430,6 +431,7 @@ async def test_guard_rejects_prod_auth_and_unapproved_schemas(
     assert guard_conn.execute_calls == []
     assert guard_conn.transactions_started == 0
 
+    monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("DB_SCHEMA", "relay_sanjeet")
     get_settings.cache_clear()

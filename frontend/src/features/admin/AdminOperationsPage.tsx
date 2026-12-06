@@ -26,8 +26,8 @@ import {
 } from "../../lib/api";
 
 export function AdminOperationsPage() {
-  const { role, user } = useAuthRole();
-  const organizationId = user?.organization_id ?? undefined;
+  const { role, user, selectedOrganizationId } = useAuthRole();
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const isAdmin = role === "admin";
   const isMockMode = isMockModeEnabled();
 
@@ -41,7 +41,8 @@ export function AdminOperationsPage() {
 
   const tasksQuery = useQuery({
     queryKey: ["admin", "tasks", organizationId],
-    queryFn: () => listTasks({ limit: 20 }),
+    queryFn: () =>
+      listTasks({ limit: 20, organization_id: organizationId }, { organizationId }),
     enabled: isAdmin,
   });
 
@@ -57,20 +58,21 @@ export function AdminOperationsPage() {
   }, [tasks, selectedTaskId]);
 
   const runsQuery = useQuery({
-    queryKey: ["admin", "task-runs", selectedTaskId],
-    queryFn: () => listTaskAgentRuns(selectedTaskId),
+    queryKey: ["admin", "task-runs", selectedTaskId, organizationId],
+    queryFn: () => listTaskAgentRuns(selectedTaskId, { organizationId }),
     enabled: isAdmin && Boolean(selectedTaskId),
   });
 
   const toolsQuery = useQuery({
-    queryKey: ["admin", "task-tools", selectedTaskId],
-    queryFn: () => listTaskToolExecutions(selectedTaskId),
+    queryKey: ["admin", "task-tools", selectedTaskId, organizationId],
+    queryFn: () => listTaskToolExecutions(selectedTaskId, { organizationId }),
     enabled: isAdmin && Boolean(selectedTaskId),
   });
 
   const reviewsQuery = useQuery({
     queryKey: ["admin", "reviews", organizationId],
-    queryFn: () => listReviewQueue({ limit: 15 }),
+    queryFn: () =>
+      listReviewQueue({ limit: 15, organization_id: organizationId }, { organizationId }),
     enabled: isAdmin,
   });
 

@@ -5,6 +5,7 @@ import { subscribeToTaskEvents, type SseConnectionState } from "./sse";
 export interface UseTaskEventsOptions {
   enabled?: boolean;
   follow?: boolean;
+  organizationId?: string;
   mockDelayMs?: number;
   onStatusTransition?: (status: TaskStatus, event: TaskTimelineEvent) => void;
   onReviewRequired?: (event: TaskTimelineEvent) => void;
@@ -24,6 +25,7 @@ export function useTaskEvents(
   {
     enabled = true,
     follow = true,
+    organizationId,
     mockDelayMs = 80,
     onStatusTransition,
     onReviewRequired,
@@ -62,6 +64,7 @@ export function useTaskEvents(
       taskId,
       signal: controller.signal,
       follow,
+      organizationId,
       mockDelayMs,
       onStateChange: (state, count) => {
         if (controller.signal.aborted) return;
@@ -94,7 +97,7 @@ export function useTaskEvents(
     return () => {
       controller.abort();
     };
-  }, [taskId, enabled, follow, mockDelayMs]);
+  }, [taskId, enabled, follow, organizationId, mockDelayMs]);
 
   return {
     events,

@@ -288,7 +288,7 @@ async def upload_onboarding_logo(
     if settings.SUPABASE_URL and settings.SUPABASE_SECRET_KEY:
         async with SupabaseStorageClient(settings) as storage:
             await storage.upload_object(
-                object_path=storage_key,
+                path=storage_key,
                 content=raw_bytes,
                 content_type=detected_mime,
             )

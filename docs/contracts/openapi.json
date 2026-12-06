@@ -4708,6 +4708,13 @@
             "title": "Category Confidence",
             "type": "number"
           },
+          "cess_amount": {
+            "default": "0.00",
+            "example": "1000.00",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "title": "Cess Amount",
+            "type": "string"
+          },
           "cgst_amount": {
             "default": "0.00",
             "example": "1000.00",
@@ -4813,6 +4820,13 @@
               }
             ],
             "title": "Period"
+          },
+          "round_off": {
+            "default": "0.00",
+            "example": "1000.00",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "title": "Round Off",
+            "type": "string"
           },
           "sgst_amount": {
             "default": "0.00",
@@ -4929,6 +4943,13 @@
             "minimum": 0.0,
             "title": "Category Confidence",
             "type": "number"
+          },
+          "cess_amount": {
+            "default": "0.00",
+            "example": "1000.00",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "title": "Cess Amount",
+            "type": "string"
           },
           "cgst_amount": {
             "example": "1000.00",
@@ -5103,6 +5124,13 @@
             "minimum": 0.0,
             "title": "Reversal Count",
             "type": "integer"
+          },
+          "round_off": {
+            "default": "0.00",
+            "example": "1000.00",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "title": "Round Off",
+            "type": "string"
           },
           "sgst_amount": {
             "example": "1000.00",

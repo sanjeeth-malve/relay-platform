@@ -28,6 +28,7 @@ import {
   describeError,
   getMonthlyCloseStatus,
   isMockModeEnabled,
+  listBookkeepingReviews,
   listDocuments,
   listFinancialPeriods,
   listReviewQueue,
@@ -85,6 +86,13 @@ export function DashboardFeaturePage() {
     enabled: !mockMode && Boolean(activePeriod?.period_code),
   });
 
+  const bookkeepingReviewsQuery = useQuery({
+    queryKey: ["bookkeeping", "reviews", "pending", "dashboard", organizationId],
+    queryFn: () =>
+      listBookkeepingReviews({ status: "pending", limit: 1 }, { organizationId }),
+    enabled: !mockMode && !periodsQuery.isLoading && !activePeriod?.period_code,
+  });
+
   const startMonthlyCloseMutation = useMutation({
     mutationFn: () =>
       createTask({
@@ -113,7 +121,16 @@ export function DashboardFeaturePage() {
 
   const pendingInfoRequests = infoRequestsQuery.data?.items ?? [];
   const pendingReviews = pendingReviewsQuery.data?.items ?? [];
-  const pendingReviewTotal = pendingReviewsQuery.data?.total ?? pendingReviews.length;
+  const approvalReviewTotal = pendingReviewsQuery.data?.total ?? pendingReviews.length;
+  const bookkeepingReviewTotal = activePeriod?.period_code
+    ? (closeStatusQuery.data?.pending_review_count ?? 0)
+    : (bookkeepingReviewsQuery.data?.total ?? 0);
+  const pendingReviewTotal = approvalReviewTotal + bookkeepingReviewTotal;
+  const isPendingReviewsLoading =
+    pendingReviewsQuery.isLoading ||
+    (activePeriod?.period_code
+      ? closeStatusQuery.isLoading
+      : bookkeepingReviewsQuery.isLoading);
 
   const firstError =
     launchError ??
@@ -122,7 +139,8 @@ export function DashboardFeaturePage() {
     infoRequestsQuery.error ??
     pendingReviewsQuery.error ??
     periodsQuery.error ??
-    closeStatusQuery.error;
+    closeStatusQuery.error ??
+    bookkeepingReviewsQuery.error;
 
   const errorBannerProps = firstError ? describeError(firstError) : null;
 
@@ -319,7 +337,7 @@ export function DashboardFeaturePage() {
 
         <Card
           title="Pending Reviews"
-          subtitle="Consequential approvals & checks"
+          subtitle="HITL approvals & bookkeeping exceptions"
           surface={2}
           action={
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] border border-border-default bg-surface-elevated text-brand-forest">
@@ -330,7 +348,7 @@ export function DashboardFeaturePage() {
         >
           <div className="flex items-baseline justify-between gap-2">
             <span className="rl-figure-tabular font-display text-[30px] leading-none font-semibold text-text-primary">
-              {pendingReviewsQuery.isLoading ? "..." : pendingReviewTotal}
+              {isPendingReviewsLoading ? "..." : pendingReviewTotal}
             </span>
             {isStaff ? (
               <Link
@@ -351,7 +369,20 @@ export function DashboardFeaturePage() {
             )}
           </div>
           <p className="mt-2.5 text-[11.5px] text-text-secondary">
-            {pendingInfoRequests.length} awaiting customer info
+            {approvalReviewTotal} HITL approval{approvalReviewTotal === 1 ? "" : "s"} ·{" "}
+            {pendingInfoRequests.length} awaiting info
+          </p>
+          <p className="mt-1 text-[11.5px] text-text-secondary">
+            <Link
+              to="/bookkeeping/periods"
+              className="font-medium text-brand-forest hover:underline"
+            >
+              {bookkeepingReviewTotal} bookkeeping review
+              {bookkeepingReviewTotal === 1 ? "" : "s"}
+            </Link>{" "}
+            {activePeriod?.period_code
+              ? `(${activePeriod.period_code})`
+              : "(all periods)"}
           </p>
         </Card>
 
@@ -413,7 +444,7 @@ export function DashboardFeaturePage() {
               </div>
               <p className="mt-2.5 text-[11.5px] leading-relaxed text-text-secondary">
                 {closeStatusQuery.data
-                  ? `${closeStatusQuery.data.unposted_journals_count} unposted journals · ${closeStatusQuery.data.pending_review_count} reviews · TB Debits ${formatInr(closeStatusQuery.data.trial_balance.total_debits)}`
+                  ? `${closeStatusQuery.data.unposted_journals_count} unposted journals · ${closeStatusQuery.data.pending_review_count} bookkeeping review${closeStatusQuery.data.pending_review_count === 1 ? "" : "s"} · TB Debits ${formatInr(closeStatusQuery.data.trial_balance.total_debits)}`
                   : `Period ${activePeriod.start_date} to ${activePeriod.end_date}`}
               </p>
             </>

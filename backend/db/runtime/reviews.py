@@ -93,12 +93,6 @@ class _ExpenseReviewEditsModel(BaseModel):
     expense_account_id: UUID | None = None
 
 
-class _BookkeepingLegacyReviewEditsModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    replacement_invoice_id: UUID | None = None
-    bank_account_id: UUID | None = None
-
-
 def _resolve_category_risk_permission(
     *,
     action_type: str,
@@ -2657,12 +2651,6 @@ async def decide_review_item(
             raise BadRequestError(
                 "Expense edits must specify expense_classification and/or expense_account_id."
             )
-    elif bk_id is not None:
-        if edits:
-            try:
-                _BookkeepingLegacyReviewEditsModel.model_validate(edits)
-            except ValidationError as exc:
-                raise BadRequestError(f"Invalid bookkeeping review edits: {exc}") from exc
     else:
         raise BadRequestError(
             f"Review action '{row['action_type']}' does not support inline status='modified' edits."
@@ -3151,7 +3139,7 @@ async def sync_approved_posting_review(
         entity_type=entity_type,
     )
 
-    open_row = (
+    open_rows = (
         (
             await session.execute(
                 sa.select(review_items_table)
@@ -3160,18 +3148,34 @@ async def sync_approved_posting_review(
                     review_items_table.c.action_type == action_type,
                     review_items_table.c.entity_type == entity_type,
                     review_items_table.c.entity_id == entity_id,
-                    review_items_table.c.status.in_(
-                        (
-                            ReviewLifecycleStatus.pending.value,
-                            ReviewLifecycleStatus.claimed.value,
-                        )
-                    ),
+                    review_items_table.c.status.in_(_OPEN_STATUS_VALUES),
                 )
                 .with_for_update()
             )
         )
         .mappings()
-        .first()
+        .all()
+    )
+    for blocker in open_rows:
+        st = str(blocker["status"])
+        if st == ReviewLifecycleStatus.changes_requested.value:
+            raise ConflictError(
+                "Cannot directly approve while a 'changes_requested' review is awaiting "
+                "corrective reprocessing."
+            )
+        if st == ReviewLifecycleStatus.information_requested.value:
+            raise ConflictError(
+                "Cannot directly approve while an 'information_requested' review is awaiting "
+                "customer information."
+            )
+    open_row = next(
+        (
+            r
+            for r in open_rows
+            if str(r["status"])
+            in (ReviewLifecycleStatus.pending.value, ReviewLifecycleStatus.claimed.value)
+        ),
+        None,
     )
     if open_row is not None:
         _assert_not_self_actor(open_row, actor_user_id=decided_by, action="approve")
@@ -3299,6 +3303,42 @@ async def sync_approved_posting_review(
                 session, organization_id=organization_id, task_id=p_task_id, now=now
             )
         return updated
+
+    # Reuse matching active unconsumed approval idempotently before invalidating stale ones.
+    existing_approved = (
+        (
+            await session.execute(
+                sa.select(review_items_table)
+                .where(
+                    review_items_table.c.organization_id == organization_id,
+                    review_items_table.c.action_type == action_type,
+                    review_items_table.c.entity_type == entity_type,
+                    review_items_table.c.entity_id == entity_id,
+                    review_items_table.c.consumed_at.is_(None),
+                    review_items_table.c.status.in_(
+                        (ReviewLifecycleStatus.approved.value, ReviewLifecycleStatus.modified.value)
+                    ),
+                )
+                .order_by(review_items_table.c.proposed_version.desc())
+                .with_for_update()
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if existing_approved is not None:
+        app_exp = ensure_utc(existing_approved.get("expires_at"))
+        is_unexpired = app_exp is None or app_exp > now
+        same_actor = (
+            existing_approved.get("decided_by") is not None
+            and UUID(str(existing_approved["decided_by"])) == decided_by
+        )
+        if (
+            is_unexpired
+            and same_actor
+            and existing_approved["proposed_payload_hash"] == payload_hash
+        ):
+            return existing_approved
 
     # Expire/invalidate stale unconsumed approved records on re-approval.
     await invalidate_unconsumed_reviews_for_entity(

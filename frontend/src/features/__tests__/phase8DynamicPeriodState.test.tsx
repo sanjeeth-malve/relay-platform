@@ -723,4 +723,100 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
       expect(taxSummaryPeriods).toContain("2027-02");
     });
   });
+
+  it("Dashboard reconciles HITL approval queue count and period bookkeeping review count without hiding work", async () => {
+    window.sessionStorage.setItem(`relay_selected_org:${REV_UID}`, ORG_A.id);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user_id: REV_UID,
+              organization_id: ORG_A.id,
+              role: "client",
+              is_active: true,
+              email_verified: true,
+              is_owner: true,
+              profile_completed: true,
+              client: ORG_A,
+              authorized_organizations: [ORG_A],
+              available_workspaces: ["my_business"],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (
+          url.includes("/api/v1/bookkeeping/periods") &&
+          !url.includes("/close-status")
+        ) {
+          return new Response(
+            JSON.stringify([makePeriod(ORG_A.id, "2026-12", "December 2026", "open")]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/close-status")) {
+          return new Response(
+            JSON.stringify({
+              organization_id: ORG_A.id,
+              period: "2026-12",
+              period_status: {
+                client_id: ORG_A.id,
+                has_period_record: true,
+                is_closed: false,
+                is_verified_complete: false,
+                pending_review_items: 1,
+              },
+              unposted_journals_count: 0,
+              pending_review_count: 1,
+              failed_documents_count: 0,
+              failed_extractions_count: 0,
+              deferred_other_period_documents_count: 0,
+              trial_balance: {
+                organization_id: ORG_A.id,
+                period: "2026-12",
+                currency: "INR",
+                total_debits: "0.00",
+                total_credits: "0.00",
+                is_balanced: true,
+                rows: [],
+              },
+              can_close: false,
+              blockers: ["Pending bookkeeping review"],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MotionPreferenceProvider>
+          <WorkspaceShellProvider>
+            <AuthRoleProvider>
+              <MemoryRouter initialEntries={["/app"]}>
+                <DashboardFeaturePage />
+              </MemoryRouter>
+            </AuthRoleProvider>
+          </WorkspaceShellProvider>
+        </MotionPreferenceProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/0 HITL approvals · 0 awaiting info/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/1 bookkeeping review/i).length).toBeGreaterThanOrEqual(
+        2,
+      );
+      expect(screen.getByText(/1 bookkeeping review · TB Debits/i)).toBeInTheDocument();
+    });
+  });
 });

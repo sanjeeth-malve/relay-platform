@@ -241,6 +241,7 @@ class SqliteAsyncSession:
             migrations.append(
                 "20261203040000_sanjeet_bookkeeping_phase5_review_entity_and_locks.sql"
             )
+            migrations.append("20261206050000_sanjeet_bookkeeping_expense_cess_roundoff.sql")
         if load_runtime:
             migrations.append("20261203050000_sanjeet_shared_platform_runtime.sql")
             migrations.append("20261203060000_sanjeet_shared_platform_hardening.sql")

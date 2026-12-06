@@ -17,20 +17,24 @@ import type { ReviewLifecycleStatus } from "../../types/api";
 type RequestViewFilter = "open" | "all";
 
 export function RequestsListPage() {
-  const { user, role } = useAuthRole();
-  const organizationId = user?.organization_id ?? undefined;
+  const { user, role, selectedOrganizationId } = useAuthRole();
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const [filterMode, setFilterMode] = useState<RequestViewFilter>("open");
 
   const queueQuery = useInfiniteQuery({
     queryKey: ["reviews", "customer-requests", organizationId, filterMode],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
-      listReviewQueue({
-        limit: 20,
-        cursor: pageParam,
-        status: filterMode === "open" ? "information_requested" : undefined,
-        category: filterMode === "all" ? "missing_information" : undefined,
-      }),
+      listReviewQueue(
+        {
+          limit: 20,
+          cursor: pageParam,
+          organization_id: organizationId,
+          status: filterMode === "open" ? "information_requested" : undefined,
+          category: filterMode === "all" ? "missing_information" : undefined,
+        },
+        { organizationId },
+      ),
     getNextPageParam: (lastPage) =>
       lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
   });

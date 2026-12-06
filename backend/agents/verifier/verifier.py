@@ -357,6 +357,8 @@ async def verify_task_execution(
             + as_decimal(exp["cgst_amount"])
             + as_decimal(exp["sgst_amount"])
             + as_decimal(exp["igst_amount"])
+            + as_decimal(exp.get("cess_amount") or Decimal("0.00"))
+            + as_decimal(exp.get("round_off") or Decimal("0.00"))
         )
         actual_exp = quantize_money(as_decimal(exp["total_amount"]))
         if expected_exp != actual_exp:

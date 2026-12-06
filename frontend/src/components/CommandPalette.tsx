@@ -7,6 +7,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useNavigate } from "react-router";
+import { useAuthRole } from "../app/roleContext";
+import { resolveRequiredRolesForPath } from "../app/workspaceNavigation";
 import { COMMAND_PALETTE_ITEMS, type CommandDestinationItem } from "../utils/navigation";
 
 export interface CommandPaletteProps {
@@ -21,6 +23,7 @@ export function CommandPalette({
   restoreFocusRef,
 }: CommandPaletteProps) {
   const navigate = useNavigate();
+  const { role } = useAuthRole();
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef(false);
@@ -28,18 +31,27 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
 
+  const roleVisibleItems = useMemo(
+    () =>
+      COMMAND_PALETTE_ITEMS.filter((item) => {
+        const allowed = resolveRequiredRolesForPath(item.path);
+        return !allowed || allowed.includes(role);
+      }),
+    [role],
+  );
+
   const filteredItems = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    if (!normalized) return COMMAND_PALETTE_ITEMS;
+    if (!normalized) return roleVisibleItems;
 
-    return COMMAND_PALETTE_ITEMS.filter(
+    return roleVisibleItems.filter(
       (item) =>
         item.label.toLowerCase().includes(normalized) ||
         item.description.toLowerCase().includes(normalized) ||
         item.path.toLowerCase().includes(normalized) ||
         item.keywords.some((kw) => kw.includes(normalized)),
     );
-  }, [query]);
+  }, [query, roleVisibleItems]);
 
   const safeActiveIndex =
     filteredItems.length === 0 ? -1 : Math.min(activeIndex, filteredItems.length - 1);
@@ -49,7 +61,9 @@ export function CommandPalette({
     const activeItem = filteredItems[safeActiveIndex];
     if (!activeItem) return;
     const optionEl = document.getElementById(`cmd-option-${activeItem.id}`);
-    optionEl?.scrollIntoView({ block: "nearest" });
+    if (typeof optionEl?.scrollIntoView === "function") {
+      optionEl.scrollIntoView({ block: "nearest" });
+    }
   }, [isOpen, safeActiveIndex, filteredItems]);
 
   const handleClose = useCallback(() => {

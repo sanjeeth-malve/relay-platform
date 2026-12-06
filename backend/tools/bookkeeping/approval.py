@@ -170,17 +170,42 @@ def _enum_str(val: object) -> str:
 
 
 def _invoice_payload_snapshot(inv) -> dict[str, object]:
+    lines_snapshot = [
+        {
+            "description": str(getattr(ln, "description", "")),
+            "hsn_code": getattr(ln, "hsn_code", None),
+            "quantity": str(getattr(ln, "quantity", "")),
+            "unit_price": str(getattr(ln, "unit_price", "")),
+            "taxable_value": str(getattr(ln, "taxable_value", "")),
+            "gst_rate": str(getattr(ln, "gst_rate", "")),
+            "cgst": str(getattr(ln, "cgst", "")),
+            "sgst": str(getattr(ln, "sgst", "")),
+            "igst": str(getattr(ln, "igst", "")),
+        }
+        for ln in (getattr(inv, "lines", None) or ())
+    ]
     return {
         "id": str(inv.id),
         "direction": _enum_str(inv.direction),
+        "document_kind": _enum_str(inv.document_kind),
         "invoice_number": inv.invoice_number,
+        "invoice_date": inv.invoice_date.isoformat(),
         "period": inv.period,
+        "currency": inv.currency,
+        "is_reverse_charge": bool(inv.is_reverse_charge),
+        "party_id": str(inv.party_id) if inv.party_id else None,
         "party_name": inv.party_name,
+        "party_gstin": inv.party_gstin,
+        "place_of_supply": inv.place_of_supply,
         "taxable_total": str(inv.taxable_total),
         "cgst_total": str(inv.cgst_total),
         "sgst_total": str(inv.sgst_total),
         "igst_total": str(inv.igst_total),
+        "cess_total": str(inv.cess_total),
+        "tcs_amount": str(inv.tcs_amount),
+        "round_off": str(inv.round_off),
         "grand_total": str(inv.grand_total),
+        "lines": lines_snapshot,
         "validation_status": _enum_str(inv.validation_status),
     }
 
@@ -191,9 +216,16 @@ def _expense_payload_snapshot(exp) -> dict[str, object]:
         "vendor_name": exp.vendor_name,
         "period": exp.period,
         "expense_date": exp.expense_date.isoformat(),
+        "currency": exp.currency,
         "taxable_amount": str(exp.taxable_amount),
+        "cgst_amount": str(exp.cgst_amount),
+        "sgst_amount": str(exp.sgst_amount),
+        "igst_amount": str(exp.igst_amount),
+        "cess_amount": str(getattr(exp, "cess_amount", "0.00")),
+        "round_off": str(getattr(exp, "round_off", "0.00")),
         "total_amount": str(exp.total_amount),
         "expense_classification": _enum_str(exp.expense_classification),
+        "is_business_expense": bool(exp.is_business_expense),
         "expense_account_id": str(exp.expense_account_id) if exp.expense_account_id else None,
         "payment_account_id": str(exp.payment_account_id) if exp.payment_account_id else None,
     }

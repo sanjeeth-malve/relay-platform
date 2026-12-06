@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { Badge, Button, Card, EmptyState, Spinner } from "../../../components/ui";
 import { useUserProfile } from "../../../hooks/useUserProfile";
@@ -21,6 +21,7 @@ import type {
   StatementLineItemOut,
 } from "../../../types/api";
 import { formatInr } from "../../../utils/inr";
+import { getPeriodDateBounds } from "../../../utils/periodUtils";
 
 export interface ReportsTabProps {
   organizationId?: string;
@@ -82,10 +83,19 @@ export function ReportsTab({
 }: ReportsTabProps) {
   const { preferences } = useUserProfile();
   const preferredExportFmt = preferences.default_report_export_format;
+  const periodBounds = getPeriodDateBounds(selectedPeriodCode);
   const [reportType, setReportType] = useState<FinancialReportType>("profit-and-loss");
   const [useCustomDates, setUseCustomDates] = useState(false);
-  const [startDate, setStartDate] = useState("2026-11-01");
-  const [endDate, setEndDate] = useState("2026-11-30");
+  const [startDate, setStartDate] = useState(periodBounds.startDate);
+  const [endDate, setEndDate] = useState(periodBounds.endDate);
+  const [customDatesDirty, setCustomDatesDirty] = useState(false);
+
+  useEffect(() => {
+    if (!customDatesDirty) {
+      setStartDate(periodBounds.startDate);
+      setEndDate(periodBounds.endDate);
+    }
+  }, [customDatesDirty, periodBounds.endDate, periodBounds.startDate]);
   const [asOfDate, setAsOfDate] = useState("");
   const [comparePriorPeriod, setComparePriorPeriod] = useState(true);
   const [includeZeroBalance, setIncludeZeroBalance] = useState(false);
@@ -434,7 +444,10 @@ export function ReportsTab({
                   type="date"
                   aria-label="Report start date"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => {
+                    setCustomDatesDirty(true);
+                    setStartDate(e.target.value);
+                  }}
                   className="h-8 rounded border border-border-default bg-surface-1 px-2 font-mono text-xs"
                 />
               </label>
@@ -444,7 +457,10 @@ export function ReportsTab({
                   type="date"
                   aria-label="Report end date"
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
+                  onChange={(e) => {
+                    setCustomDatesDirty(true);
+                    setEndDate(e.target.value);
+                  }}
                   className="h-8 rounded border border-border-default bg-surface-1 px-2 font-mono text-xs"
                 />
               </label>
