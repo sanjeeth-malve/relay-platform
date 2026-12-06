@@ -42,8 +42,8 @@ const TASK_STATUS_OPTIONS: { value: "all" | TaskStatus; label: string }[] = [
 ];
 
 export function TasksListPage() {
-  const { user } = useAuthRole();
-  const organizationId = user?.organization_id ?? undefined;
+  const { user, selectedOrganizationId } = useAuthRole();
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 

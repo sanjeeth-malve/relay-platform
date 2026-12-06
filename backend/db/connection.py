@@ -194,6 +194,42 @@ def validate_production_database_config(settings: Settings | None = None) -> lis
     return issues
 
 
+def validate_development_database_config(settings: Settings | None = None) -> list[str]:
+    """Return blocking dev DB configuration issues; forbids remote/production hosts."""
+    cfg = settings or get_settings()
+    issues: list[str] = []
+    try:
+        validate_db_schema(cfg.DB_SCHEMA)
+    except ValueError as exc:
+        issues.append(str(exc))
+
+    raw_url = cfg.DATABASE_URL.get_secret_value().strip() if cfg.DATABASE_URL else ""
+    if not raw_url:
+        issues.append("DATABASE_URL is required in AUTH_MODE=dev.")
+        return issues
+
+    try:
+        parsed, _, _ = _parse_asyncpg_url(raw_url)
+    except DatabaseConfigurationError as exc:
+        issues.append(exc.message)
+        return issues
+
+    if not is_local_db_host(parsed.host):
+        issues.append(
+            "AUTH_MODE=dev requires a local PostgreSQL host (localhost, 127.0.0.1, or ::1); "
+            "remote DATABASE_URL hosts are forbidden in dev mode."
+        )
+
+    pool_size = getattr(cfg, "DB_POOL_SIZE", DEFAULT_DB_POOL_SIZE)
+    max_overflow = getattr(cfg, "DB_MAX_OVERFLOW", DEFAULT_DB_MAX_OVERFLOW)
+    if not isinstance(pool_size, int) or isinstance(pool_size, bool) or pool_size < 1:
+        issues.append("DB_POOL_SIZE must be an integer >= 1.")
+    if not isinstance(max_overflow, int) or isinstance(max_overflow, bool) or max_overflow < 0:
+        issues.append("DB_MAX_OVERFLOW must be an integer >= 0.")
+
+    return issues
+
+
 def _merge_connect_args(
     cfg: Settings,
     *,
@@ -277,10 +313,11 @@ def create_db_engine(
 
     # Never enable SQL echo by default so literals/parameters are not leaked to stdout.
     engine_kwargs.setdefault("echo", False)
-    engine_kwargs.setdefault("pool_size", pool_size)
-    engine_kwargs.setdefault("max_overflow", max_overflow)
+    if getattr(engine_kwargs.get("poolclass"), "__name__", None) != "NullPool":
+        engine_kwargs.setdefault("pool_size", pool_size)
+        engine_kwargs.setdefault("max_overflow", max_overflow)
+        engine_kwargs.setdefault("pool_timeout", DEFAULT_DB_POOL_TIMEOUT_SECONDS)
     engine_kwargs.setdefault("pool_recycle", DEFAULT_DB_POOL_RECYCLE_SECONDS)
-    engine_kwargs.setdefault("pool_timeout", DEFAULT_DB_POOL_TIMEOUT_SECONDS)
 
     try:
         return create_async_engine(

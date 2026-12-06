@@ -136,10 +136,10 @@ def test_supported_enums_cover_only_bookkeeping_and_tax() -> None:
     }
 
     agents = {spec.name for spec in discover_agents().list_agents()}
-    assert agents == {"bookkeeping", "supervisor", "tax", "verifier"}
+    assert agents == {"bookkeeping", "email", "supervisor", "tax", "verifier"}
 
     tool_domains = {spec.domain for spec in discover_tools().list_tools()}
-    assert tool_domains == {"bookkeeping", "tax"}
+    assert tool_domains == {"bookkeeping", "email", "tax"}
 
 
 @pytest.mark.parametrize("supported_type", ["monthly_close", "gst_return_prep"])

@@ -56,7 +56,8 @@ const TAX_TABS: { id: TaxWorkspaceTab; label: string }[] = [
   { id: "filing", label: "Approvals & Filings" },
 ];
 
-const DEFAULT_PERIOD = "2026-11";
+import { useWorkspaceShell } from "../../context/WorkspaceShellContext";
+import { getCurrentCalendarPeriodCode, isValidPeriodCode } from "../../utils/periodUtils";
 
 function formatInr(val: string | number | null | undefined): string {
   if (val === null || val === undefined || val === "") return "INR 0.00";
@@ -105,24 +106,56 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 
 export function TaxFilingWorkspacePage() {
   const queryClient = useQueryClient();
-  const { role, user } = useAuthRole();
+  const { role, user, selectedOrganizationId } = useAuthRole();
   const { preferences } = useUserProfile();
-  const organizationId = user?.organization_id ?? undefined;
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const isMockMode = isMockModeEnabled();
   const isStaff = role === "reviewer" || role === "admin";
   const preferredGstReturnView = preferences.default_gst_return_view;
 
+  const {
+    selectedPeriod: shellSelectedPeriod,
+    setSelectedPeriod: setShellSelectedPeriod,
+    periodsStatus,
+  } = useWorkspaceShell();
+
   const [activeTab, setActiveTab] = useState<TaxWorkspaceTab>("overview");
-  const [selectedPeriod, setSelectedPeriod] = useState(
-    () => preferences.default_period ?? DEFAULT_PERIOD,
+  const [selectedPeriod, setSelectedPeriodState] = useState(() =>
+    (periodsStatus === "ready" || periodsStatus === "empty") &&
+    isValidPeriodCode(shellSelectedPeriod)
+      ? shellSelectedPeriod
+      : preferences.default_period && isValidPeriodCode(preferences.default_period)
+        ? preferences.default_period
+        : "",
   );
   const [hasCustomizedPeriod, setHasCustomizedPeriod] = useState(false);
 
+  const setSelectedPeriod = (next: string) => {
+    setHasCustomizedPeriod(true);
+    setSelectedPeriodState(next);
+    setShellSelectedPeriod(next);
+  };
+
   useEffect(() => {
-    if (!hasCustomizedPeriod && preferences.default_period) {
-      setSelectedPeriod(preferences.default_period);
+    if (
+      (periodsStatus === "ready" || periodsStatus === "empty") &&
+      isValidPeriodCode(shellSelectedPeriod) &&
+      shellSelectedPeriod !== selectedPeriod
+    ) {
+      setSelectedPeriodState(shellSelectedPeriod);
     }
-  }, [hasCustomizedPeriod, preferences.default_period]);
+  }, [periodsStatus, shellSelectedPeriod, selectedPeriod]);
+
+  useEffect(() => {
+    if (
+      !hasCustomizedPeriod &&
+      preferences.default_period &&
+      isValidPeriodCode(preferences.default_period) &&
+      periodsStatus === "idle"
+    ) {
+      setSelectedPeriodState(preferences.default_period);
+    }
+  }, [hasCustomizedPeriod, periodsStatus, preferences.default_period]);
   const [gstr2bJsonText, setGstr2bJsonText] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -176,12 +209,30 @@ export function TaxFilingWorkspacePage() {
     );
     if (
       merged.length > 0 &&
-      selectedPeriod === DEFAULT_PERIOD &&
-      !merged.includes(DEFAULT_PERIOD)
+      !hasCustomizedPeriod &&
+      (!selectedPeriod || !merged.includes(selectedPeriod))
     ) {
-      setSelectedPeriod(merged[0]);
+      setSelectedPeriodState(merged[0]);
+      setShellSelectedPeriod(merged[0]);
+    } else if (
+      merged.length === 0 &&
+      !selectedPeriod &&
+      !periodsQuery.isLoading &&
+      !taxPeriodsQuery.isLoading
+    ) {
+      const cal = getCurrentCalendarPeriodCode();
+      setSelectedPeriodState(cal);
+      setShellSelectedPeriod(cal);
     }
-  }, [periodsQuery.data, taxPeriodsQuery.data, selectedPeriod]);
+  }, [
+    periodsQuery.data,
+    periodsQuery.isLoading,
+    taxPeriodsQuery.data,
+    taxPeriodsQuery.isLoading,
+    selectedPeriod,
+    hasCustomizedPeriod,
+    setShellSelectedPeriod,
+  ]);
 
   const summaryQuery = useQuery({
     queryKey: ["tax", "gst", "summary", organizationId, selectedPeriod],

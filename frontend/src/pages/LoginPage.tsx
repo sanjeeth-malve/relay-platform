@@ -13,11 +13,18 @@ import {
   hasVerifiedSession,
   isAuthServiceConfigured,
   requestGoogleSignIn,
+  requestPasswordReset,
+  requestResendVerificationEmail,
   requestWorkspaceSignIn,
   requestWorkspaceSignUp,
   validateLoginCredentials,
   type LoginValidationErrors,
 } from "../utils/authSession";
+import {
+  isValidInviteFlowId,
+  peekTabInviteFlowId,
+  saveTabInviteFlowId,
+} from "../utils/invitationReturn";
 
 function sanitizePostLoginDestination(rawFrom: unknown): string {
   if (typeof rawFrom !== "string") return "/app";
@@ -25,11 +32,25 @@ function sanitizePostLoginDestination(rawFrom: unknown): string {
   if (
     !trimmed.startsWith("/") ||
     trimmed.startsWith("//") ||
-    trimmed.startsWith("/login")
+    trimmed.startsWith("/\\") ||
+    trimmed.includes("\\") ||
+    trimmed.startsWith("/login") ||
+    [...trimmed].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    })
   ) {
     return "/app";
   }
-  return trimmed;
+  try {
+    const parsed = new URL(trimmed, "https://relay.invalid");
+    if (parsed.origin !== "https://relay.invalid") {
+      return "/app";
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/app";
+  }
 }
 
 interface FormAlertState {
@@ -53,15 +74,28 @@ export function LoginPage() {
   const reducedMotion = motionPreference?.reducedMotion ?? false;
   const timeline = LANDING_MOTION.loginEntranceSec;
   const authConfigured = isAuthServiceConfigured();
-  const redirectDestination = sanitizePostLoginDestination(
-    (location.state as { from?: unknown } | null)?.from,
-  );
+  const locationState = location.state as {
+    from?: unknown;
+    inviteFlowId?: unknown;
+  } | null;
+  const inviteFlowId = isValidInviteFlowId(locationState?.inviteFlowId)
+    ? locationState.inviteFlowId.trim()
+    : peekTabInviteFlowId();
+  const redirectDestination = sanitizePostLoginDestination(locationState?.from);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(
+    null,
+  );
   const [authIntent, setAuthIntent] = useState<"signin" | "signup">("signin");
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [isOAuthSubmitting, setIsOAuthSubmitting] = useState(false);
   const [errors, setErrors] = useState<LoginValidationErrors>({});
   const [formAlert, setFormAlert] = useState<FormAlertState | null>(() => {
@@ -98,18 +132,31 @@ export function LoginPage() {
       authStatus === "inactive_account" ||
       authStatus === "no_organization_access"
     ) {
+      if (inviteFlowId) {
+        saveTabInviteFlowId(inviteFlowId);
+        navigate("/invitations/accept", {
+          replace: true,
+          state: { inviteFlowId },
+        });
+        return;
+      }
       navigate(redirectDestination, { replace: true });
     }
-  }, [authStatus, isSupabaseConfigured, navigate, redirectDestination]);
+  }, [authStatus, inviteFlowId, isSupabaseConfigured, navigate, redirectDestination]);
 
   const handleGoogleSignIn = async () => {
     if (isSubmitting || isOAuthSubmitting) return;
     setErrors({});
     setFormAlert(null);
     setIsOAuthSubmitting(true);
+    if (inviteFlowId) {
+      saveTabInviteFlowId(inviteFlowId);
+    }
 
     try {
-      const outcome = await requestGoogleSignIn();
+      const outcome = await requestGoogleSignIn(
+        inviteFlowId ? { inviteFlowId } : undefined,
+      );
       if (!isMountedRef.current) return;
       if (!outcome.ok) {
         setFormAlert({
@@ -136,7 +183,29 @@ export function LoginPage() {
     if (isOAuthSubmitting) return;
 
     const validationErrors = validateLoginCredentials({ email, password });
-    if (validationErrors.email || validationErrors.password) {
+    if (authIntent === "signup") {
+      if (fullName.trim().length < 2) {
+        validationErrors.fullName = "Full name is required (at least 2 characters).";
+      }
+      if (password.length < 8) {
+        validationErrors.password =
+          validationErrors.password ?? "Password must be at least 8 characters.";
+      }
+      if (confirmPassword !== password) {
+        validationErrors.confirmPassword = "Passwords do not match.";
+      }
+      if (!acceptedTerms) {
+        validationErrors.acceptedTerms =
+          "Accept the Terms of Service and Privacy Policy to continue.";
+      }
+    }
+    if (
+      validationErrors.email ||
+      validationErrors.password ||
+      validationErrors.fullName ||
+      validationErrors.confirmPassword ||
+      validationErrors.acceptedTerms
+    ) {
       setErrors(validationErrors);
       setFormAlert(null);
       if (validationErrors.email) {
@@ -150,24 +219,43 @@ export function LoginPage() {
     setErrors({});
     setFormAlert(null);
     setIsSubmitting(true);
+    if (inviteFlowId) {
+      saveTabInviteFlowId(inviteFlowId);
+    }
 
     try {
       const result =
         authIntent === "signup"
-          ? await requestWorkspaceSignUp({ email, password })
+          ? await requestWorkspaceSignUp({
+              email,
+              password,
+              fullName,
+              inviteFlowId,
+            })
           : await requestWorkspaceSignIn({ email, password });
       if (!isMountedRef.current) return;
 
       if (result.status === "authenticated" && hasVerifiedSession()) {
+        setPendingVerificationEmail(null);
         const nextStatus = await refreshAuthMe();
-        navigate(
-          nextStatus === "onboarding_required" ? "/onboarding" : redirectDestination,
-          { replace: true },
-        );
+        if (nextStatus === "onboarding_required") {
+          navigate("/onboarding", { replace: true });
+          return;
+        }
+        if (inviteFlowId) {
+          saveTabInviteFlowId(inviteFlowId);
+          navigate("/invitations/accept", {
+            replace: true,
+            state: { inviteFlowId },
+          });
+          return;
+        }
+        navigate(redirectDestination, { replace: true });
         return;
       }
 
       if (result.status === "verification_required") {
+        setPendingVerificationEmail(email.trim());
         setFormAlert({
           kind: "success",
           message: result.message,
@@ -470,11 +558,64 @@ export function LoginPage() {
                         : "mb-5 rounded-[var(--rl-radius-md)] border border-[var(--rl-color-status-error)]/35 bg-[var(--rl-color-status-error-bg)] px-3.5 py-3 text-[13px] leading-relaxed text-[var(--rl-color-status-error)]"
                   }
                 >
-                  {formAlert.message}
+                  <p>{formAlert.message}</p>
+                  {pendingVerificationEmail && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        disabled={isResending}
+                        onClick={async () => {
+                          if (isResending) return;
+                          setIsResending(true);
+                          const res = await requestResendVerificationEmail(
+                            pendingVerificationEmail,
+                          );
+                          if (!isMountedRef.current) return;
+                          setIsResending(false);
+                          setFormAlert({
+                            kind: res.ok ? "success" : "error",
+                            message: res.message,
+                          });
+                        }}
+                        className="text-xs font-medium text-[var(--rl-color-brand-primary)] underline underline-offset-2 disabled:opacity-60"
+                      >
+                        {isResending ? "Sending..." : "Resend verification email"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
               <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+                {authIntent === "signup" && (
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="login-full-name" className="rl-label">
+                      Full name
+                    </label>
+                    <input
+                      id="login-full-name"
+                      name="fullName"
+                      type="text"
+                      autoComplete="name"
+                      required
+                      value={fullName}
+                      onChange={(event) => {
+                        setFullName(event.target.value);
+                        if (errors.fullName) {
+                          setErrors((prev) => ({ ...prev, fullName: undefined }));
+                        }
+                      }}
+                      placeholder="Meera Deshmukh"
+                      aria-invalid={Boolean(errors.fullName)}
+                      className={`rl-input ${errors.fullName ? "is-error" : ""}`}
+                    />
+                    {errors.fullName && (
+                      <p role="alert" className="rl-field-error">
+                        {errors.fullName}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {/* Work Email */}
                 <motion.div
                   initial={reducedMotion ? false : { opacity: 0, y: 8 }}
@@ -606,7 +747,93 @@ export function LoginPage() {
                       {errors.password}
                     </p>
                   )}
+                  {authIntent === "signin" && authConfigured && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={isResettingPassword}
+                        onClick={async () => {
+                          if (isResettingPassword) return;
+                          setIsResettingPassword(true);
+                          const res = await requestPasswordReset(email);
+                          if (!isMountedRef.current) return;
+                          setIsResettingPassword(false);
+                          setFormAlert({
+                            kind: res.ok ? "success" : "error",
+                            message: res.message,
+                          });
+                        }}
+                        className="text-xs text-[var(--rl-color-text-muted)] underline-offset-2 hover:text-[var(--rl-color-text-primary)] hover:underline disabled:opacity-60"
+                      >
+                        {isResettingPassword ? "Sending reset..." : "Forgot password?"}
+                      </button>
+                    </div>
+                  )}
                 </motion.div>
+
+                {authIntent === "signup" && (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="login-confirm-password" className="rl-label">
+                        Confirm password
+                      </label>
+                      <input
+                        id="login-confirm-password"
+                        name="confirmPassword"
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        required
+                        value={confirmPassword}
+                        onChange={(event) => {
+                          setConfirmPassword(event.target.value);
+                          if (errors.confirmPassword) {
+                            setErrors((prev) => ({
+                              ...prev,
+                              confirmPassword: undefined,
+                            }));
+                          }
+                        }}
+                        placeholder="Re-enter your password"
+                        aria-invalid={Boolean(errors.confirmPassword)}
+                        className={`rl-input ${errors.confirmPassword ? "is-error" : ""}`}
+                      />
+                      {errors.confirmPassword && (
+                        <p role="alert" className="rl-field-error">
+                          {errors.confirmPassword}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--rl-color-text-secondary)]">
+                        <input
+                          id="login-accept-terms"
+                          type="checkbox"
+                          checked={acceptedTerms}
+                          onChange={(event) => {
+                            setAcceptedTerms(event.target.checked);
+                            if (errors.acceptedTerms) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                acceptedTerms: undefined,
+                              }));
+                            }
+                          }}
+                          className="mt-0.5 h-4 w-4 rounded border-[var(--rl-color-border-strong)]"
+                        />
+                        <span>
+                          I agree to the RELAY Terms of Service and Privacy Policy. Public
+                          registration creates a Client business owner account.
+                        </span>
+                      </label>
+                      {errors.acceptedTerms && (
+                        <p role="alert" className="rl-field-error">
+                          {errors.acceptedTerms}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
 
                 {/* Primary Sign in Action — Deep Forest #243B35 */}
                 <motion.div

@@ -58,10 +58,11 @@ export function BookkeepingWorkspacePage() {
     selectedPeriod: shellSelectedPeriod,
     setSelectedPeriod: setShellSelectedPeriod,
     setLivePeriods,
+    periodsStatus,
   } = useWorkspaceShell();
 
   useEffect(() => {
-    if (periods.length === 0) return;
+    if (periodsStatus !== "idle" || periods.length === 0) return;
     setLivePeriods(
       periods.map((p) => ({
         id: p.period_code,
@@ -73,7 +74,7 @@ export function BookkeepingWorkspacePage() {
     return () => {
       setLivePeriods(null);
     };
-  }, [periods, setLivePeriods]);
+  }, [periods, periodsStatus, setLivePeriods]);
 
   const selectPeriod = (nextPeriod: string) => {
     setSelectedPeriodCode(nextPeriod);
@@ -92,10 +93,15 @@ export function BookkeepingWorkspacePage() {
       }
     }
     if (!selectedPeriodCode) {
+      const shellMatch =
+        periodsStatus === "ready" && shellSelectedPeriod
+          ? periods.find((p) => p.period_code === shellSelectedPeriod)
+          : undefined;
       const preferred = preferences.default_period
         ? periods.find((p) => p.period_code === preferences.default_period)
         : undefined;
-      const open = preferred ?? periods.find((p) => p.status === "open") ?? periods[0];
+      const open =
+        shellMatch ?? periods.find((p) => p.status === "open") ?? preferred ?? periods[0];
       if (open) {
         setSelectedPeriodCode(open.period_code);
         setShellSelectedPeriod(open.period_code);
@@ -105,6 +111,8 @@ export function BookkeepingWorkspacePage() {
     periods,
     selectedPeriodCode,
     preferences.default_period,
+    periodsStatus,
+    shellSelectedPeriod,
     urlPeriod,
     setShellSelectedPeriod,
   ]);
@@ -190,7 +198,7 @@ export function BookkeepingWorkspacePage() {
           organizationId={organizationId}
           periods={periods}
           selectedPeriodCode={selectedPeriodCode}
-          onSelectPeriodCode={setSelectedPeriodCode}
+          onSelectPeriodCode={selectPeriod}
           isMockMode={isMockMode}
           isStaff={isStaff}
         />

@@ -19,6 +19,7 @@ describe("Feature auto-registration (AGENTS.md Section 5)", () => {
         "documents",
         "tasks",
         "requests",
+        "team",
         "reviews",
         "bookkeeping",
         "tax",
@@ -37,6 +38,7 @@ describe("Feature auto-registration (AGENTS.md Section 5)", () => {
       "/bookkeeping",
       "/tax",
       "/admin",
+      "/team",
     ]);
   });
 

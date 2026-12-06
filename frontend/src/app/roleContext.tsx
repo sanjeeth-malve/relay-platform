@@ -41,7 +41,10 @@ import type {
   AuthMeResponse,
   ClientBusiness,
   OnboardingStatusOut,
+  OrganizationMembership,
+  ReviewerPermission,
   UserRole,
+  WorkspaceType,
 } from "../types/api";
 import { setVerifiedSessionState } from "../utils/authSession";
 
@@ -50,6 +53,7 @@ export type AuthStatus =
   | "initializing"
   | "mock"
   | "authenticated"
+  | "email_verification_required"
   | "onboarding_required"
   | "unauthenticated"
   | "missing_profile"
@@ -82,9 +86,17 @@ export interface AuthRoleContextValue {
   selectedOrganizationId: string | null;
   selectedOrganization: ClientBusiness | null;
   authorizedOrganizations: readonly ClientBusiness[];
+  reviewerOrganizations: readonly ClientBusiness[];
   requiresOrganizationSelection: boolean;
+  activeWorkspace: WorkspaceType;
+  availableWorkspaces: readonly WorkspaceType[];
+  activeMembership: OrganizationMembership | null;
+  reviewerPermissions: readonly ReviewerPermission[];
+  hasReviewerPermission: (permission: ReviewerPermission) => boolean;
+  isOwner: boolean;
   switchDevRole: (nextRole: UserRole) => void;
   selectOrganization: (orgId: string) => void;
+  switchWorkspace: (workspace: WorkspaceType) => boolean;
   refreshAuthMe: (sessionOverride?: Session | null) => Promise<AuthStatus | void>;
   refreshOnboardingStatus: () => Promise<OnboardingStatusOut | null>;
   completeOnboardingSession: (welcomeMessage?: string) => Promise<void>;
@@ -95,14 +107,19 @@ export interface AuthRoleContextValue {
 }
 
 const ORG_SELECTION_STORAGE_PREFIX = "relay_selected_org:";
+const WORKSPACE_STORAGE_PREFIX = "relay_selected_workspace:";
 
 const DEFAULT_MOCK_USER: AuthMeResponse = {
   user_id: MOCK_CLIENT_USER_ID,
   organization_id: MOCK_CLIENT_ID,
   role: "client",
   is_active: true,
+  email_verified: true,
+  is_owner: true,
+  profile_completed: true,
   client: MOCK_CLIENT_BUSINESS,
   authorized_organizations: [MOCK_CLIENT_BUSINESS],
+  available_workspaces: ["my_business"],
   display_name: "Rohan Mehta (Business Owner)",
   email: "owner@aaravindustrial.in",
 };
@@ -124,9 +141,17 @@ const DEFAULT_ROLE_CONTEXT: AuthRoleContextValue = {
   selectedOrganizationId: null,
   selectedOrganization: null,
   authorizedOrganizations: [],
+  reviewerOrganizations: [],
   requiresOrganizationSelection: false,
+  activeWorkspace: "my_business",
+  availableWorkspaces: [],
+  activeMembership: null,
+  reviewerPermissions: [],
+  hasReviewerPermission: () => false,
+  isOwner: false,
   switchDevRole: () => {},
   selectOrganization: () => {},
+  switchWorkspace: () => false,
   refreshAuthMe: async () => {},
   refreshOnboardingStatus: async () => null,
   completeOnboardingSession: async () => {},
@@ -161,17 +186,45 @@ function writePersistedOrgSelection(userId: string, orgId: string): void {
   }
 }
 
+function workspaceStorageKey(userId: string): string {
+  return `${WORKSPACE_STORAGE_PREFIX}${userId}`;
+}
+
+function readPersistedWorkspace(userId: string): WorkspaceType | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(workspaceStorageKey(userId));
+    return raw === "my_business" || raw === "review_work" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedWorkspace(userId: string, workspace: WorkspaceType): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(workspaceStorageKey(userId), workspace);
+  } catch {
+    // Ignore storage write errors in restricted browsing contexts.
+  }
+}
+
 function clearPersistedOrgSelection(userId?: string | null): void {
   if (typeof window === "undefined") return;
   try {
     if (userId) {
       window.sessionStorage.removeItem(orgStorageKey(userId));
+      window.sessionStorage.removeItem(workspaceStorageKey(userId));
       return;
     }
     const keysToRemove: string[] = [];
     for (let i = 0; i < window.sessionStorage.length; i += 1) {
       const k = window.sessionStorage.key(i);
-      if (k && k.startsWith(ORG_SELECTION_STORAGE_PREFIX)) {
+      if (
+        k &&
+        (k.startsWith(ORG_SELECTION_STORAGE_PREFIX) ||
+          k.startsWith(WORKSPACE_STORAGE_PREFIX))
+      ) {
         keysToRemove.push(k);
       }
     }
@@ -181,6 +234,47 @@ function clearPersistedOrgSelection(userId?: string | null): void {
   } catch {
     // Ignore storage cleanup errors cleanly.
   }
+}
+
+function deriveAvailableWorkspaces(me: AuthMeResponse): readonly WorkspaceType[] {
+  if (Array.isArray(me.available_workspaces) && me.available_workspaces.length > 0) {
+    return me.available_workspaces;
+  }
+  if (me.role === "client") {
+    return ["my_business"];
+  }
+  if (me.role === "reviewer") {
+    return ["review_work"];
+  }
+  return [];
+}
+
+function deriveClientOrganizationId(
+  me: AuthMeResponse,
+  orgList: readonly ClientBusiness[],
+): string | null {
+  const clientMembership = me.memberships?.find(
+    (m) => m.role === "client" && m.status === "active",
+  );
+  if (clientMembership) {
+    return clientMembership.organization_id;
+  }
+  return me.organization_id ?? orgList[0]?.id ?? null;
+}
+
+function deriveReviewerOrganizations(
+  me: AuthMeResponse,
+  orgList: readonly ClientBusiness[],
+): readonly ClientBusiness[] {
+  if (me.memberships && me.memberships.length > 0) {
+    const reviewerOrgIds = new Set(
+      me.memberships
+        .filter((m) => m.role === "reviewer" && m.status === "active")
+        .map((m) => m.organization_id),
+    );
+    return orgList.filter((org) => reviewerOrgIds.has(org.id));
+  }
+  return orgList;
 }
 
 function isValidAuthMeResponse(value: unknown): value is AuthMeResponse {
@@ -320,6 +414,9 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
   const [authorizedOrganizations, setAuthorizedOrganizations] = useState<
     readonly ClientBusiness[]
   >(() => (isMock ? [MOCK_CLIENT_BUSINESS] : []));
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceType>(() =>
+    isDevOrMockMode && getDevRole() === "reviewer" ? "review_work" : "my_business",
+  );
   const [isSignOutDialogOpen, setIsSignOutDialogOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -335,13 +432,39 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
   const applyResolvedAuthMe = useCallback(
     (me: AuthMeResponse, { mockMode }: { mockMode: boolean }): AuthStatus => {
       const orgList = resolveAuthorizedOrgsList(me);
+      const workspaces = deriveAvailableWorkspaces(me);
+      const persistedWorkspace = readPersistedWorkspace(me.user_id);
+      const resolvedWorkspace: WorkspaceType =
+        persistedWorkspace && workspaces.includes(persistedWorkspace)
+          ? persistedWorkspace
+          : me.role === "reviewer" && workspaces.includes("review_work")
+            ? "review_work"
+            : workspaces.includes("my_business")
+              ? "my_business"
+              : (workspaces[0] ?? (me.role === "client" ? "my_business" : "review_work"));
+
       setOnboardingStatus(null);
       setUser(me);
-      setRole(me.role);
       setAuthorizedOrganizations(orgList);
+
+      if (
+        !mockMode &&
+        (me.email_verified === false || me.account_state === "email_unverified")
+      ) {
+        staffOrgHeaderRef.current = null;
+        setRole(me.role);
+        setActiveWorkspace(resolvedWorkspace);
+        setSelectedOrganizationId(null);
+        setVerifiedSessionState(false);
+        setAuthStatus("email_verification_required");
+        setAuthError("Verify your email address before accessing RELAY workspaces.");
+        return "email_verification_required";
+      }
 
       if (me.is_active === false) {
         staffOrgHeaderRef.current = null;
+        setRole(me.role);
+        setActiveWorkspace(resolvedWorkspace);
         setSelectedOrganizationId(null);
         clearPersistedOrgSelection(me.user_id);
         setVerifiedSessionState(true);
@@ -350,9 +473,12 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
         return "inactive_account";
       }
 
-      if (me.role === "client") {
-        staffOrgHeaderRef.current = null;
-        const boundOrg = me.organization_id ?? orgList[0]?.id ?? null;
+      if (resolvedWorkspace === "my_business" && me.role !== "admin") {
+        const boundOrg = deriveClientOrganizationId(me, orgList);
+        const isDualRole = workspaces.includes("review_work");
+        staffOrgHeaderRef.current = isDualRole ? boundOrg : null;
+        setRole("client");
+        setActiveWorkspace("my_business");
         setSelectedOrganizationId(boundOrg);
         if (!boundOrg) {
           setVerifiedSessionState(true);
@@ -369,29 +495,36 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
         return nextStatus;
       }
 
-      if (orgList.length === 0) {
+      const staffOrgs =
+        me.role === "admin" ? orgList : deriveReviewerOrganizations(me, orgList);
+      setRole(me.role === "admin" ? "admin" : "reviewer");
+      setActiveWorkspace("review_work");
+
+      if (staffOrgs.length === 0) {
         staffOrgHeaderRef.current = null;
         setSelectedOrganizationId(null);
         clearPersistedOrgSelection(me.user_id);
         setVerifiedSessionState(true);
         setAuthStatus("no_organization_access");
         setAuthError(
-          "No client organizations are assigned to your staff account yet. Ask an administrator to grant organization membership.",
+          me.role === "reviewer"
+            ? "No active client organizations are assigned to your reviewer account yet. Accept an organization invitation or ask a client owner to invite you."
+            : "No client organizations are assigned to your account yet.",
         );
         return "no_organization_access";
       }
 
       let nextOrgId: string | null;
-      if (orgList.length === 1) {
-        nextOrgId = orgList[0].id;
+      if (staffOrgs.length === 1) {
+        nextOrgId = staffOrgs[0].id;
         writePersistedOrgSelection(me.user_id, nextOrgId);
       } else {
         const persisted = readPersistedOrgSelection(me.user_id);
-        if (persisted && orgList.some((org) => org.id === persisted)) {
+        if (persisted && staffOrgs.some((org) => org.id === persisted)) {
           nextOrgId = persisted;
         } else {
           if (persisted) {
-            clearPersistedOrgSelection(me.user_id);
+            window.sessionStorage.removeItem(orgStorageKey(me.user_id));
           }
           nextOrgId = null;
         }
@@ -425,6 +558,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       clearPersistedOrgSelection(previousUserId);
       setUser(null);
       setRole("client");
+      setActiveWorkspace("my_business");
       setSessionEmail(null);
       setSessionMetadata(null);
       setSelectedOrganizationId(null);
@@ -475,9 +609,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
         typeof session.user?.app_metadata?.provider === "string"
           ? session.user.app_metadata.provider.trim().toLowerCase()
           : null;
-      const emailVerified =
-        session.user?.user_metadata?.email_verified === true ||
-        Boolean(session.user?.email_confirmed_at);
+      const emailVerified = Boolean(session.user?.email_confirmed_at);
       const expiresAt =
         typeof session.expires_at === "number" && Number.isFinite(session.expires_at)
           ? new Date(session.expires_at * 1000).toISOString()
@@ -561,9 +693,25 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
                 }
               }
               if (ob.lifecycle_state === "inactive_or_blocked") {
+                if (ob.role === "reviewer") {
+                  setAuthStatus("no_organization_access");
+                  setAuthError(
+                    ob.message ||
+                      "No active reviewer organization memberships are assigned yet.",
+                  );
+                  return "no_organization_access";
+                }
                 setAuthStatus("inactive_account");
                 setAuthError(ob.message || mapped.message);
                 return "inactive_account";
+              }
+              if (ob.email_verified === false && ob.can_register === false) {
+                setVerifiedSessionState(false);
+                setAuthStatus("email_verification_required");
+                setAuthError(
+                  ob.message || "Verify your email address before continuing onboarding.",
+                );
+                return "email_verification_required";
               }
               if (
                 ob.lifecycle_state === "authenticated_unregistered" ||
@@ -773,12 +921,31 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
     [isDevOrMockMode, queryClient],
   );
 
+  const availableWorkspaces = useMemo<readonly WorkspaceType[]>(() => {
+    if (user) {
+      return deriveAvailableWorkspaces(user);
+    }
+    return role === "client"
+      ? ["my_business"]
+      : role === "reviewer"
+        ? ["review_work"]
+        : [];
+  }, [role, user]);
+
+  const reviewerOrganizations = useMemo<readonly ClientBusiness[]>(() => {
+    if (!user) return [];
+    if (user.role === "admin") return authorizedOrganizations;
+    return deriveReviewerOrganizations(user, authorizedOrganizations);
+  }, [authorizedOrganizations, user]);
+
   const selectOrganization = useCallback(
     (orgId: string) => {
-      if (!user || user.role === "client") {
+      if (!user || role === "client") {
         return;
       }
-      const match = authorizedOrganizations.find((org) => org.id === orgId);
+      const candidates =
+        user.role === "admin" ? authorizedOrganizations : reviewerOrganizations;
+      const match = candidates.find((org) => org.id === orgId);
       if (!match) {
         return;
       }
@@ -792,8 +959,59 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       queryClient?.removeQueries({
         predicate: (query) => query.queryKey[0] !== "auth-me",
       });
+      return true;
     },
-    [authorizedOrganizations, queryClient, user],
+    [authorizedOrganizations, queryClient, reviewerOrganizations, role, user],
+  );
+
+  const switchWorkspace = useCallback(
+    (nextWorkspace: WorkspaceType): boolean => {
+      if (!user || !availableWorkspaces.includes(nextWorkspace)) {
+        return false;
+      }
+      if (nextWorkspace === activeWorkspace) {
+        return false;
+      }
+
+      writePersistedWorkspace(user.user_id, nextWorkspace);
+
+      if (nextWorkspace === "my_business") {
+        const clientOrgId = deriveClientOrganizationId(user, authorizedOrganizations);
+        staffOrgHeaderRef.current = clientOrgId;
+        setActiveWorkspace("my_business");
+        setRole("client");
+        setSelectedOrganizationId(clientOrgId);
+      } else {
+        const revOrgs =
+          user.role === "admin"
+            ? authorizedOrganizations
+            : deriveReviewerOrganizations(user, authorizedOrganizations);
+        let nextOrgId: string | null = null;
+        if (revOrgs.length === 1) {
+          nextOrgId = revOrgs[0].id;
+          writePersistedOrgSelection(user.user_id, nextOrgId);
+        } else {
+          const persisted = readPersistedOrgSelection(user.user_id);
+          if (persisted && revOrgs.some((org) => org.id === persisted)) {
+            nextOrgId = persisted;
+          }
+        }
+        staffOrgHeaderRef.current = nextOrgId;
+        setActiveWorkspace("review_work");
+        setRole(user.role === "admin" ? "admin" : "reviewer");
+        setSelectedOrganizationId(nextOrgId);
+      }
+
+      setSessionEpoch((prev) => prev + 1);
+      void queryClient?.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== "auth-me",
+      });
+      queryClient?.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "auth-me",
+      });
+      return true;
+    },
+    [activeWorkspace, authorizedOrganizations, availableWorkspaces, queryClient, user],
   );
 
   const refreshAuthMe = useCallback(
@@ -907,13 +1125,62 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
     [authorizedOrganizations, selectedOrganizationId],
   );
 
+  const activeMembership = useMemo<OrganizationMembership | null>(() => {
+    if (!user) return null;
+    if (user.memberships && user.memberships.length > 0 && selectedOrganizationId) {
+      const targetRole = activeWorkspace === "my_business" ? "client" : "reviewer";
+      const matched = user.memberships.find(
+        (m) =>
+          m.organization_id === selectedOrganizationId &&
+          m.role === targetRole &&
+          m.status === "active",
+      );
+      if (matched) return matched;
+    }
+    return user.active_membership ?? null;
+  }, [activeWorkspace, selectedOrganizationId, user]);
+
+  const isOwner = useMemo(() => {
+    if (activeMembership) {
+      return activeMembership.role === "client" && activeMembership.is_owner;
+    }
+    return Boolean(user?.is_owner && role === "client");
+  }, [activeMembership, role, user?.is_owner]);
+
+  const reviewerPermissions = useMemo<readonly ReviewerPermission[]>(() => {
+    if (role !== "reviewer" && role !== "admin") {
+      return [];
+    }
+    if (role === "admin" || isDevOrMockMode) {
+      return ["review.correct", "review.revalidate", "review.approve", "accounting.post"];
+    }
+    if (activeMembership) {
+      if (activeMembership.role !== "reviewer" || activeMembership.status !== "active") {
+        return [];
+      }
+      if (Array.isArray(activeMembership.permissions)) {
+        return activeMembership.permissions;
+      }
+      return ["review.correct", "review.revalidate", "review.approve"];
+    }
+    return ["review.correct", "review.revalidate", "review.approve"];
+  }, [activeMembership, isDevOrMockMode, role]);
+
+  const hasReviewerPermission = useCallback(
+    (permission: ReviewerPermission) => reviewerPermissions.includes(permission),
+    [reviewerPermissions],
+  );
+
+  const staffOrgCandidates =
+    user?.role === "admin" ? authorizedOrganizations : reviewerOrganizations;
+
   const requiresOrganizationSelection = useMemo(
     () =>
       authStatus === "authenticated" &&
       (role === "reviewer" || role === "admin") &&
-      authorizedOrganizations.length > 1 &&
+      staffOrgCandidates.length > 1 &&
       selectedOrganizationId === null,
-    [authStatus, authorizedOrganizations.length, role, selectedOrganizationId],
+    [authStatus, role, selectedOrganizationId, staffOrgCandidates.length],
   );
 
   const value = useMemo<AuthRoleContextValue>(
@@ -934,9 +1201,17 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       selectedOrganizationId,
       selectedOrganization,
       authorizedOrganizations,
+      reviewerOrganizations,
       requiresOrganizationSelection,
+      activeWorkspace,
+      availableWorkspaces,
+      activeMembership,
+      reviewerPermissions,
+      hasReviewerPermission,
+      isOwner,
       switchDevRole,
       selectOrganization,
+      switchWorkspace,
       refreshAuthMe,
       refreshOnboardingStatus,
       completeOnboardingSession,
@@ -961,9 +1236,17 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       selectedOrganizationId,
       selectedOrganization,
       authorizedOrganizations,
+      reviewerOrganizations,
       requiresOrganizationSelection,
+      activeWorkspace,
+      availableWorkspaces,
+      activeMembership,
+      reviewerPermissions,
+      hasReviewerPermission,
+      isOwner,
       switchDevRole,
       selectOrganization,
+      switchWorkspace,
       refreshAuthMe,
       refreshOnboardingStatus,
       completeOnboardingSession,

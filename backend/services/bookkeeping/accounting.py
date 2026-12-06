@@ -404,6 +404,7 @@ async def correct_and_revalidate_invoice(
     actor_user_id: UUID,
     actor_role: str,
     sync_shared_review: bool = True,
+    allow_auto_approve: bool = True,
 ) -> AccountingInvoiceOut:
     """Apply pre-posting corrections preserving extracted_snapshot and audit trail."""
     await verify_active_actor_profile(
@@ -547,7 +548,11 @@ async def correct_and_revalidate_invoice(
         duplicate_matches_found=dup_count,
     )
     new_workflow = (
-        AccountingInvoiceWorkflowStatus.approved
+        (
+            AccountingInvoiceWorkflowStatus.approved
+            if allow_auto_approve
+            else AccountingInvoiceWorkflowStatus.draft
+        )
         if validation_status == "valid"
         else AccountingInvoiceWorkflowStatus.needs_review
     )
@@ -629,6 +634,129 @@ async def correct_and_revalidate_invoice(
             actor_user_id=actor_user_id,
         )
     return updated
+
+
+async def revalidate_accounting_invoice(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    invoice_id: UUID,
+    actor_user_id: UUID,
+    actor_role: str,
+) -> AccountingInvoiceOut:
+    """Re-run deterministic validation on an unposted invoice without auto-approving."""
+    await verify_active_actor_profile(
+        session,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        action="revalidate invoices",
+        require_staff=True,
+    )
+    inv = await get_accounting_invoice(
+        session, organization_id=organization_id, invoice_id=invoice_id, for_update=True
+    )
+    if inv is None:
+        raise NotFoundError(f"Invoice {invoice_id} was not found.")
+    if inv.posted_journal_id is not None or inv.workflow_status in (
+        AccountingInvoiceWorkflowStatus.posted,
+        AccountingInvoiceWorkflowStatus.partially_paid,
+        AccountingInvoiceWorkflowStatus.paid,
+        AccountingInvoiceWorkflowStatus.voided,
+    ):
+        raise ConflictError(
+            f"Posted or voided invoice '{inv.invoice_number}' cannot be revalidated."
+        )
+
+    from backend.schemas.accounting import AccountingInvoiceLineInput
+    from backend.schemas.bookkeeping import PartyInfo
+
+    client = await _resolve_client_model(session, organization_id)
+    create_equiv = AccountingInvoiceCreate(
+        direction=inv.direction,
+        document_kind=inv.document_kind,
+        related_invoice_id=inv.related_invoice_id,
+        document_id=inv.document_id,
+        party_id=inv.party_id,
+        party=PartyInfo(
+            name=inv.party_name,
+            gstin=inv.party_gstin,
+            state_code=inv.party_state_code,
+        )
+        if inv.party_name
+        else None,
+        place_of_supply=inv.place_of_supply,
+        invoice_number=inv.invoice_number,
+        invoice_date=inv.invoice_date,
+        due_date=inv.due_date,
+        period=inv.period,
+        currency=inv.currency,
+        is_reverse_charge=inv.is_reverse_charge,
+        taxable_total=inv.taxable_total,
+        cgst_total=inv.cgst_total,
+        sgst_total=inv.sgst_total,
+        igst_total=inv.igst_total,
+        cess_total=inv.cess_total,
+        tcs_amount=inv.tcs_amount,
+        round_off=inv.round_off,
+        grand_total=inv.grand_total,
+        lines=[
+            AccountingInvoiceLineInput(
+                description=line.description,
+                hsn_code=line.hsn_code,
+                quantity=line.quantity,
+                unit_price=line.unit_price,
+                taxable_value=line.taxable_value,
+                gst_rate=line.gst_rate,
+                cgst=line.cgst,
+                sgst=line.sgst,
+                igst=line.igst,
+            )
+            for line in inv.lines
+        ],
+    )
+    dup_count = await count_duplicate_invoices(
+        session,
+        organization_id=organization_id,
+        direction=inv.direction,
+        document_kind=inv.document_kind,
+        normalized_invoice_number=inv.normalized_invoice_number,
+        party_gstin=inv.party_gstin,
+        party_name=inv.party_name,
+        exclude_invoice_id=inv.id,
+    )
+    validation_status, issues, _ = normalize_invoice_payload_and_validate(
+        client=client,
+        payload=create_equiv,
+        field_confidence=1.0,
+        duplicate_matches_found=dup_count,
+    )
+    new_workflow = (
+        inv.workflow_status
+        if inv.workflow_status == AccountingInvoiceWorkflowStatus.approved
+        and validation_status == "valid"
+        else (
+            AccountingInvoiceWorkflowStatus.draft
+            if validation_status == "valid"
+            else AccountingInvoiceWorkflowStatus.needs_review
+        )
+    )
+    return await update_accounting_invoice_fields(
+        session,
+        organization_id=organization_id,
+        invoice_id=invoice_id,
+        updates={
+            "validation_status": validation_status,
+            "validation_issues": issues,
+            "workflow_status": new_workflow.value,
+            "reviewed_by": actor_user_id,
+            "reviewed_at": utcnow(),
+        },
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+        event_type="invoice.revalidated",
+        audit_details={"validation_status": validation_status},
+    )
 
 
 async def approve_accounting_invoice(

@@ -55,12 +55,13 @@ const UUID_PATTERN =
 
 export function ReviewDetailPage() {
   const { reviewId = "" } = useParams();
-  const { role, user } = useAuthRole();
-  const organizationId = user?.organization_id ?? undefined;
+  const { role, user, selectedOrganizationId, hasReviewerPermission } = useAuthRole();
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const queryClient = useQueryClient();
 
   const isStaff = role === "reviewer" || role === "admin";
   const isAdmin = role === "admin";
+  const canApproveReview = hasReviewerPermission("review.approve");
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("proposal");
   const [confirmKind, setConfirmKind] = useState<PendingConfirmKind>(null);
@@ -736,7 +737,16 @@ export function ReviewDetailPage() {
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <Button
                       variant="primary"
-                      disabled={blockedByAdminGate || approveMutation.isPending}
+                      disabled={
+                        blockedByAdminGate ||
+                        !canApproveReview ||
+                        approveMutation.isPending
+                      }
+                      title={
+                        !canApproveReview
+                          ? "Requires review.approve permission for this organization."
+                          : undefined
+                      }
                       onClick={() => setConfirmKind("approve")}
                     >
                       Approve

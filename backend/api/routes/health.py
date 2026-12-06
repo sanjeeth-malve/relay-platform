@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.dependencies import (
     AuthContext,
     get_optional_db_session,
-    require_reviewer,
+    require_ops_access,
     resolve_supabase_jwks_config,
 )
 from backend.core.config import Settings, get_settings
@@ -272,7 +272,7 @@ def _count_or_zero(value: Any) -> int:
     summary="Staff-only operational queue, lease, review backlog, and dependency summary",
 )
 async def health_ops(
-    _current_user: AuthContext = Depends(require_reviewer),
+    _current_user: AuthContext = Depends(require_ops_access),
     settings: Settings = Depends(get_settings),
     session: AsyncSession = Depends(get_db_session),
 ) -> OpsHealthOut:

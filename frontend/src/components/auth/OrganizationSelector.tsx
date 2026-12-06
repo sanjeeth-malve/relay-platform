@@ -11,13 +11,22 @@ export interface OrganizationSelectorProps {
 export function OrganizationSelector({ variant = "header" }: OrganizationSelectorProps) {
   const {
     role,
+    user,
     authorizedOrganizations,
+    reviewerOrganizations,
     selectedOrganizationId,
     selectedOrganization,
     selectOrganization,
   } = useAuthRole();
 
-  if (role === "client" || authorizedOrganizations.length === 0) {
+  const selectableOrgs =
+    user?.role === "admin"
+      ? authorizedOrganizations
+      : reviewerOrganizations.length > 0
+        ? reviewerOrganizations
+        : authorizedOrganizations;
+
+  if (role === "client" || selectableOrgs.length === 0) {
     return null;
   }
 
@@ -40,7 +49,7 @@ export function OrganizationSelector({ variant = "header" }: OrganizationSelecto
         </p>
 
         <ul className="mt-5 space-y-2.5" aria-label="Authorized organizations">
-          {authorizedOrganizations.map((org) => {
+          {selectableOrgs.map((org) => {
             const isSelected = selectedOrganizationId === org.id;
             return (
               <li key={org.id}>
@@ -95,7 +104,7 @@ export function OrganizationSelector({ variant = "header" }: OrganizationSelecto
             Select client organization...
           </option>
         )}
-        {authorizedOrganizations.map((org) => (
+        {selectableOrgs.map((org) => (
           <option key={org.id} value={org.id}>
             {org.name} ({org.gstin})
           </option>

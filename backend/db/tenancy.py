@@ -70,6 +70,26 @@ def _row_to_client(row: Any) -> Client:
     )
 
 
+async def has_staff_organization_memberships_table(session: AsyncSession) -> bool:
+    """Return True when `staff_organization_memberships` exists without aborting an active tx."""
+    if is_postgresql_session(session):
+        row = (
+            await session.execute(
+                sa.text("SELECT to_regclass('staff_organization_memberships') IS NOT NULL")
+            )
+        ).scalar_one_or_none()
+        return bool(row)
+    row = (
+        await session.execute(
+            sa.text(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'staff_organization_memberships'"
+            )
+        )
+    ).first()
+    return row is not None
+
+
 async def get_client_summary_by_id(
     session: AsyncSession,
     *,
@@ -95,6 +115,53 @@ async def verify_staff_org_membership(
     """Verify active staff user_profile + active membership row + active target client."""
     if expected_role not in (Role.reviewer, Role.admin):
         raise ForbiddenError("Staff membership lookup requires reviewer or admin role.")
+
+    if expected_role == Role.admin:
+        from backend.db.memberships import has_organization_memberships_table
+
+        if await has_organization_memberships_table(session):
+            raise ForbiddenError(
+                "Legacy admin accounts do not have organization-scoped business permissions; "
+                "an explicit reviewer membership is required."
+            )
+
+    if expected_role == Role.reviewer:
+        from backend.db.memberships import (
+            has_organization_memberships_table,
+            organization_memberships_table,
+            verify_organization_membership,
+        )
+        from backend.schemas.membership import BusinessRole
+
+        if await has_organization_memberships_table(session):
+            existing_mem = (
+                (
+                    await session.execute(
+                        sa.select(
+                            organization_memberships_table.c.id,
+                            organization_memberships_table.c.status,
+                            organization_memberships_table.c.role,
+                        ).where(
+                            organization_memberships_table.c.user_id == user_id,
+                            organization_memberships_table.c.organization_id == organization_id,
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if existing_mem:
+                _, client_obj = await verify_organization_membership(
+                    session,
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    required_role=BusinessRole.reviewer,
+                    for_share=for_share,
+                )
+                return client_obj
+
+    if not await has_staff_organization_memberships_table(session):
+        raise ForbiddenError("Staff user is not authorized for the requested organization.")
 
     stmt = (
         sa.select(
@@ -148,6 +215,45 @@ async def list_authorized_organizations_for_staff(
     if expected_role not in (Role.reviewer, Role.admin):
         raise ForbiddenError("Only reviewer or admin users may list staff organizations.")
 
+    orgs_by_id: dict[UUID, Client] = {}
+    blocked_org_ids: set[UUID] = set()
+
+    if expected_role == Role.admin:
+        from backend.db.memberships import has_organization_memberships_table
+
+        if await has_organization_memberships_table(session):
+            return []
+
+    if expected_role == Role.reviewer:
+        from backend.db.memberships import (
+            has_organization_memberships_table,
+            list_authorized_organizations_by_membership,
+            organization_memberships_table,
+        )
+        from backend.schemas.membership import BusinessRole, MembershipStatus
+
+        if await has_organization_memberships_table(session):
+            for c in await list_authorized_organizations_by_membership(
+                session, user_id=user_id, role=BusinessRole.reviewer
+            ):
+                orgs_by_id[c.id] = c
+            inactive_rows = (
+                await session.execute(
+                    sa.select(organization_memberships_table.c.organization_id).where(
+                        organization_memberships_table.c.user_id == user_id,
+                        organization_memberships_table.c.status.in_(
+                            [MembershipStatus.suspended.value, MembershipStatus.revoked.value]
+                        ),
+                    )
+                )
+            ).all()
+            for r in inactive_rows:
+                raw_oid = r[0]
+                blocked_org_ids.add(raw_oid if isinstance(raw_oid, UUID) else UUID(str(raw_oid)))
+
+    if not await has_staff_organization_memberships_table(session):
+        return sorted(orgs_by_id.values(), key=lambda c: (c.name, str(c.id)))
+
     stmt = (
         sa.select(clients_table)
         .select_from(
@@ -171,7 +277,11 @@ async def list_authorized_organizations_for_staff(
         .order_by(clients_table.c.name.asc(), clients_table.c.id.asc())
     )
     rows = (await session.execute(stmt)).mappings().all()
-    return [_row_to_client(r) for r in rows]
+    for r in rows:
+        c = _row_to_client(r)
+        if c.id not in blocked_org_ids and c.id not in orgs_by_id:
+            orgs_by_id[c.id] = c
+    return sorted(orgs_by_id.values(), key=lambda c: (c.name, str(c.id)))
 
 
 async def resolve_authorized_organization_for_actor(

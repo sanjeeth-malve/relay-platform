@@ -9,11 +9,16 @@
 export interface LoginCredentialInput {
   email: string;
   password: string;
+  fullName?: string;
+  inviteFlowId?: string | null;
 }
 
 export interface LoginValidationErrors {
   email?: string;
   password?: string;
+  fullName?: string;
+  confirmPassword?: string;
+  acceptedTerms?: string;
 }
 
 export type WorkspaceSignInResult =
@@ -50,8 +55,18 @@ export interface AuthSessionBridge {
   signUpWithPassword?: (
     email: string,
     password: string,
+    fullName?: string,
+    options?: { inviteFlowId?: string | null },
   ) => Promise<WorkspaceSignInResult>;
-  signInWithGoogle: (options?: { redirectTo?: string }) => Promise<GoogleOAuthResult>;
+  resendVerificationEmail?: (
+    email: string,
+    options?: { inviteFlowId?: string | null },
+  ) => Promise<{ ok: boolean; message: string }>;
+  requestPasswordReset?: (email: string) => Promise<{ ok: boolean; message: string }>;
+  signInWithGoogle: (options?: {
+    redirectTo?: string;
+    inviteFlowId?: string | null;
+  }) => Promise<GoogleOAuthResult>;
 }
 
 const WORK_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -220,7 +235,12 @@ export async function requestWorkspaceSignUp(
     };
   }
 
-  const result = await registeredBridge.signUpWithPassword(input.email, input.password);
+  const result = await registeredBridge.signUpWithPassword(
+    input.email.trim(),
+    input.password,
+    input.fullName?.trim() || undefined,
+    input.inviteFlowId ? { inviteFlowId: input.inviteFlowId } : undefined,
+  );
   if (result.status === "authenticated") {
     setVerifiedSessionState(true);
   } else {
@@ -229,11 +249,68 @@ export async function requestWorkspaceSignUp(
   return result;
 }
 
+export async function requestResendVerificationEmail(
+  email: string,
+  options?: { inviteFlowId?: string | null },
+): Promise<{ ok: boolean; message: string }> {
+  const trimmed = email.trim();
+  if (!trimmed || !WORK_EMAIL_PATTERN.test(trimmed)) {
+    return { ok: false, message: "Enter a valid work email address first." };
+  }
+  if (
+    !registeredBridge ||
+    !registeredBridge.resendVerificationEmail ||
+    !isAuthServiceConfigured()
+  ) {
+    return {
+      ok: false,
+      message: "Email verification service is not connected in this environment.",
+    };
+  }
+  try {
+    return await registeredBridge.resendVerificationEmail(trimmed, options);
+  } catch {
+    return {
+      ok: false,
+      message: "Unable to resend verification email right now. Please try again.",
+    };
+  }
+}
+
+export async function requestPasswordReset(
+  email: string,
+): Promise<{ ok: boolean; message: string }> {
+  const trimmed = email.trim();
+  if (!trimmed || !WORK_EMAIL_PATTERN.test(trimmed)) {
+    return { ok: false, message: "Enter a valid work email address first." };
+  }
+  if (
+    !registeredBridge ||
+    !registeredBridge.requestPasswordReset ||
+    !isAuthServiceConfigured()
+  ) {
+    return {
+      ok: false,
+      message: "Password recovery service is not connected in this environment.",
+    };
+  }
+  try {
+    return await registeredBridge.requestPasswordReset(trimmed);
+  } catch {
+    return {
+      ok: true,
+      message:
+        "If an account exists for that email address, a password reset link has been sent.",
+    };
+  }
+}
+
 /**
  * Explicit integration boundary for Google OAuth sign-in via Supabase.
  */
 export async function requestGoogleSignIn(options?: {
   redirectTo?: string;
+  inviteFlowId?: string | null;
 }): Promise<GoogleOAuthResult> {
   if (!registeredBridge || !isAuthServiceConfigured()) {
     return {

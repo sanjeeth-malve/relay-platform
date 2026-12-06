@@ -16,9 +16,11 @@ from backend.api.routes.documents import get_storage_client
 from backend.auth.dependencies import (
     AuthContext,
     RequestScopeInput,
+    assert_reviewer_permission,
     get_current_user,
     get_request_scope_input,
     require_reviewer,
+    require_reviewer_permission,
     resolve_scoped_organization_id,
 )
 from backend.core.config import Settings, get_settings
@@ -110,6 +112,7 @@ from backend.schemas.bookkeeping_workflow import (
     MonthlyCloseRunRequest,
     MonthlyCloseRunResult,
 )
+from backend.schemas.membership import ReviewerPermission
 from backend.schemas.reconciliation import (
     BankAccountCreate,
     BankAccountOut,
@@ -146,6 +149,7 @@ from backend.services.bookkeeping.accounting import (
     post_draft_journal,
     post_party_opening_balance,
     resolve_bookkeeping_review,
+    revalidate_accounting_invoice,
     reverse_posted_journal,
 )
 from backend.services.bookkeeping.monthly_close import (
@@ -609,7 +613,9 @@ async def update_party_endpoint(
 async def post_party_opening_balance_endpoint(
     party_id: UUID,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.accounting_post)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
@@ -754,7 +760,9 @@ async def correct_invoice_endpoint(
     invoice_id: UUID,
     payload: AccountingInvoiceCorrectionRequest,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.review_correct)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingInvoiceOut:
@@ -773,6 +781,34 @@ async def correct_invoice_endpoint(
             payload=payload,
             actor_user_id=current_user.user_id,
             actor_role=current_user.role.value,
+            allow_auto_approve=(current_user.active_membership is None),
+        )
+
+
+@router.post("/bookkeeping/invoices/{invoice_id}/revalidate", response_model=AccountingInvoiceOut)
+async def revalidate_invoice_endpoint(
+    invoice_id: UUID,
+    organization_id: UUID | None = Query(default=None),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.review_revalidate)
+    ),
+    db_session: AsyncSession = Depends(get_db_session),
+    scope: RequestScopeInput = Depends(get_request_scope_input),
+) -> AccountingInvoiceOut:
+    async with _verified_tx(
+        db_session,
+        current_user=current_user,
+        requested_organization_id=organization_id,
+        action="revalidate invoice",
+        scope=scope,
+        require_staff=True,
+    ) as org_id:
+        return await revalidate_accounting_invoice(
+            db_session,
+            organization_id=org_id,
+            invoice_id=invoice_id,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
         )
 
 
@@ -780,7 +816,9 @@ async def correct_invoice_endpoint(
 async def approve_invoice_endpoint(
     invoice_id: UUID,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.review_approve)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> AccountingInvoiceOut:
@@ -806,7 +844,9 @@ async def post_invoice_endpoint(
     invoice_id: UUID,
     payload: AccountingInvoicePostRequest | None = None,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.accounting_post)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> InvoicePostResult:
@@ -926,7 +966,9 @@ async def approve_expense_endpoint(
     expense_id: UUID,
     payload: ExpenseApproveRequest | None = None,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.review_approve)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ExpenseOut:
@@ -954,7 +996,9 @@ async def approve_expense_endpoint(
 async def post_expense_endpoint(
     expense_id: UUID,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.accounting_post)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> ExpensePostResult:
@@ -1093,7 +1137,9 @@ async def update_journal_endpoint(
 async def post_journal_endpoint(
     journal_id: UUID,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.accounting_post)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
@@ -1119,7 +1165,9 @@ async def reverse_journal_endpoint(
     journal_id: UUID,
     payload: JournalReversalRequest,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.accounting_post)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> JournalEntryOut:
@@ -1252,6 +1300,13 @@ async def decide_review_endpoint(
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
 ) -> BookkeepingReviewItemOut:
+    if payload.status in ("approved", "modified"):
+        assert_reviewer_permission(
+            current_user,
+            ReviewerPermission.review_approve,
+            settings=scope.settings,
+            requested_organization_id=organization_id,
+        )
     async with _verified_tx(
         db_session,
         current_user=current_user,
@@ -1639,6 +1694,10 @@ async def propose_adjustment_endpoint(
 @router.post(
     "/reconciliation/transactions/{bank_transaction_id}/approve-adjustment",
     response_model=BankAdjustmentApproveResult,
+    dependencies=[
+        Depends(require_reviewer_permission(ReviewerPermission.review_approve)),
+        Depends(require_reviewer_permission(ReviewerPermission.accounting_post)),
+    ],
 )
 async def approve_adjustment_endpoint(
     bank_transaction_id: UUID,
@@ -1886,7 +1945,9 @@ async def correct_extraction_endpoint(
     extraction_id: UUID,
     payload: ExtractionCorrectionRequest,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.review_correct)
+    ),
     db_session: AsyncSession = Depends(get_db_session),
     scope: RequestScopeInput = Depends(get_request_scope_input),
     settings: Settings = Depends(get_settings),
@@ -1968,6 +2029,13 @@ async def run_monthly_close_endpoint(
         require_staff=True,
     )
     req = payload or MonthlyCloseApiRunRequest()
+    if req.auto_post_eligible:
+        assert_reviewer_permission(
+            current_user,
+            ReviewerPermission.accounting_post,
+            settings=scope.settings,
+            requested_organization_id=organization_id,
+        )
     domain_request = MonthlyCloseRunRequest(
         period=period,
         document_ids=req.document_ids,

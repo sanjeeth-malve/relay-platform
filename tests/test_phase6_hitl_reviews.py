@@ -1410,3 +1410,81 @@ async def test_phase6_workflow_crash_recovery_and_bank_adjustment_tool() -> None
         assert hist["consumed_execution"] is not None
     finally:
         await session.close()
+
+
+async def test_approve_and_supersede_are_mutually_exclusive() -> None:
+    """Approval and supersession must be mutually exclusive for the same proposal version."""
+    from backend.core.errors import ConflictError
+    from backend.db.runtime.reviews import ReviewGoneError, supersede_review_with_new_proposal
+
+    session = SqliteAsyncSession(load_phase4=True, load_runtime=True)
+    try:
+        await _seed_tenants(session)
+
+        # Case 1: Approval wins -> supersession must be rejected with ConflictError
+        async with session.begin():
+            rev_approve_first, _ = await create_or_get_review_item(
+                session,
+                organization_id=ORG_A,
+                action_type="bookkeeping.override_exception",
+                entity_type="client_period",
+                entity_id=uuid4(),
+                kind="gst_validation_issue",
+                summary="Approve first",
+                evidence={},
+                suggested_action="Decide",
+                proposed_payload={"val": "v1"},
+                requested_by=CLIENT_A,
+            )
+            await approve_review_item(
+                session,
+                organization_id=ORG_A,
+                review_id=rev_approve_first["id"],
+                decided_by=REVIEWER,
+                actor_role="reviewer",
+                expected_version=1,
+            )
+        with pytest.raises(ConflictError, match="already approved"):
+            async with session.begin():
+                await supersede_review_with_new_proposal(
+                    session,
+                    organization_id=ORG_A,
+                    predecessor_review_id=rev_approve_first["id"],
+                    new_proposed_payload={"val": "v2"},
+                    change_reason="Late supersession",
+                )
+
+        # Case 2: Supersession wins -> approval must be rejected with ReviewGoneError
+        async with session.begin():
+            rev_supersede_first, _ = await create_or_get_review_item(
+                session,
+                organization_id=ORG_A,
+                action_type="bookkeeping.override_exception",
+                entity_type="client_period",
+                entity_id=uuid4(),
+                kind="gst_validation_issue",
+                summary="Supersede first",
+                evidence={},
+                suggested_action="Decide",
+                proposed_payload={"val": "v1"},
+                requested_by=CLIENT_A,
+            )
+            await supersede_review_with_new_proposal(
+                session,
+                organization_id=ORG_A,
+                predecessor_review_id=rev_supersede_first["id"],
+                new_proposed_payload={"val": "v2"},
+                change_reason="Supersede first",
+            )
+        with pytest.raises(ReviewGoneError):
+            async with session.begin():
+                await approve_review_item(
+                    session,
+                    organization_id=ORG_A,
+                    review_id=rev_supersede_first["id"],
+                    decided_by=REVIEWER,
+                    actor_role="reviewer",
+                    expected_version=1,
+                )
+    finally:
+        await session.close()

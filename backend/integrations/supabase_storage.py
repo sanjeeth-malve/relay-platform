@@ -52,6 +52,10 @@ class StorageDownloadError(StorageError):
     """Raised when downloading a private object from Supabase Storage fails."""
 
 
+class StorageListError(StorageError):
+    """Raised when listing private objects in Supabase Storage fails."""
+
+
 @dataclass(frozen=True)
 class StoredObject:
     """Metadata returned after successfully storing a private object."""
@@ -71,6 +75,17 @@ class DownloadedObject:
     content_type: str | None
     size_bytes: int
     content: bytes
+
+
+@dataclass(frozen=True)
+class ListedStorageObject:
+    """Object metadata returned from paginated Supabase Storage bucket listing."""
+
+    bucket: str
+    path: str
+    size_bytes: int | None
+    content_type: str | None
+    updated_at: str | None = None
 
 
 def build_storage_headers(
@@ -250,6 +265,7 @@ class SupabaseStorageClient:
             self._owned_client = httpx.AsyncClient(
                 transport=self._transport,
                 timeout=self._timeout,
+                follow_redirects=False,
             )
         return self
 
@@ -295,6 +311,7 @@ class SupabaseStorageClient:
         async with httpx.AsyncClient(
             transport=self._transport,
             timeout=self._timeout,
+            follow_redirects=False,
         ) as temp_client:
             yield temp_client
 
@@ -318,6 +335,7 @@ class SupabaseStorageClient:
                     content=content,
                     json=json_body,
                     timeout=self._timeout,
+                    follow_redirects=False,
                 )
         except httpx.TimeoutException as exc:
             safe_detail = self._sanitize(str(exc) or exc.__class__.__name__, secrets)
@@ -331,8 +349,10 @@ class SupabaseStorageClient:
         path: str,
         content: bytes,
         content_type: str,
+        *,
+        upsert: bool = False,
     ) -> StoredObject:
-        """Upload binary content to a private Supabase Storage object path (no upsert)."""
+        """Upload binary content to a private Supabase Storage object path."""
         if not isinstance(content, bytes) or len(content) == 0:
             raise BadRequestError("Upload content must be non-empty bytes.")
         cleaned_ct = content_type.strip() if isinstance(content_type, str) else ""
@@ -346,7 +366,7 @@ class SupabaseStorageClient:
         endpoint = f"{base_url}/storage/v1/object/{encoded_bucket}/{encoded_path}"
 
         headers = build_storage_headers(secret, content_type=cleaned_ct)
-        headers["x-upsert"] = "false"
+        headers["x-upsert"] = "true" if upsert else "false"
 
         resp = await self._request(
             "POST",
@@ -523,7 +543,13 @@ class SupabaseStorageClient:
         try:
             async with (
                 self._acquire_client() as client,
-                client.stream("GET", endpoint, headers=headers, timeout=self._timeout) as resp,
+                client.stream(
+                    "GET",
+                    endpoint,
+                    headers=headers,
+                    timeout=self._timeout,
+                    follow_redirects=False,
+                ) as resp,
             ):
                 if resp.status_code != 200:
                     err_chunks: list[bytes] = []
@@ -589,3 +615,120 @@ class SupabaseStorageClient:
             raise StorageDownloadError(
                 f"Supabase Storage transport error ({safe_detail})."
             ) from None
+
+    async def list_objects(
+        self,
+        *,
+        prefix: str = "",
+        page_size: int = 100,
+    ) -> list[ListedStorageObject]:
+        """Recursively enumerate objects in the configured bucket using paginated list calls."""
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
+            raise BadRequestError("page_size must be a positive integer.")
+
+        clean_prefix = prefix.strip().strip("/")
+        if clean_prefix:
+            clean_prefix = normalize_object_path(clean_prefix)
+
+        base_url, _scheme, _netloc, secret, bucket, secrets = self._resolve_config()
+        encoded_bucket = quote(bucket, safe="")
+        endpoint = f"{base_url}/storage/v1/object/list/{encoded_bucket}"
+        headers = build_storage_headers(secret, content_type="application/json")
+
+        results: list[ListedStorageObject] = []
+        seen_paths: set[str] = set()
+        queue: list[str] = [clean_prefix]
+        visited_prefixes: set[str] = set()
+
+        while queue:
+            current_prefix = queue.pop(0)
+            if current_prefix in visited_prefixes:
+                continue
+            visited_prefixes.add(current_prefix)
+            api_prefix = f"{current_prefix}/" if current_prefix else ""
+            offset = 0
+
+            while True:
+                resp = await self._request(
+                    "POST",
+                    endpoint,
+                    headers=headers,
+                    secrets=secrets,
+                    error_cls=StorageListError,
+                    json_body={
+                        "prefix": api_prefix,
+                        "limit": page_size,
+                        "offset": offset,
+                        "sortBy": {"column": "name", "order": "asc"},
+                    },
+                )
+                if resp.status_code != 200:
+                    safe_body = self._sanitize(resp.text, secrets)[:300]
+                    raise StorageListError(
+                        f"Supabase Storage list failed with HTTP {resp.status_code}: {safe_body}"
+                    )
+
+                try:
+                    entries = resp.json()
+                except ValueError:
+                    raise StorageListError(
+                        "Supabase Storage list response was not valid JSON."
+                    ) from None
+
+                if not isinstance(entries, list):
+                    raise StorageListError("Supabase Storage list response must be a JSON array.")
+
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    raw_name = entry.get("name")
+                    if not isinstance(raw_name, str) or not raw_name.strip("/"):
+                        continue
+                    name_part = raw_name.strip("/")
+                    full_path = (
+                        name_part
+                        if (api_prefix and name_part.startswith(api_prefix))
+                        else f"{api_prefix}{name_part}"
+                    )
+                    entry_id = entry.get("id")
+                    metadata = entry.get("metadata")
+                    is_folder = entry_id is None and metadata is None
+                    if is_folder:
+                        if full_path not in visited_prefixes:
+                            queue.append(full_path)
+                        continue
+
+                    clean_path = normalize_object_path(full_path)
+                    if clean_path in seen_paths:
+                        continue
+                    seen_paths.add(clean_path)
+
+                    meta_dict = metadata if isinstance(metadata, dict) else {}
+                    raw_size = meta_dict.get("size")
+                    size_bytes = int(raw_size) if isinstance(raw_size, int) else None
+                    raw_ct = meta_dict.get("mimetype") or meta_dict.get("contentType")
+                    content_type = (
+                        str(raw_ct).strip() if isinstance(raw_ct, str) and raw_ct else None
+                    )
+                    raw_updated = entry.get("updated_at")
+                    updated_at = (
+                        str(raw_updated).strip()
+                        if isinstance(raw_updated, str) and raw_updated
+                        else None
+                    )
+                    results.append(
+                        ListedStorageObject(
+                            bucket=bucket,
+                            path=clean_path,
+                            size_bytes=size_bytes,
+                            content_type=content_type,
+                            updated_at=updated_at,
+                        )
+                    )
+
+                if len(entries) < page_size:
+                    break
+                offset += page_size
+
+        results.sort(key=lambda item: item.path)
+        return results

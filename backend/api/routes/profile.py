@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.dependencies import (
     DEV_ORGANIZATION_ID,
     AuthContext,
+    fetch_supabase_auth_user,
     get_current_user,
     get_optional_db_session,
     verify_supabase_jwt,
@@ -149,7 +150,15 @@ async def _resolve_auth_session_metadata(
         if isinstance(raw_provider, str) and raw_provider.strip()
         else "email"
     )
-    email_verified = claims.get("email_verified") is True
+    try:
+        auth_user = await fetch_supabase_auth_user(
+            parts[1].strip(),
+            settings=settings,
+            expected_user_id=current_user.user_id,
+        )
+        email_verified: bool | None = auth_user.email_verified
+    except Exception:
+        email_verified = None
     return provider, email_verified
 
 

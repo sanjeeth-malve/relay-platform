@@ -16,6 +16,7 @@ import {
   MobileSidebarDrawer,
 } from "../components/shell/ExpandableSidebar";
 import { WorkspaceHeader } from "../components/shell/WorkspaceHeader";
+import { WorkspacePeriodSync } from "../components/shell/WorkspacePeriodSync";
 import { useFocusTrapDialog } from "../hooks/useFocusTrapDialog";
 
 /**
@@ -83,6 +84,7 @@ export function AppShell() {
 
   return (
     <AuthRouteGuard>
+      <WorkspacePeriodSync />
       <div
         style={stickyMetricsStyle}
         className="flex min-h-screen w-full overflow-x-clip bg-canvas text-text-primary"

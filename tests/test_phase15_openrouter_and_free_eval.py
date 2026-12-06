@@ -641,7 +641,9 @@ async def test_openrouter_extractor_validation_masking_and_mime_checks() -> None
         await unconfigured.extract(parsed_text, document=doc_text, client_context=client_ctx)
 
 
-async def test_openrouter_agent_tool_executor_no_midtask_failover_and_health() -> None:
+async def test_openrouter_agent_tool_executor_no_midtask_failover_and_health(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     session = _TaxSqliteSession(load_phase4=True, load_runtime=True)
     try:
         async with session.begin():
@@ -799,6 +801,9 @@ async def test_openrouter_agent_tool_executor_no_midtask_failover_and_health() -
             assert live.status_code == 200
             assert live.json()["llm_mode"] == "openrouter"
             assert live.json()["llm_provider"] == "openrouter"
+            monkeypatch.setenv(
+                "RELAY_OPS_OPERATOR_USER_IDS", "11111111-1111-4111-8111-111111111112"
+            )
             ops = tc.get("/api/v1/health/ops", headers={"X-Dev-Role": "reviewer"})
             assert ops.status_code == 200
             deps = {d["name"]: d for d in ops.json()["dependencies"]}

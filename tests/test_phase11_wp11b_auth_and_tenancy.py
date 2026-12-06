@@ -24,6 +24,7 @@ from backend.auth.dependencies import (
     AuthContext,
     SupabaseJWKSCache,
     clear_jwks_cache,
+    get_auth_user_verifier,
     get_jwks_cache,
 )
 from backend.core.config import Settings, get_settings
@@ -31,12 +32,14 @@ from backend.core.errors import ForbiddenError
 from backend.core.events import InMemoryRuntimeEventSink
 from backend.core.llm import LLMGenerationResult, ScriptedFakeModelClient
 from backend.db.documents import clients_table, documents_table, user_profiles_table
+from backend.db.memberships import create_organization_membership, revoke_organization_membership
 from backend.db.runtime.reviews import create_or_get_review_item
 from backend.db.runtime.tasks import create_or_get_task, record_task_event
 from backend.db.session import get_db_session
 from backend.db.tenancy import staff_organization_memberships_table
 from backend.main import create_app
 from backend.rules.gst.india_gst import compute_gstin_check_digit
+from backend.schemas.membership import BusinessRole, ReviewerPermission
 from backend.schemas.shared.enums import (
     AgentResultStatus,
     DocumentKind,
@@ -55,7 +58,8 @@ from backend.tools.framework import (
     execute_tool,
 )
 from backend.workers.polling_worker import run_worker_once
-from tests.helpers.fake_pg_session import SqliteAsyncSession
+from scripts.migrate import DEFAULT_MIGRATIONS_DIR
+from tests.helpers.fake_pg_session import SqliteAsyncSession, _convert_ddl_for_sqlite
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -139,6 +143,13 @@ async def _seed_wp11b_tenants(session: SqliteAsyncSession) -> None:
         );
         """
     )
+    for mig in (
+        "20261204100000_sanjeet_self_service_business_onboarding.sql",
+        "20261205180000_sanjeet_identity_and_organization_memberships.sql",
+    ):
+        sql = (DEFAULT_MIGRATIONS_DIR / mig).read_text(encoding="utf-8")
+        session.conn.executescript(_convert_ddl_for_sqlite(sql))
+    session.conn.execute("ALTER TABLE organization_memberships ADD COLUMN permissions TEXT NULL")
     now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     await session.execute(
         sa.insert(clients_table).values(
@@ -263,6 +274,27 @@ async def _seed_wp11b_tenants(session: SqliteAsyncSession) -> None:
             ]
         )
     )
+    await create_organization_membership(
+        session,
+        organization_id=ORG_A,
+        user_id=CLIENT_A,
+        role=BusinessRole.client,
+        is_owner=True,
+    )
+    await create_organization_membership(
+        session,
+        organization_id=ORG_B,
+        user_id=CLIENT_B,
+        role=BusinessRole.client,
+        is_owner=True,
+    )
+    await create_organization_membership(
+        session,
+        organization_id=ORG_A,
+        user_id=REVIEWER_1,
+        role=BusinessRole.reviewer,
+        permissions=[ReviewerPermission.review_approve],
+    )
     await session.commit()
 
 
@@ -281,7 +313,22 @@ def _build_prod_http(
         assert str(request.url) == JWKS_URL
         return httpx.Response(200, json={"keys": jwks_keys})
 
+    async def _auth_user_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/v1/user"):
+            token = request.headers.get("authorization", "").split(" ", 1)[-1]
+            claims = jwt.decode(token, options={"verify_signature": False})
+            return httpx.Response(
+                200,
+                json={
+                    "id": claims["sub"],
+                    "email": claims.get("email"),
+                    "email_confirmed_at": "2026-12-05T00:00:00Z",
+                },
+            )
+        return httpx.Response(404)
+
     get_jwks_cache().set_transport(httpx.MockTransport(_handler))
+    get_auth_user_verifier().set_transport(httpx.MockTransport(_auth_user_handler))
 
     app = create_app(settings=cfg)
     app.dependency_overrides[get_settings] = lambda: cfg
@@ -393,6 +440,7 @@ async def test_es256_jwt_verification_rejects_bad_claims_alg_none_and_hs256() ->
     finally:
         clear_jwks_cache()
         get_jwks_cache().set_transport(None)
+        get_auth_user_verifier().set_transport(None)
         await session.close()
 
 
@@ -492,41 +540,64 @@ async def test_prod_identity_spoofing_inactive_profiles_and_auth_me_scoping() ->
             == 403
         )
 
-        # Admin & Reviewer without X-Organization-Id: organization_id=None, client=None,
+        # Reviewer without X-Organization-Id: organization_id=None, client=None,
         # authorized_organizations returns ONLY active memberships (ORG_A only; ORG_C is inactive)
-        for staff_uid, expected_role in ((REVIEWER_1, "reviewer"), (ADMIN_1, "admin")):
-            tok = _sign_es256(priv_1, kid="kid-1", sub=str(staff_uid))
-            me_unscoped = http.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"})
-            assert me_unscoped.status_code == 200
-            body = me_unscoped.json()
-            assert body["role"] == expected_role
-            assert body["organization_id"] is None
-            assert body["client"] is None
-            assert [o["id"] for o in body["authorized_organizations"]] == [str(ORG_A)]
+        rev_me_tok = _sign_es256(priv_1, kid="kid-1", sub=str(REVIEWER_1))
+        me_unscoped = http.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {rev_me_tok}"})
+        assert me_unscoped.status_code == 200
+        body = me_unscoped.json()
+        assert body["role"] == "reviewer"
+        assert body["organization_id"] is None
+        assert body["client"] is None
+        assert [o["id"] for o in body["authorized_organizations"]] == [str(ORG_A)]
 
-            # With valid X-Organization-Id=ORG_A -> client and organization_id populated
-            me_org_a = http.get(
+        # With valid X-Organization-Id=ORG_A -> client and organization_id populated
+        me_org_a = http.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {rev_me_tok}", "X-Organization-Id": str(ORG_A)},
+        )
+        assert me_org_a.status_code == 200
+        assert me_org_a.json()["organization_id"] == str(ORG_A)
+        assert me_org_a.json()["client"]["id"] == str(ORG_A)
+
+        # Without membership in ORG_B -> 403; malformed header -> 400
+        assert (
+            http.get(
                 "/api/v1/auth/me",
-                headers={"Authorization": f"Bearer {tok}", "X-Organization-Id": str(ORG_A)},
-            )
-            assert me_org_a.status_code == 200
-            assert me_org_a.json()["organization_id"] == str(ORG_A)
-            assert me_org_a.json()["client"]["id"] == str(ORG_A)
+                headers={"Authorization": f"Bearer {rev_me_tok}", "X-Organization-Id": str(ORG_B)},
+            ).status_code
+            == 403
+        )
+        assert (
+            http.get(
+                "/api/v1/auth/me",
+                headers={
+                    "Authorization": f"Bearer {rev_me_tok}",
+                    "X-Organization-Id": "not-uuid",
+                },
+            ).status_code
+            == 400
+        )
 
-            # Without membership in ORG_B -> 403; malformed header -> 400
+        # Legacy platform admin without organization_memberships: role='admin',
+        # authorized_organizations=[], and cannot scope into client organizations (403)
+        adm_me_tok = _sign_es256(priv_1, kid="kid-1", sub=str(ADMIN_1))
+        adm_unscoped = http.get(
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {adm_me_tok}"}
+        )
+        assert adm_unscoped.status_code == 200
+        adm_body = adm_unscoped.json()
+        assert adm_body["role"] == "admin"
+        assert adm_body["organization_id"] is None
+        assert adm_body["client"] is None
+        assert adm_body["authorized_organizations"] == []
+        for org_hdr in (str(ORG_A), str(ORG_B)):
             assert (
                 http.get(
                     "/api/v1/auth/me",
-                    headers={"Authorization": f"Bearer {tok}", "X-Organization-Id": str(ORG_B)},
+                    headers={"Authorization": f"Bearer {adm_me_tok}", "X-Organization-Id": org_hdr},
                 ).status_code
                 == 403
-            )
-            assert (
-                http.get(
-                    "/api/v1/auth/me",
-                    headers={"Authorization": f"Bearer {tok}", "X-Organization-Id": "not-uuid"},
-                ).status_code
-                == 400
             )
 
         # Inactive user profile fails closed even with valid JWT
@@ -544,6 +615,7 @@ async def test_prod_identity_spoofing_inactive_profiles_and_auth_me_scoping() ->
     finally:
         clear_jwks_cache()
         get_jwks_cache().set_transport(None)
+        get_auth_user_verifier().set_transport(None)
         await session.close()
 
 
@@ -654,8 +726,8 @@ async def test_cr012_route_enforcement_across_all_endpoints_sse_and_revocation()
             == 404
         )
 
-        # 2. Both Reviewer AND Admin MUST supply X-Organization-Id; query param NEVER substitutes
-        for tok in (rev_tok, admin_tok):
+        # 2. Reviewer MUST supply X-Organization-Id; query param NEVER substitutes
+        for tok in (rev_tok,):
             for path in (
                 "/api/v1/documents",
                 "/api/v1/bookkeeping/accounts",
@@ -741,6 +813,23 @@ async def test_cr012_route_enforcement_across_all_endpoints_sse_and_revocation()
             assert ok_sse.status_code == 200
             assert "text/event-stream" in ok_sse.headers["content-type"]
 
+        # Legacy platform admin without organization_memberships cannot access org-scoped routes
+        for org_hdr in (str(ORG_A), str(ORG_B)):
+            assert (
+                http.get(
+                    "/api/v1/tasks",
+                    headers={"Authorization": f"Bearer {admin_tok}", "X-Organization-Id": org_hdr},
+                ).status_code
+                == 403
+            )
+            assert (
+                http.post(
+                    f"/api/v1/reviews/{review_b_id}/approve",
+                    headers={"Authorization": f"Bearer {admin_tok}", "X-Organization-Id": org_hdr},
+                ).status_code
+                == 403
+            )
+
         # Reviewer CAN approve Org A review with X-Organization-Id=ORG_A
         ok_rev = http.post(
             f"/api/v1/reviews/{review_a_id}/approve",
@@ -749,24 +838,20 @@ async def test_cr012_route_enforcement_across_all_endpoints_sse_and_revocation()
         assert ok_rev.status_code == 200
         assert ok_rev.json()["status"] == "approved"
 
-        # 3. Revoking admin membership immediately invalidates ORG_A access
+        # 3. Revoking reviewer membership immediately invalidates ORG_A access
         async with session.begin():
-            await session.execute(
-                sa.update(staff_organization_memberships_table)
-                .where(
-                    staff_organization_memberships_table.c.user_id == ADMIN_1,
-                    staff_organization_memberships_table.c.organization_id == ORG_A,
-                )
-                .values(is_active=False)
+            await revoke_organization_membership(
+                session, organization_id=ORG_A, target_user_id=REVIEWER_1
             )
         revoked_resp = http.get(
             "/api/v1/bookkeeping/accounts",
-            headers={"Authorization": f"Bearer {admin_tok}", "X-Organization-Id": str(ORG_A)},
+            headers={"Authorization": f"Bearer {rev_tok}", "X-Organization-Id": str(ORG_A)},
         )
         assert revoked_resp.status_code == 403
     finally:
         clear_jwks_cache()
         get_jwks_cache().set_transport(None)
+        get_auth_user_verifier().set_transport(None)
         await session.close()
 
 

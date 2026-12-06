@@ -21,6 +21,7 @@ from PIL import Image
 from backend.api.routes.profile import get_profile_storage
 from backend.auth.dependencies import (
     clear_jwks_cache,
+    get_auth_user_verifier,
     get_db_session,
     get_jwks_cache,
     get_optional_db_session,
@@ -297,9 +298,23 @@ def _build_prod_test_client(
     def _jwks_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/.well-known/jwks.json"):
             return httpx.Response(200, json={"keys": [jwk]})
+        if request.url.path.endswith("/auth/v1/user"):
+            token = request.headers.get("authorization", "").split(" ", 1)[-1]
+            claims = jwt.decode(token, options={"verify_signature": False})
+            verified = claims.get("email_verified") is True
+            return httpx.Response(
+                200,
+                json={
+                    "id": claims["sub"],
+                    "email": claims.get("email"),
+                    "email_confirmed_at": "2026-12-05T00:00:00Z" if verified else None,
+                },
+            )
         return httpx.Response(404)
 
-    get_jwks_cache().set_transport(httpx.MockTransport(_jwks_handler))
+    transport = httpx.MockTransport(_jwks_handler)
+    get_jwks_cache().set_transport(transport)
+    get_auth_user_verifier().set_transport(transport)
     app = create_app(settings=settings)
 
     async def override_settings() -> Settings:

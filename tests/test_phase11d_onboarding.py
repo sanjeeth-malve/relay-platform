@@ -15,7 +15,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
-from backend.auth.dependencies import clear_jwks_cache, get_jwks_cache
+from backend.auth.dependencies import clear_jwks_cache, get_auth_user_verifier, get_jwks_cache
 from backend.core.config import Settings, get_settings
 from backend.db.session import get_db_session
 from backend.main import create_app
@@ -152,13 +152,26 @@ def _make_prod_test_app(
     pub_jwk: dict[str, Any],
 ) -> TestClient:
     jwks_body = json.dumps({"keys": [pub_jwk]})
-    transport = httpx.MockTransport(
-        lambda request: httpx.Response(
-            200, content=jwks_body, headers={"Content-Type": "application/json"}
-        )
-    )
+
+    def _mock_auth(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/v1/user"):
+            token = request.headers.get("authorization", "").split(" ", 1)[-1]
+            claims = jwt.decode(token, options={"verify_signature": False})
+            verified = claims.get("email_verified") is not False
+            return httpx.Response(
+                200,
+                json={
+                    "id": claims["sub"],
+                    "email": claims.get("email"),
+                    "email_confirmed_at": "2026-12-05T00:00:00Z" if verified else None,
+                },
+            )
+        return httpx.Response(200, content=jwks_body, headers={"Content-Type": "application/json"})
+
+    transport = httpx.MockTransport(_mock_auth)
     clear_jwks_cache()
     get_jwks_cache().set_transport(transport)
+    get_auth_user_verifier().set_transport(transport)
 
     settings = Settings(
         AUTH_MODE="prod",

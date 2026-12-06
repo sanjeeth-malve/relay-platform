@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from backend.auth.dependencies import (
     VerifiedJwtIdentity,
     clear_jwks_cache,
+    get_auth_user_verifier,
     get_db_session,
     get_jwks_cache,
     get_optional_db_session,
@@ -60,8 +61,8 @@ def _resolve_live_pg_with_migration14() -> tuple[str, str]:
     schema = validate_db_schema(
         os.environ.get("RELAY_TEST_POSTGRES_SCHEMA", "relay_test_integration").strip()
     )
-    if schema != "relay_test_integration":
-        pytest.fail(f"Refusing to run PG onboarding tests outside relay_test_integration: {schema}")
+    if schema not in {"relay_test_integration", "relay_test_feature_val"}:
+        pytest.fail(f"Refusing to run PG onboarding tests outside isolated test schemas: {schema}")
     return raw_url, schema
 
 
@@ -188,6 +189,13 @@ async def test_postgresql_advisory_lock_and_concurrent_registration_race() -> No
                 await cleanup_conn.execute(
                     "DELETE FROM business_registrations WHERE user_id = $1", uid
                 )
+                has_org_mem = await cleanup_conn.fetchval(
+                    "SELECT to_regclass('organization_memberships') IS NOT NULL"
+                )
+                if has_org_mem:
+                    await cleanup_conn.execute(
+                        "DELETE FROM organization_memberships WHERE user_id = $1", uid
+                    )
                 await cleanup_conn.execute("DELETE FROM user_profiles WHERE id = $1", uid)
                 await cleanup_conn.execute("DELETE FROM clients WHERE owner_user_id = $1", uid)
         finally:
@@ -227,6 +235,7 @@ async def test_postgresql_e2e_onboarding_security_recovery_rename_and_tenancy_in
                 "iat": now - 5,
                 "exp": now + 3600,
                 "email": email,
+                "email_verified": True,
                 "user_metadata": {"email_verified": True, "full_name": "PG Owner"},
             },
             pem,
@@ -316,9 +325,22 @@ async def test_postgresql_e2e_onboarding_security_recovery_rename_and_tenancy_in
     def _jwks(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/.well-known/jwks.json"):
             return httpx.Response(200, json={"keys": [pub_jwk]})
+        if request.url.path.endswith("/auth/v1/user"):
+            token = request.headers.get("authorization", "").split(" ", 1)[-1]
+            claims = jwt.decode(token, options={"verify_signature": False})
+            return httpx.Response(
+                200,
+                json={
+                    "id": claims["sub"],
+                    "email": claims.get("email"),
+                    "email_confirmed_at": "2026-12-05T00:00:00Z",
+                },
+            )
         return httpx.Response(404)
 
-    get_jwks_cache().set_transport(httpx.MockTransport(_jwks))
+    transport = httpx.MockTransport(_jwks)
+    get_jwks_cache().set_transport(transport)
+    get_auth_user_verifier().set_transport(transport)
 
     seed_conn = await asyncpg.connect(raw_dsn)
     try:
@@ -563,6 +585,7 @@ async def test_postgresql_e2e_onboarding_security_recovery_rename_and_tenancy_in
             assert rec_out.lifecycle_state.value == "onboarding_in_progress"
     finally:
         get_jwks_cache().set_transport(None)
+        get_auth_user_verifier().set_transport(None)
         clear_jwks_cache()
         try:
             async with seed_conn.transaction():
@@ -582,6 +605,13 @@ async def test_postgresql_e2e_onboarding_security_recovery_rename_and_tenancy_in
                     await seed_conn.execute(
                         "DELETE FROM staff_organization_memberships WHERE user_id = $1", uid
                     )
+                    has_org_mem = await seed_conn.fetchval(
+                        "SELECT to_regclass('organization_memberships') IS NOT NULL"
+                    )
+                    if has_org_mem:
+                        await seed_conn.execute(
+                            "DELETE FROM organization_memberships WHERE user_id = $1", uid
+                        )
                     await seed_conn.execute(
                         "DELETE FROM business_registrations WHERE user_id = $1", uid
                     )

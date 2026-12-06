@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from backend.auth.dependencies import (
     clear_jwks_cache,
+    get_auth_user_verifier,
     get_db_session,
     get_jwks_cache,
     get_optional_db_session,
@@ -170,9 +171,22 @@ def _make_prod_client(
     def _jwks_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/.well-known/jwks.json"):
             return httpx.Response(200, json={"keys": [pub_jwk]})
+        if request.url.path.endswith("/auth/v1/user"):
+            token = request.headers.get("authorization", "").split(" ", 1)[-1]
+            claims = jwt.decode(token, options={"verify_signature": False})
+            return httpx.Response(
+                200,
+                json={
+                    "id": claims["sub"],
+                    "email": claims.get("email"),
+                    "email_confirmed_at": "2026-12-05T00:00:00Z",
+                },
+            )
         return httpx.Response(404)
 
-    get_jwks_cache().set_transport(httpx.MockTransport(_jwks_handler))
+    transport = httpx.MockTransport(_jwks_handler)
+    get_jwks_cache().set_transport(transport)
+    get_auth_user_verifier().set_transport(transport)
     return TestClient(app)
 
 
@@ -252,6 +266,7 @@ def test_business_profile_rename_lifecycle_audit_and_concurrency() -> None:
         assert audit_count == 1
     finally:
         get_jwks_cache().set_transport(None)
+        get_auth_user_verifier().set_transport(None)
         clear_jwks_cache()
         session.conn.close()
 
@@ -349,5 +364,6 @@ def test_business_profile_validation_rbac_and_cross_tenant_isolation() -> None:
         assert org_b_name == "Mehta Logistics LLP"
     finally:
         get_jwks_cache().set_transport(None)
+        get_auth_user_verifier().set_transport(None)
         clear_jwks_cache()
         session.conn.close()

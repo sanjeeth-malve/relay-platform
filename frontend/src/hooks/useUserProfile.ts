@@ -11,13 +11,13 @@ import {
   updateMyProfile,
   uploadMyAvatar,
 } from "../lib/api";
+import { isValidPeriodCode } from "../utils/periodUtils";
 import type {
   AvatarUploadOut,
   ProfileUpdateRequest,
   UserPreferences,
   UserProfileOut,
 } from "../types/api";
-import type { AccountingPeriodId } from "../types/shell";
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   default_period: null,
@@ -30,8 +30,6 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   compact_data_density: false,
   reduce_ui_motion: false,
 };
-
-const VALID_SHELL_PERIODS = new Set<string>(["2026-11", "2026-10", "2026-09", "2026-08"]);
 
 export function buildUserProfileQueryKey(params: {
   userId?: string | null;
@@ -168,7 +166,7 @@ export function useUserProfile() {
 export function UserPreferencesSync() {
   const { profile } = useUserProfile();
   const motion = useOptionalMotionPreference();
-  const { setSelectedPeriod } = useWorkspaceShell();
+  const { setPreferredPeriod } = useWorkspaceShell();
   const setAppReducedMotion = motion?.setAppReducedMotion;
 
   useEffect(() => {
@@ -184,11 +182,11 @@ export function UserPreferencesSync() {
         document.documentElement.removeAttribute("data-density");
       }
     }
-    const preferredPeriod = prefs.default_period;
-    if (preferredPeriod && VALID_SHELL_PERIODS.has(preferredPeriod)) {
-      setSelectedPeriod(preferredPeriod as AccountingPeriodId);
-    }
-  }, [profile, setAppReducedMotion, setSelectedPeriod]);
+    const rawPreferred = prefs.default_period;
+    setPreferredPeriod(
+      rawPreferred && isValidPeriodCode(rawPreferred) ? rawPreferred.trim() : null,
+    );
+  }, [profile, setAppReducedMotion, setPreferredPeriod]);
 
   return null;
 }

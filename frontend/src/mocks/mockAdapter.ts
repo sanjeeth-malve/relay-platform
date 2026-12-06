@@ -99,6 +99,9 @@ export async function mockAuthMe(): Promise<AuthMeResponse> {
     organization_id: MOCK_CLIENT_ID,
     role,
     is_active: true,
+    email_verified: true,
+    is_owner: role === "client",
+    profile_completed: true,
     client: MOCK_CLIENT_BUSINESS,
     authorized_organizations: [MOCK_CLIENT_BUSINESS],
     display_name:

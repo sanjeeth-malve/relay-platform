@@ -22,6 +22,7 @@ from backend.db.connection import (
     collect_redaction_secrets,
     create_db_engine,
     dispose_db_engine,
+    validate_development_database_config,
     validate_production_database_config,
 )
 from backend.db.session import create_session_factory
@@ -30,20 +31,22 @@ from backend.integrations.supabase_storage import (
     validate_production_storage_config,
 )
 from backend.services.document_extractors import resolve_document_extractor
-from backend.workers.polling_worker import WorkerConfig, run_worker_loop
+from backend.workers.polling_worker import WorkerConfig, run_worker_loop, run_worker_once
 
 logger = logging.getLogger(__name__)
 
 
 def validate_worker_startup_settings(settings: Settings) -> list[str]:
     """Validate required worker configuration before opening DB or provider pools."""
-    issues = validate_production_database_config(settings)
     if settings.AUTH_MODE == "prod":
+        issues = validate_production_database_config(settings)
         try:
             resolve_supabase_jwks_config(settings)
         except Exception as exc:
             issues.append(str(exc))
-    issues.extend(validate_production_storage_config(settings))
+        issues.extend(validate_production_storage_config(settings))
+    else:
+        issues = validate_development_database_config(settings)
     issues.extend(validate_llm_startup_settings(settings))
     return issues
 
@@ -52,6 +55,7 @@ async def run_worker_process(
     settings: Settings | None = None,
     *,
     organization_id: UUID | None = None,
+    once: bool = False,
 ) -> int:
     """Initialize DB pool and shared clients, poll until signal, and shut down cleanly."""
     cfg = settings or get_settings()
@@ -118,24 +122,48 @@ async def run_worker_process(
                     extractor = resolved_ext
 
             logger.info(
-                "RELAY worker started (worker_id=%s schema=%s organization_scope=%s "
+                "RELAY worker started (worker_id=%s mode=%s schema=%s organization_scope=%s "
                 "auth_mode=%s llm_mode=%s provider=%s)",
                 worker_cfg.worker_id,
+                "once" if once else "loop",
                 cfg.DB_SCHEMA,
                 str(scoped_org) if scoped_org is not None else "ALL",
                 cfg.AUTH_MODE,
                 cfg.LLM_MODE,
                 active_provider,
             )
-            await run_worker_loop(
-                session_factory,
-                stop_event=stop_event,
-                config=worker_cfg,
-                settings=cfg,
-                storage_client=storage_client,
-                model_client=model_client,
-                extractor=extractor,
-            )
+            if once:
+                try:
+                    did_work = await run_worker_once(
+                        session_factory,
+                        config=worker_cfg,
+                        settings=cfg,
+                        storage_client=storage_client,
+                        model_client=model_client,
+                        extractor=extractor,
+                    )
+                except Exception as exc:
+                    logger.error(
+                        "RELAY one-shot worker failed (worker_id=%s): %s",
+                        worker_cfg.worker_id,
+                        redact_secrets(f"{exc.__class__.__name__}: {exc}", secrets),
+                    )
+                    return 1
+                logger.info(
+                    "RELAY one-shot worker completed (worker_id=%s did_work=%s)",
+                    worker_cfg.worker_id,
+                    did_work,
+                )
+            else:
+                await run_worker_loop(
+                    session_factory,
+                    stop_event=stop_event,
+                    config=worker_cfg,
+                    settings=cfg,
+                    storage_client=storage_client,
+                    model_client=model_client,
+                    extractor=extractor,
+                )
     finally:
         await dispose_db_engine(engine)
         logger.info("RELAY worker stopped cleanly (worker_id=%s)", worker_cfg.worker_id)
@@ -148,6 +176,11 @@ def main() -> None:
         "--organization-id",
         default=None,
         help="Optional UUID to restrict task claiming and maintenance to one organization.",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Run a single maintenance and task-claim cycle via run_worker_once() and exit.",
     )
     args = parser.parse_args()
     parsed_org_id: UUID | None = None
@@ -163,7 +196,7 @@ def main() -> None:
             raise SystemExit(1) from exc
 
     try:
-        code = asyncio.run(run_worker_process(organization_id=parsed_org_id))
+        code = asyncio.run(run_worker_process(organization_id=parsed_org_id, once=bool(args.once)))
     except KeyboardInterrupt:
         code = 0
     sys.exit(code)

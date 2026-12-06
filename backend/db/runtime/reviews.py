@@ -875,13 +875,18 @@ async def supersede_review_with_new_proposal(
         raise ConflictError(
             f"Cannot supersede already consumed review item {predecessor_review_id}."
         )
-    if str(pred_row["status"]) in _GONE_STATUS_VALUES or str(pred_row["status"]) in (
+    pred_status = str(pred_row["status"])
+    if pred_status in _GONE_STATUS_VALUES or pred_status in (
         ReviewLifecycleStatus.rejected.value,
         ReviewLifecycleStatus.consumed.value,
     ):
         raise ReviewGoneError(
-            f"Review item {predecessor_review_id} cannot be superseded from status "
-            f"{pred_row['status']}."
+            f"Review item {predecessor_review_id} cannot be superseded from status {pred_status}."
+        )
+    if pred_status in _APPROVED_COMPAT_VALUES:
+        raise ConflictError(
+            f"Review item {predecessor_review_id} is already {pred_status} "
+            "and cannot be superseded."
         )
 
     now = utcnow()
