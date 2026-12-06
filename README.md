@@ -25,9 +25,10 @@ The platform connects AI-assisted accounting operations with human review, organ
 - [Technology Stack](#technology-stack)
 - [System Architecture](#system-architecture)
 - [Project Structure](#project-structure)
-- [Getting Started](#getting-started)
+- [Local Installation and Development Setup](#local-installation-and-development-setup)
 - [Testing and Reliability](#testing-and-reliability)
-- [Deployment](#deployment)
+- [Deployment Architecture and Guide](#deployment-architecture-and-guide)
+- [Security and Operational Warnings](#security-and-operational-warnings)
 - [Current Project Status](#current-project-status)
 
 ---
@@ -503,57 +504,123 @@ relay-platform/
 
 ---
 
-# Getting Started
+# Local Installation and Development Setup
 
 ## Prerequisites
 
-- Git
-- Python
-- Node.js and npm
-- PostgreSQL or an accessible PostgreSQL database
-- Supabase project
-- Google Gemini API key
-- Resend account for email functionality
+- **Git**
+- **Python `>=3.11`** (defined in [`pyproject.toml`](pyproject.toml); CI uses Python `3.11`)
+- **Node.js `22` and `npm`** (CI runs Node.js `22`)
+- **PostgreSQL `17`** (or an accessible local PostgreSQL instance; CI runs `postgres:17`)
+- **Supabase project** (required for `AUTH_MODE=prod` JWT/JWKS authentication and live Supabase Storage)
+- **Google Gemini API key** (required for live AI agent execution when `LLM_MODE=gemini` or `real`; not required for offline `LLM_MODE=fake`)
+- **Resend account** (required only when testing live transactional emails with `EMAIL_PROVIDER=resend`; local dev defaults to `mock` or `disabled`)
 
 ## Clone the Repository
 
 ```bash
 git clone https://github.com/sanjeeth-malve/relay-platform.git
-
 cd relay-platform
 ```
 
-## Backend Setup
+Key directories:
+- `backend/` — FastAPI API routes (`api/`), auth/RBAC (`auth/`), DB repositories (`db/`), agents (`agents/`), Tool Executor & domain tools (`tools/`), checkpointed workflows (`workflows/`), deterministic rules (`rules/`), email outbox services (`services/email/`), and polling worker (`workers/`).
+- `frontend/` — React 19 + TypeScript + Vite SPA (`src/features/`, `src/pages/`, `src/components/`, `src/lib/api/`).
+- `scripts/` — Migration runner (`migrate.py`), dev seeder (`seed_dev.py`), encrypted DB backup/verify (`backup_db.py`), Storage backup/restore (`backup_storage.py`, `restore_storage.py`), and OpenAPI export (`export_openapi.py`).
+- `supabase/migrations/` — Ordered, forward-only plain SQL migrations (`01` through `21`).
+- `.github/workflows/` — CI (`ci.yml`) and manual-dispatch worker workflows (`email-worker.yml`, `task-worker.yml`).
 
-Create a virtual environment:
+## Backend Installation
 
-```powershell
-python -m venv .venv
+1. **Create and activate a Python virtual environment:**
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   # Linux / macOS: source .venv/bin/activate
+   ```
+2. **Install backend dependencies:**
+   ```powershell
+   python -m pip install --upgrade pip
+   pip install -c requirements-prod.txt -e ".[dev]"
+   ```
+3. **Configure backend environment variables:**
+   ```powershell
+   cp .env.example .env
+   ```
+   Edit `.env` (never commit it) using the variable categories below:
 
-.\.venv\Scripts\Activate.ps1
-```
+| Category | Variables | Local Dev Notes |
+| :--- | :--- | :--- |
+| **Auth & Mode** | `AUTH_MODE`, `DEV_USER_ROLE`, `CORS_ORIGINS` | `AUTH_MODE=dev` uses a local dev identity; `CORS_ORIGINS` includes `http://localhost:5173,http://127.0.0.1:5173` |
+| **Database** | `DATABASE_URL`, `DB_SCHEMA`, `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | Local Postgres DSN (`postgresql+asyncpg://...`) + isolated schema (e.g. `relay_test_integration`, never `public`) |
+| **AI / LLM** | `LLM_MODE`, `LLM_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `OPENAI_API_KEY`, `OPENAI_MODEL` | Use `LLM_MODE=fake` offline, or `LLM_MODE=gemini` with `GEMINI_API_KEY` and `GEMINI_MODEL` |
+| **Supabase** | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `STORAGE_BUCKET` | Required when `AUTH_MODE=prod` or using live Supabase Storage |
+| **Email & Crypto** | `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`, `RESEND_API_KEY`, `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID`, `EMAIL_PAYLOAD_ENCRYPTION_KEYS` | Use `EMAIL_PROVIDER=mock` or `disabled` locally; `resend` requires `RESEND_API_KEY` + AES-256-GCM keyring |
 
-Install dependencies using the repository's dependency configuration:
+4. **Start the backend API and verify health:**
+   ```powershell
+   uvicorn backend.main:app --reload --port 8000
+   ```
+   - Liveness: `GET http://127.0.0.1:8000/api/v1/health/live` → `200 OK`
+   - Readiness: `GET http://127.0.0.1:8000/api/v1/health/ready` → `200 OK` (verifies PostgreSQL connectivity and schema)
 
-```powershell
-pip install -r requirements.txt
-```
+## Frontend Installation
 
-Configure the backend environment using `.env.example`.
+1. **Install dependencies and configure environment:**
+   ```bash
+   cd frontend
+   npm install
+   cp .env.example .env
+   ```
+   Set `VITE_API_BASE_URL=http://localhost:8000` and `VITE_USE_MOCKS=false` in `frontend/.env` (add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` only when testing `AUTH_MODE=prod`). Never place secrets in `VITE_*` variables.
+2. **Start the dev server, run checks, and build:**
+   ```bash
+   npm run dev          # http://localhost:5173
+   npm run lint         # ESLint
+   npm run format:check # Prettier
+   npm run typecheck    # TypeScript
+   npm test             # Vitest
+   npm run build        # Production bundle -> frontend/dist/
+   ```
 
-Start the backend using the project's configured application entry point.
+## Database Setup
 
-## Frontend Setup
+> **Local vs. Production:** Always verify `DB_SCHEMA` and `DATABASE_URL` before running migrations. Local development uses an isolated local schema (`relay_test_integration`, `relay_dev`, or `relay_sanjeet`). **Production (`relay_prod`) migrations require explicit authorization and a verified encrypted backup.**
 
-```bash
-cd frontend
+1. **Ensure local PostgreSQL is running** on `127.0.0.1:5432` (with your configured local database/credentials in `.env`).
+2. **Inspect and apply migrations:**
+   ```powershell
+   python -m scripts.migrate --list
+   python -m scripts.migrate --dry-run
+   python -m scripts.migrate
+   ```
+3. **Seed local development data (local dev schemas only):**
+   ```powershell
+   python -m scripts.seed_dev --dry-run
+   python -m scripts.seed_dev
+   ```
+   `scripts/seed_dev.py` only permits allowlisted local schemas (`relay_sanjeet`, `relay_dev`, `relay_test_integration`) and rejects production or remote hosts.
+4. **Verify connectivity:** Visit `http://127.0.0.1:8000/api/v1/health/ready` with the backend running.
 
-npm install
+## Running RELAY Locally
 
-npm run dev
-```
+1. Configure `.env` (`AUTH_MODE=dev`, `LLM_MODE=fake`, `EMAIL_PROVIDER=mock`, local `DATABASE_URL`, `DB_SCHEMA=relay_test_integration`) and `frontend/.env`.
+2. Ensure local PostgreSQL is running and migrations/dev seed are applied.
+3. Start the backend API: `uvicorn backend.main:app --reload --port 8000`.
+4. *(Optional)* Start the polling worker in another terminal (`python -m backend.workers` for loop mode, or `python -m backend.workers --once` for single-pass mode).
+5. Start the frontend: `cd frontend && npm run dev`.
+6. Open `http://localhost:5173` in your browser and verify `/api/v1/health/ready`.
+7. With `AUTH_MODE=dev` and `seed_dev` applied, access the seeded Client and Reviewer workspaces locally.
 
-Configure frontend variables using `frontend/.env.example`.
+## Troubleshooting
+
+- **Database connection / DSN errors:** `scripts/migrate.py` expects `postgresql://` or `postgres://` (`asyncpg.connect`), whereas the app normalizes `postgresql://` and `postgresql+asyncpg://`. Remote `AUTH_MODE=prod` hosts require `?sslmode=require|verify-ca|verify-full`.
+- **Missing environment variables:** In `AUTH_MODE=prod`, startup fails closed if `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `STORAGE_BUCKET`, or live LLM credentials are missing.
+- **CORS or frontend/backend URL mismatch:** Ensure `CORS_ORIGINS` in backend `.env` includes the exact frontend origin (`http://localhost:5173`) and `VITE_API_BASE_URL` matches the backend URL without a trailing slash.
+- **Supabase authentication failures:** Confirm `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` match the backend's `SUPABASE_URL` and that redirect URLs (`/auth/callback`) are allowlisted in Supabase Auth.
+- **Dependency installation failures:** Use Python `>=3.11` and `pip install -c requirements-prod.txt -e ".[dev]"` rather than an unpinned `requirements.txt`.
+- **Gemini configuration errors:** Ensure `LLM_MODE=gemini`, `GEMINI_API_KEY`, and a valid `GEMINI_MODEL` are set (or use `LLM_MODE=fake` offline).
+- **Storage access failures:** Verify `STORAGE_BUCKET` exists in Supabase Storage and `SUPABASE_SECRET_KEY` has access.
 
 ---
 
@@ -579,19 +646,96 @@ GitHub Actions runs backend, PostgreSQL integration, and frontend validation wor
 
 ---
 
-# Deployment
+# Deployment Architecture and Guide
 
-The current infrastructure uses:
+| Component | Service | Notes |
+| :--- | :--- | :--- |
+| **Source Control** | GitHub (`sanjeeth-malve/relay-platform`) | Protected `main` branch + CI |
+| **Frontend Hosting** | Render Static Site (Free) | Built from `frontend/` |
+| **Backend Hosting** | Render Web Service (Free) | Dockerized FastAPI (`backend/Dockerfile`) |
+| **Database** | Supabase PostgreSQL | Isolated production schema `relay_prod` |
+| **Authentication** | Supabase Auth | Google OAuth + JWT/JWKS verification |
+| **Object Storage** | Supabase Storage | Private document bucket |
+| **AI Provider** | Google Gemini | Official `google-genai` SDK |
+| **Email Provider** | Resend | Transactional email API (`/emails`) |
+| **Background Execution** | GitHub Actions | Manual `workflow_dispatch` one-shot workers (`$0/mo`) |
 
-- Render for frontend and backend hosting.
-- Supabase for database, authentication, and storage.
-- GitHub Actions for controlled background worker execution.
-- Resend for email delivery.
-- Google Gemini for AI-assisted task processing.
+## Frontend Deployment (Render Static Site)
 
-The worker architecture is designed around on-demand GitHub Actions execution instead of requiring a continuously running paid worker service.
+- **Root Directory:** `frontend`
+- **Build Command:** `npm ci && npm run build`
+- **Publish Directory:** `dist`
+- **Trigger:** Auto-deploys from GitHub `main`.
+- **Required Public Variables (`VITE_*`):** `VITE_API_BASE_URL` (Render backend URL), `VITE_USE_MOCKS=false`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
+- **Communication:** Sends `Authorization: Bearer <token>` on `/api/v1/*` REST calls and `fetch`-based SSE streams (`/api/v1/tasks/{id}/events`).
+- **Verification:** Load the deployed site, verify sign-in/redirect to `/auth/callback`, and confirm `/api/v1/auth/me` succeeds.
 
-The AI task worker remains manual-only pending further controlled validation.
+## Backend Deployment (Render Web Service)
+
+- **Build:** Docker (`backend/Dockerfile`, `requirements-prod.txt`, Python `3.11-slim` multi-stage build).
+- **Start Command:** `exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers`
+- **Health Check Path:** `/api/v1/health/ready`
+- **Required Production Env Categories:**
+  - **Runtime & CORS:** `AUTH_MODE=prod`, `CORS_ORIGINS` (exact deployed frontend origin)
+  - **Database:** `DATABASE_URL` (Supabase Session Pooler port `5432` or direct Postgres with `?sslmode=require`), `DB_SCHEMA=relay_prod`, `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`
+  - **Supabase:** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `STORAGE_BUCKET`
+  - **AI:** `LLM_MODE`, `GEMINI_API_KEY`, `GEMINI_MODEL`
+  - **Email & Encryption** *(required when sending invitations from `relay-api`)*: `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID`, `EMAIL_PAYLOAD_ENCRYPTION_KEYS`
+- **Verification:** Confirm Render deploy status is Live and `GET /api/v1/health/ready` returns `200 OK`.
+
+## Database and Migrations
+
+- **Production Schema:** `relay_prod` on Supabase PostgreSQL, tracked in `relay_prod.schema_migrations` across sequential plain-SQL files (`01`–`21`).
+- **Backup-Before-Migration Process:**
+  1. Create an AEAD-encrypted dump via `python -m scripts.backup_db --schema relay_prod --cadence daily` (requires `BACKUP_ENCRYPTION_KEY` and PostgreSQL `pg_dump`/`pg_restore`).
+  2. Verify decryption (`scripts.backup_db --decrypt`) and `pg_restore --list` TOC integrity; delete temporary plaintext files immediately.
+  3. *(Note: Live end-to-end Supabase Storage recovery has not yet been verified.)*
+- **Applying Migrations:** Run `python -m scripts.migrate --dry-run` first, then `python -m scripts.migrate` (each migration executes in an atomic transaction). **Production migrations require explicit authorization and a verified backup.**
+- **Rollback Policy:** Migrations are forward-only and additive; restore from the verified encrypted backup if rollback is required.
+
+## GitHub Actions Workers
+
+RELAY runs background workers on-demand via GitHub Actions (`--once`) rather than a continuously running `$7/mo` Render Background Worker.
+
+| Workflow | Mode | Status | Purpose |
+| :--- | :--- | :--- | :--- |
+| [`.github/workflows/email-worker.yml`](.github/workflows/email-worker.yml) | `--mode email --max-runtime-seconds 120` | `workflow_dispatch` only | Drains up to 10 due `email_outbox` rows via Resend (**production single-email smoke test verified**) |
+| [`.github/workflows/task-worker.yml`](.github/workflows/task-worker.yml) | `--mode tasks --max-runtime-seconds 540` | `workflow_dispatch` only | Claims and executes up to 1 queued AI task (**production execution not yet verified**) |
+
+- **Organization Scoping:** Both workflows accept an optional `organization_id` `workflow_dispatch` input (`--organization-id <UUID>`) to restrict processing to one organization.
+- **Required GitHub Actions Secrets & Variables:**
+  - **Email Worker Secrets:** `DATABASE_URL`, `RESEND_API_KEY`, `EMAIL_PAYLOAD_ENCRYPTION_KEYS`, `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID` | **Variable:** `EMAIL_FROM_ADDRESS`
+  - **Task Worker Secrets:** `DATABASE_URL`, `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY` | **Variables:** `SUPABASE_URL`, `STORAGE_BUCKET`, `GEMINI_MODEL`, `LLM_MODE`
+- **Inspecting Execution:** Check GitHub Actions run logs (`gh run view <run_id> --log`) and query `relay_prod.email_outbox` / `relay_prod.tasks` read-only.
+
+## Email Deployment
+
+- **Flow:** Enqueued atomically into `email_outbox` (with AES-256-GCM AAD-bound `encrypted_context` for sensitive links like invitation URLs) and delivered by `email-worker.yml` via Resend `/emails` with `Idempotency-Key`.
+- **Sender & Keys:** `EMAIL_FROM_ADDRESS` must be a Resend-verified sender (or `onboarding@resend.dev` for Resend account-owner testing). `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID` and `EMAIL_PAYLOAD_ENCRYPTION_KEYS` (32-byte base64 JSON map) must match identically between `relay-api` and `email-worker`.
+- **Verification:** Confirm `email_outbox.status = 'sent'`, non-null `provider_message_id`, and `encrypted_context IS NULL`.
+
+## Production Deployment Checklist
+
+- [ ] `.env` and secrets excluded from Git; all Render and GitHub Secrets/Variables configured.
+- [ ] Fresh encrypted `relay_prod` backup created and verified (`--decrypt` + `pg_restore --list`).
+- [ ] All required SQL migrations (`01`–`21`) applied and verified in `relay_prod.schema_migrations`.
+- [ ] `AUTH_MODE=prod`, Supabase URL/keys/bucket, and `CORS_ORIGINS` match deployed URLs.
+- [ ] Render frontend Static Site and backend Web Service live; `/api/v1/health/ready` returns `200 OK`.
+- [ ] Google OAuth `/auth/callback` and Client/Reviewer workspace access verified.
+- [ ] GitHub Actions `email-worker.yml` and `task-worker.yml` remain `workflow_dispatch` only with minimal `contents: read` permissions.
+- [ ] Resend sender (`EMAIL_FROM_ADDRESS`) and matching `EMAIL_PAYLOAD_ENCRYPTION_*` keys verified before live invitations.
+
+---
+
+# Security and Operational Warnings
+
+- **Never commit `.env` files or credentials** to Git.
+- **Never expose** `DATABASE_URL`, `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, `RESEND_API_KEY`, `BACKUP_ENCRYPTION_KEY`, or `EMAIL_PAYLOAD_ENCRYPTION_KEYS` in logs, client bundles, or documentation.
+- **Never use production credentials for local development.**
+- **Production migrations require explicit authorization and a verified encrypted backup.**
+- **Do not enable scheduled AI task-worker execution** without explicit approval and mid-turn checkpoint validation.
+- **AI-generated financial outputs are never automatically approved** — preserve human review and permission gates before accounting posting.
+- **Follow controlled validation procedures** for all production deployments and worker runs.
 
 ---
 
