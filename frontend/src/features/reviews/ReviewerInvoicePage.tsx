@@ -177,7 +177,11 @@ export function ReviewerInvoicePage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge
-                  tone={inv.workflow_status === "approved" || inv.workflow_status === "posted" ? "success" : "warning"}
+                  tone={
+                    inv.workflow_status === "approved" || inv.workflow_status === "posted"
+                      ? "success"
+                      : "warning"
+                  }
                   label={inv.workflow_status}
                 />
                 <Badge
@@ -232,7 +236,8 @@ export function ReviewerInvoicePage() {
                     <li key={idx}>
                       {typeof issue === "string"
                         ? issue
-                        : (issue as { message?: string }).message ?? JSON.stringify(issue)}
+                        : ((issue as { message?: string }).message ??
+                          JSON.stringify(issue))}
                     </li>
                   ))}
                 </ul>
@@ -253,12 +258,17 @@ export function ReviewerInvoicePage() {
               <p className="mt-2 text-xs text-text-secondary">Loading evidence...</p>
             ) : documentQuery.isError ? (
               <p className="mt-2 text-xs text-danger">
-                Supporting document is unavailable ({describeError(documentQuery.error).message}).
+                Supporting document is unavailable (
+                {describeError(documentQuery.error).message}).
               </p>
             ) : documentQuery.data ? (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
                 <span>
-                  Document: <strong className="text-text-primary">{documentQuery.data.original_filename}</strong> ({documentQuery.data.kind} · {documentQuery.data.status})
+                  Document:{" "}
+                  <strong className="text-text-primary">
+                    {documentQuery.data.original_filename}
+                  </strong>{" "}
+                  ({documentQuery.data.kind} · {documentQuery.data.status})
                 </span>
                 {documentQuery.data.signed_url && (
                   <a
@@ -289,14 +299,24 @@ export function ReviewerInvoicePage() {
           {/* Permission-Separated Actions */}
           <Card className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-text-primary">
-                Review Actions
-              </h2>
+              <h2 className="text-sm font-semibold text-text-primary">Review Actions</h2>
               <div className="flex flex-wrap gap-1.5">
-                <Badge tone={canCorrect ? "info" : "neutral"} label={`Correct: ${canCorrect ? "Allowed" : "Denied"}`} />
-                <Badge tone={canRevalidate ? "info" : "neutral"} label={`Revalidate: ${canRevalidate ? "Allowed" : "Denied"}`} />
-                <Badge tone={canApprove ? "info" : "neutral"} label={`Approve: ${canApprove ? "Allowed" : "Denied"}`} />
-                <Badge tone={canPost ? "success" : "neutral"} label={`Post: ${canPost ? "Allowed" : "Denied"}`} />
+                <Badge
+                  tone={canCorrect ? "info" : "neutral"}
+                  label={`Correct: ${canCorrect ? "Allowed" : "Denied"}`}
+                />
+                <Badge
+                  tone={canRevalidate ? "info" : "neutral"}
+                  label={`Revalidate: ${canRevalidate ? "Allowed" : "Denied"}`}
+                />
+                <Badge
+                  tone={canApprove ? "info" : "neutral"}
+                  label={`Approve: ${canApprove ? "Allowed" : "Denied"}`}
+                />
+                <Badge
+                  tone={canPost ? "success" : "neutral"}
+                  label={`Post: ${canPost ? "Allowed" : "Denied"}`}
+                />
               </div>
             </div>
 
@@ -362,28 +382,32 @@ export function ReviewerInvoicePage() {
                   {revalidateMutation.isPending ? "Revalidating..." : "Revalidate"}
                 </Button>
               )}
-              {canApprove && inv.posted_journal_id === null && inv.workflow_status !== "approved" && (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={approveMutation.isPending}
-                  onClick={() => approveMutation.mutate()}
-                >
-                  {approveMutation.isPending ? "Approving..." : "Approve Invoice"}
-                </Button>
-              )}
-              {canPost && inv.posted_journal_id === null && inv.workflow_status === "approved" && (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={postMutation.isPending}
-                  onClick={() => postMutation.mutate()}
-                >
-                  {postMutation.isPending ? "Posting..." : "Post to Ledger"}
-                </Button>
-              )}
+              {canApprove &&
+                inv.posted_journal_id === null &&
+                inv.workflow_status !== "approved" && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={approveMutation.isPending}
+                    onClick={() => approveMutation.mutate()}
+                  >
+                    {approveMutation.isPending ? "Approving..." : "Approve Invoice"}
+                  </Button>
+                )}
+              {canPost &&
+                inv.posted_journal_id === null &&
+                inv.workflow_status === "approved" && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={postMutation.isPending}
+                    onClick={() => postMutation.mutate()}
+                  >
+                    {postMutation.isPending ? "Posting..." : "Post to Ledger"}
+                  </Button>
+                )}
             </div>
           </Card>
         </div>

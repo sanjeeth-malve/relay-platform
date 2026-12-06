@@ -55,9 +55,9 @@ def _resolve_live_pg() -> tuple[str, str]:
     schema = validate_db_schema(
         os.environ.get("RELAY_TEST_POSTGRES_SCHEMA", "relay_test_integration")
     )
-    if schema != "relay_test_integration":
+    if schema not in {"relay_test_integration", "relay_test_feature_val"}:
         pytest.fail(
-            f"Refusing to run Phase 9.3 tests outside relay_test_integration (got {schema!r})."
+            f"Refusing to run Phase 9.3 tests outside isolated test schemas (got {schema!r})."
         )
     return raw_url, schema
 
@@ -65,14 +65,16 @@ def _resolve_live_pg() -> tuple[str, str]:
 async def _verify_pg_identity(engine: AsyncEngine, expected_schema: str) -> None:
     async with engine.connect() as conn:
         row = (
-            await conn.execute(
-                sa.text("SELECT current_database() AS db, current_schema() AS sch")
+            (
+                await conn.execute(
+                    sa.text("SELECT current_database() AS db, current_schema() AS sch")
+                )
             )
-        ).mappings().one()
+            .mappings()
+            .one()
+        )
         if row["db"] != "relay_test" or row["sch"] != expected_schema:
-            raise AssertionError(
-                f"Unsafe PostgreSQL target: db={row['db']!r}, sch={row['sch']!r}"
-            )
+            raise AssertionError(f"Unsafe PostgreSQL target: db={row['db']!r}, sch={row['sch']!r}")
 
 
 def _gstin(prefix14: str) -> str:
@@ -119,9 +121,11 @@ def _build_prod_async_client(
     clear_jwks_cache()
     get_jwks_cache().set_transport(
         httpx.MockTransport(
-            lambda req: httpx.Response(200, json={"keys": [jwk]})
-            if req.url.path.endswith("/.well-known/jwks.json")
-            else httpx.Response(404)
+            lambda req: (
+                httpx.Response(200, json={"keys": [jwk]})
+                if req.url.path.endswith("/.well-known/jwks.json")
+                else httpx.Response(404)
+            )
         )
     )
 
@@ -148,17 +152,13 @@ def _build_prod_async_client(
             yield session
 
     class _FakeStorageClient:
-        async def upload_object(
-            self, storage_path: str, content: bytes, content_type: str
-        ) -> None:
+        async def upload_object(self, storage_path: str, content: bytes, content_type: str) -> None:
             _ = (storage_path, content, content_type)
 
         async def delete_object(self, storage_path: str) -> None:
             _ = storage_path
 
-        async def create_signed_url(
-            self, storage_path: str, *, expires_in: int = 300
-        ) -> str:
+        async def create_signed_url(self, storage_path: str, *, expires_in: int = 300) -> str:
             _ = expires_in
             return f"https://storage.local/{storage_path}"
 
@@ -351,14 +351,18 @@ async def test_postgres_phase9_onboarding_invitation_outbox_acceptance_replay() 
             # 6. Audit history shows delivered outbox record for the invitation
             async with factory() as session:
                 row = (
-                    await session.execute(
-                        sa.text(
-                            "SELECT status, correlation_id FROM email_outbox "
-                            "WHERE organization_id = :org AND correlation_id = :cid"
-                        ),
-                        {"org": org_a, "cid": UUID(inv_id)},
+                    (
+                        await session.execute(
+                            sa.text(
+                                "SELECT status, correlation_id FROM email_outbox "
+                                "WHERE organization_id = :org AND correlation_id = :cid"
+                            ),
+                            {"org": org_a, "cid": UUID(inv_id)},
+                        )
                     )
-                ).mappings().one()
+                    .mappings()
+                    .one()
+                )
                 assert row["status"] == "sent"
     finally:
         await _cleanup(factory, org_ids=[org_a, org_b], user_ids=[owner_a, dual_user])
@@ -549,9 +553,7 @@ async def test_postgres_phase9_invoice_to_accounting_full_lifecycle_prod() -> No
             assert post_resp.status_code == 200, post_resp.text
             journal_id = post_resp.json()["journal_entry"]["id"]
 
-            j_resp = await api.get(
-                f"/api/v1/bookkeeping/journals/{journal_id}", headers=h_rev
-            )
+            j_resp = await api.get(f"/api/v1/bookkeeping/journals/{journal_id}", headers=h_rev)
             assert j_resp.status_code == 200
             assert j_resp.json()["status"] == "posted"
 

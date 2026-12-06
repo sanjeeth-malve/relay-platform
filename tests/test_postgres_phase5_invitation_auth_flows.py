@@ -137,13 +137,17 @@ async def test_postgres_migration_19_auth_flow_concurrency_and_rollback() -> Non
 
         async with factory() as s:
             row = (
-                await s.execute(
-                    sa.select(invitation_auth_flows_table).where(
-                        invitation_auth_flows_table.c.flow_hash
-                        == hash_invitation_token(flow1.flow_id)
+                (
+                    await s.execute(
+                        sa.select(invitation_auth_flows_table).where(
+                            invitation_auth_flows_table.c.flow_hash
+                            == hash_invitation_token(flow1.flow_id)
+                        )
                     )
                 )
-            ).mappings().one()
+                .mappings()
+                .one()
+            )
             assert row["consumed_at"] is None
 
         # Concurrent dual-redemption: exactly 1 succeeds, 1 raises ConflictError
@@ -152,9 +156,7 @@ async def test_postgres_migration_19_auth_flow_concurrency_and_rollback() -> Non
         async def _redeem() -> object:
             async with factory() as s, s.begin():
                 await asyncio.wait_for(barrier.wait(), timeout=10.0)
-                return await redeem_invitation_auth_flow(
-                    s, identity=id1, flow_id=flow1.flow_id
-                )
+                return await redeem_invitation_auth_flow(s, identity=id1, flow_id=flow1.flow_id)
 
         res1, res2 = await asyncio.gather(_redeem(), _redeem(), return_exceptions=True)
         successes = [r for r in (res1, res2) if not isinstance(r, BaseException)]

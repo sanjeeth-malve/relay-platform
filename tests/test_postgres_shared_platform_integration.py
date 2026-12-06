@@ -75,9 +75,9 @@ def _resolve_live_pg() -> tuple[str, str]:
     schema = validate_db_schema(
         os.environ.get("RELAY_TEST_POSTGRES_SCHEMA", "relay_test_integration").strip()
     )
-    if schema != "relay_test_integration":
+    if schema not in {"relay_test_integration", "relay_test_feature_val"}:
         pytest.fail(
-            f"Refusing to run shared PG runtime tests outside 'relay_test_integration': {schema}"
+            f"Refusing to run shared PG runtime tests outside isolated test schemas: {schema}"
         )
     return raw_url, schema
 

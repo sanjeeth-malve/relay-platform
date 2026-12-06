@@ -51,7 +51,12 @@ const MEM_B: OrganizationMembership = {
   ...MEM_A,
   id: "mb222222-2222-4222-8222-222222222222",
   organization_id: ORG_B.id,
-  permissions: ["review.correct", "review.revalidate", "review.approve", "accounting.post"],
+  permissions: [
+    "review.correct",
+    "review.revalidate",
+    "review.approve",
+    "accounting.post",
+  ],
 };
 
 function setupProdSupabase() {
@@ -98,9 +103,8 @@ describe("Phase 6 — Reviewer Workspace (Dashboard, Tabs, Org Access, Invoice R
   });
 
   afterEach(() => {
-    delete (
-      globalThis as unknown as { __RELAY_VITE_ENV__?: Record<string, unknown> }
-    ).__RELAY_VITE_ENV__;
+    delete (globalThis as unknown as { __RELAY_VITE_ENV__?: Record<string, unknown> })
+      .__RELAY_VITE_ENV__;
     resetSupabaseClientCacheForTests();
     vi.restoreAllMocks();
   });
@@ -329,7 +333,10 @@ describe("Phase 6 — Reviewer Workspace (Dashboard, Tabs, Org Access, Invoice R
           <MotionPreferenceProvider>
             <MemoryRouter initialEntries={["/reviews/invoices/inv-a-1"]}>
               <Routes>
-                <Route path="/reviews/invoices/:invoiceId" element={<ReviewerInvoicePage />} />
+                <Route
+                  path="/reviews/invoices/:invoiceId"
+                  element={<ReviewerInvoicePage />}
+                />
               </Routes>
             </MemoryRouter>
           </MotionPreferenceProvider>
@@ -343,8 +350,12 @@ describe("Phase 6 — Reviewer Workspace (Dashboard, Tabs, Org Access, Invoice R
 
     expect(screen.getByRole("button", { name: "Apply Correction" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Revalidate" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve Invoice" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Post to Ledger" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Approve Invoice" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Post to Ledger" }),
+    ).not.toBeInTheDocument();
   });
 
   it("ReviewDetailPage disables Approve when Reviewer lacks review.approve and enables when present", async () => {
@@ -402,7 +413,10 @@ describe("Phase 6 — Reviewer Workspace (Dashboard, Tabs, Org Access, Invoice R
           );
         }
         if (url.includes("/api/v1/reviews/rev-a-1/versions")) {
-          return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+          return new Response("[]", {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
         }
         return new Response("{}", { status: 404 });
       }),

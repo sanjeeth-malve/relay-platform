@@ -59,9 +59,7 @@ async def _setup_pg(url: str, schema: str) -> tuple[AsyncEngine, async_sessionma
         LLM_MODE="fake",
         _env_file=None,
     )
-    engine = create_db_engine(
-        settings, poolclass=sa.pool.NullPool, pool_pre_ping=False
-    )
+    engine = create_db_engine(settings, poolclass=sa.pool.NullPool, pool_pre_ping=False)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     return engine, factory
 

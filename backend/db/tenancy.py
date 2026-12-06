@@ -70,6 +70,26 @@ def _row_to_client(row: Any) -> Client:
     )
 
 
+async def has_staff_organization_memberships_table(session: AsyncSession) -> bool:
+    """Return True when `staff_organization_memberships` exists without aborting an active tx."""
+    if is_postgresql_session(session):
+        row = (
+            await session.execute(
+                sa.text("SELECT to_regclass('staff_organization_memberships') IS NOT NULL")
+            )
+        ).scalar_one_or_none()
+        return bool(row)
+    row = (
+        await session.execute(
+            sa.text(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'staff_organization_memberships'"
+            )
+        )
+    ).first()
+    return row is not None
+
+
 async def get_client_summary_by_id(
     session: AsyncSession,
     *,
@@ -139,6 +159,9 @@ async def verify_staff_org_membership(
                     for_share=for_share,
                 )
                 return client_obj
+
+    if not await has_staff_organization_memberships_table(session):
+        raise ForbiddenError("Staff user is not authorized for the requested organization.")
 
     stmt = (
         sa.select(
@@ -227,6 +250,9 @@ async def list_authorized_organizations_for_staff(
             for r in inactive_rows:
                 raw_oid = r[0]
                 blocked_org_ids.add(raw_oid if isinstance(raw_oid, UUID) else UUID(str(raw_oid)))
+
+    if not await has_staff_organization_memberships_table(session):
+        return sorted(orgs_by_id.values(), key=lambda c: (c.name, str(c.id)))
 
     stmt = (
         sa.select(clients_table)

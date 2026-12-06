@@ -493,9 +493,7 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     );
 
     await waitFor(() => {
-      expect(
-        screen.getByText(/This invitation has expired\./),
-      ).toBeInTheDocument();
+      expect(screen.getByText(/This invitation has expired\./)).toBeInTheDocument();
     });
     view.unmount();
 
@@ -530,9 +528,7 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     );
 
     await waitFor(() => {
-      expect(
-        screen.getByText(`You have joined ${CLIENT_ORG.name}`),
-      ).toBeInTheDocument();
+      expect(screen.getByText(`You have joined ${CLIENT_ORG.name}`)).toBeInTheDocument();
     });
   });
 
@@ -543,25 +539,26 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     const nonOwnerMem: OrganizationMembership = { ...CLIENT_MEMBERSHIP, is_owner: false };
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            user_id: USER_ID,
-            organization_id: CLIENT_ORG.id,
-            role: "client",
-            is_active: true,
-            email_verified: true,
-            account_state: "active_client",
-            client: CLIENT_ORG,
-            authorized_organizations: [CLIENT_ORG],
-            memberships: [nonOwnerMem],
-            active_membership: nonOwnerMem,
-            available_workspaces: ["my_business"],
-            is_owner: false,
-            email: "member@aaravindustrial.in",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              user_id: USER_ID,
+              organization_id: CLIENT_ORG.id,
+              role: "client",
+              is_active: true,
+              email_verified: true,
+              account_state: "active_client",
+              client: CLIENT_ORG,
+              authorized_organizations: [CLIENT_ORG],
+              memberships: [nonOwnerMem],
+              active_membership: nonOwnerMem,
+              available_workspaces: ["my_business"],
+              is_owner: false,
+              email: "member@aaravindustrial.in",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
       ),
     );
 
@@ -587,25 +584,26 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     // 2. Reviewer also sees owner-access-required notice
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            user_id: USER_ID,
-            organization_id: REVIEWER_ORG.id,
-            role: "reviewer",
-            is_active: true,
-            email_verified: true,
-            account_state: "active_reviewer",
-            client: REVIEWER_ORG,
-            authorized_organizations: [REVIEWER_ORG],
-            memberships: [REVIEWER_MEMBERSHIP],
-            active_membership: REVIEWER_MEMBERSHIP,
-            available_workspaces: ["review_work"],
-            is_owner: false,
-            email: "reviewer@firm.in",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              user_id: USER_ID,
+              organization_id: REVIEWER_ORG.id,
+              role: "reviewer",
+              is_active: true,
+              email_verified: true,
+              account_state: "active_reviewer",
+              client: REVIEWER_ORG,
+              authorized_organizations: [REVIEWER_ORG],
+              memberships: [REVIEWER_MEMBERSHIP],
+              active_membership: REVIEWER_MEMBERSHIP,
+              available_workspaces: ["review_work"],
+              is_owner: false,
+              email: "reviewer@firm.in",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
       ),
     );
 
@@ -748,7 +746,10 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
         }
         if (url.includes("/api/v1/invitations") && method === "GET") {
           return new Response(
-            JSON.stringify({ organization_id: CLIENT_ORG.id, invitations: allInvitations }),
+            JSON.stringify({
+              organization_id: CLIENT_ORG.id,
+              invitations: allInvitations,
+            }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
@@ -796,9 +797,7 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     fireEvent.click(screen.getByRole("button", { name: "Accepted" }));
     expect(screen.getByText("Invitations (1)")).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Pending: 2 · Accepted: 1 · Cancelled: 1 · Expired: 1",
-      ),
+      screen.getByText("Pending: 2 · Accepted: 1 · Cancelled: 1 · Expired: 1"),
     ).toBeInTheDocument();
     expect(screen.queryByText("queued@firm.in")).not.toBeInTheDocument();
 
@@ -820,9 +819,7 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     );
 
     await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Send Reviewer Invite" }),
-      ).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Send Reviewer Invite" })).toBeEnabled();
     });
 
     // 403, 409, and 500 error handling
@@ -840,28 +837,42 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
 
   it("Opaque flow_id validation, URL scrubbing, new-tab callback redemption, and explicit accept_proof acceptance", async () => {
     expect(
-      sanitizeInvitationFlowReturnPath("https://evil.com/invitations/accept?invite_flow=flow_1234567890123456"),
+      sanitizeInvitationFlowReturnPath(
+        "https://evil.com/invitations/accept?invite_flow=flow_1234567890123456",
+      ),
     ).toBeNull();
     expect(
-      sanitizeInvitationFlowReturnPath("//evil.com/invitations/accept?invite_flow=flow_1234567890123456"),
+      sanitizeInvitationFlowReturnPath(
+        "//evil.com/invitations/accept?invite_flow=flow_1234567890123456",
+      ),
     ).toBeNull();
     expect(
-      sanitizeInvitationFlowReturnPath("/\\evil.com/invitations/accept?invite_flow=flow_1234567890123456"),
+      sanitizeInvitationFlowReturnPath(
+        "/\\evil.com/invitations/accept?invite_flow=flow_1234567890123456",
+      ),
     ).toBeNull();
     expect(
-      sanitizeInvitationFlowReturnPath("/invitations/accept?invite_flow=flow_1234567890123456#frag"),
+      sanitizeInvitationFlowReturnPath(
+        "/invitations/accept?invite_flow=flow_1234567890123456#frag",
+      ),
     ).toBeNull();
     expect(
-      sanitizeInvitationFlowReturnPath("/invitations/accept?invite_flow=flow_1234567890123456&next=https://evil.com"),
+      sanitizeInvitationFlowReturnPath(
+        "/invitations/accept?invite_flow=flow_1234567890123456&next=https://evil.com",
+      ),
     ).toBeNull();
     expect(
-      sanitizeInvitationFlowReturnPath("/invitations/accept?token=raw-token-not-allowed-123"),
+      sanitizeInvitationFlowReturnPath(
+        "/invitations/accept?token=raw-token-not-allowed-123",
+      ),
     ).toBeNull();
     expect(
       sanitizeInvitationFlowReturnPath("/invitations/accept?invite_flow=short"),
     ).toBeNull();
     expect(
-      sanitizeInvitationFlowReturnPath("/invitations/accept?invite_flow=flow_1234567890123456"),
+      sanitizeInvitationFlowReturnPath(
+        "/invitations/accept?invite_flow=flow_1234567890123456",
+      ),
     ).toBe("/invitations/accept?invite_flow=flow_1234567890123456");
 
     expect(isValidInviteFlowId("bad!")).toBe(false);
@@ -872,11 +883,9 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     expect(peekTabInviteFlowId()).toBeNull();
     expect(window.sessionStorage.getItem("relay_tab_invite_flow_id_v1")).toBeNull();
 
-    const setItemSpy = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(() => {
-        throw new Error("QuotaExceededError");
-      });
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
     expect(saveTabInviteFlowId("opaqueFlowId_1234567890")).toBe(false);
     setItemSpy.mockRestore();
 
@@ -886,7 +895,11 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     clearTabInviteFlowId();
 
     // 1. InvitationAcceptPage scrubs ?token=, exchanges for opaque flow_id, never persists raw token
-    window.history.replaceState(null, "", "/invitations/accept?token=scrub-raw-token-123456");
+    window.history.replaceState(
+      null,
+      "",
+      "/invitations/accept?token=scrub-raw-token-123456",
+    );
     setupSupabaseStub(null);
     vi.stubGlobal(
       "fetch",
@@ -929,7 +942,9 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
       <QueryClientProvider client={qc}>
         <AuthRoleProvider>
           <MotionPreferenceProvider>
-            <MemoryRouter initialEntries={["/invitations/accept?token=scrub-raw-token-123456"]}>
+            <MemoryRouter
+              initialEntries={["/invitations/accept?token=scrub-raw-token-123456"]}
+            >
               <Routes>
                 <Route path="/invitations/accept" element={<InvitationAcceptPage />} />
                 <Route path="/login" element={<LoginPage />} />
@@ -1047,9 +1062,7 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
         <AuthRoleProvider>
           <MotionPreferenceProvider>
             <MemoryRouter
-              initialEntries={[
-                "/auth/callback?invite_flow=opaqueFlowId_NewTab_123456",
-              ]}
+              initialEntries={["/auth/callback?invite_flow=opaqueFlowId_NewTab_123456"]}
             >
               <Routes>
                 <Route path="/auth/callback" element={<OAuthCallbackPage />} />
@@ -1079,9 +1092,7 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
       }),
     );
     await waitFor(() => {
-      expect(
-        screen.getByText(`You have joined ${CLIENT_ORG.name}`),
-      ).toBeInTheDocument();
+      expect(screen.getByText(`You have joined ${CLIENT_ORG.name}`)).toBeInTheDocument();
     });
     expect(acceptBody).toEqual({ accept_proof: "singleUseAcceptProof_12345678" });
     expect(peekTabInviteFlowId()).toBeNull();
@@ -1090,7 +1101,10 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
   it("InvitationAcceptPage handles missing/invalid/cancelled/accepted tokens, email verification gate, and 403 email mismatch", async () => {
     // Missing token
     setupSupabaseStub(makeFakeSession("reviewer@firm.in", true));
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 200 })),
+    );
     const qcMissing = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const missingView = render(
       <QueryClientProvider client={qcMissing}>
@@ -1217,7 +1231,8 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
             JSON.stringify({
               error: {
                 code: "FORBIDDEN",
-                message: "Authenticated email address does not match the invited recipient.",
+                message:
+                  "Authenticated email address does not match the invited recipient.",
               },
             }),
             { status: 403, headers: { "Content-Type": "application/json" } },
@@ -1250,7 +1265,9 @@ describe("Phase 5 — Team & Access, Invitation Acceptance, and Workspace Separa
     );
     await waitFor(() => {
       expect(
-        screen.getByText("Authenticated email address does not match the invited recipient."),
+        screen.getByText(
+          "Authenticated email address does not match the invited recipient.",
+        ),
       ).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "Sign out & switch account" }),

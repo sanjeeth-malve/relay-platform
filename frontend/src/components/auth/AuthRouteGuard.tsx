@@ -223,8 +223,7 @@ export function AuthRouteGuard({ children }: { children: ReactNode }) {
     const targetWorkspace = resolveWorkspaceForRequiredRoles(requiredRoles);
     const canRecoverWorkspace =
       targetWorkspace !== null && availableWorkspaces.includes(targetWorkspace);
-    const targetLabel =
-      targetWorkspace === "review_work" ? "Review Work" : "My Business";
+    const targetLabel = targetWorkspace === "review_work" ? "Review Work" : "My Business";
 
     return (
       <StatusShellCard

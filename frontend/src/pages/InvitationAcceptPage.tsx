@@ -376,8 +376,8 @@ export function InvitationAcceptPage() {
                     </p>
                   ) : (
                     <p>
-                      This invitation has expired. Ask the organization owner to send you a
-                      fresh invitation.
+                      This invitation has expired. Ask the organization owner to send you
+                      a fresh invitation.
                     </p>
                   )}
                   <div className="mt-4">
@@ -533,8 +533,8 @@ export function InvitationAcceptPage() {
                 Sign in to continue your invitation
               </h1>
               <p className="text-sm text-text-secondary">
-                Sign in or verify your email with the invited address to restore and accept
-                your organization invitation.
+                Sign in or verify your email with the invited address to restore and
+                accept your organization invitation.
               </p>
               <Button
                 type="button"
@@ -573,9 +573,7 @@ export function InvitationAcceptPage() {
                   disabled={isResendingVerification}
                   onClick={() => void handleResendVerification()}
                 >
-                  {isResendingVerification
-                    ? "Sending..."
-                    : "Resend verification email"}
+                  {isResendingVerification ? "Sending..." : "Resend verification email"}
                 </Button>
                 <Button
                   type="button"

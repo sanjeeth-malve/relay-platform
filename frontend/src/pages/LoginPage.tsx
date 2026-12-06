@@ -35,7 +35,10 @@ function sanitizePostLoginDestination(rawFrom: unknown): string {
     trimmed.startsWith("/\\") ||
     trimmed.includes("\\") ||
     trimmed.startsWith("/login") ||
-    /[\u0000-\u001f\u007f]/.test(trimmed)
+    [...trimmed].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    })
   ) {
     return "/app";
   }

@@ -37,8 +37,7 @@ export function isPathAllowedInWorkspace(
   if (!requiredRoles) {
     return true;
   }
-  const targetRole: UserRole =
-    targetWorkspace === "my_business" ? "client" : "reviewer";
+  const targetRole: UserRole = targetWorkspace === "my_business" ? "client" : "reviewer";
   return requiredRoles.includes(targetRole);
 }
 

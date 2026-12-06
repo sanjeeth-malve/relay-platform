@@ -34,6 +34,7 @@ from backend.db.documents import clients_table, user_profiles_table
 from backend.db.session import get_db_manager, get_db_session
 from backend.db.tenancy import (
     get_client_summary_by_id,
+    has_staff_organization_memberships_table,
     parse_organization_id_header,
     resolve_authorized_organization_for_actor,
     verify_staff_org_membership,
@@ -1085,6 +1086,49 @@ async def get_request_scope_input(
     )
 
 
+async def _verify_dev_staff_scope(
+    session: AsyncSession,
+    *,
+    current_user: AuthContext,
+    organization_id: UUID,
+    action: str,
+    require_staff: bool,
+    lock_for_share: bool,
+) -> None:
+    """Verify dev-mode staff scope against membership tables when present, else user_profiles."""
+    if not hasattr(session, "execute"):
+        await verify_staff_org_membership(
+            session,
+            user_id=current_user.user_id,
+            expected_role=current_user.role,
+            organization_id=organization_id,
+            for_share=lock_for_share,
+        )
+        return
+    from backend.db.memberships import has_organization_memberships_table
+
+    if await has_organization_memberships_table(
+        session
+    ) or await has_staff_organization_memberships_table(session):
+        await verify_staff_org_membership(
+            session,
+            user_id=current_user.user_id,
+            expected_role=current_user.role,
+            organization_id=organization_id,
+            for_share=lock_for_share,
+        )
+    else:
+        await verify_active_actor_profile(
+            session,
+            organization_id=organization_id,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            action=action,
+            require_staff=require_staff,
+            for_share=lock_for_share,
+        )
+
+
 async def resolve_scoped_organization_id(
     session: AsyncSession,
     *,
@@ -1201,12 +1245,13 @@ async def resolve_scoped_organization_id(
         explicit_org = header_org_id or requested_organization_id
         if allow_unscoped_staff_in_dev:
             if explicit_org is not None and verify_actor_in_dev:
-                await verify_staff_org_membership(
+                await _verify_dev_staff_scope(
                     session,
-                    user_id=current_user.user_id,
-                    expected_role=current_user.role,
+                    current_user=current_user,
                     organization_id=explicit_org,
-                    for_share=lock_for_share,
+                    action=action,
+                    require_staff=require_staff,
+                    lock_for_share=lock_for_share,
                 )
             elif current_user.organization_id is not None and verify_actor_in_dev:
                 await verify_active_actor_profile(
@@ -1226,12 +1271,13 @@ async def resolve_scoped_organization_id(
                 "X-Organization-Id header is required for staff organization-scoped requests."
             )
         if verify_actor_in_dev:
-            await verify_staff_org_membership(
+            await _verify_dev_staff_scope(
                 session,
-                user_id=current_user.user_id,
-                expected_role=current_user.role,
+                current_user=current_user,
                 organization_id=target_org_id,
-                for_share=lock_for_share,
+                action=action,
+                require_staff=require_staff,
+                lock_for_share=lock_for_share,
             )
         return target_org_id
     finally:

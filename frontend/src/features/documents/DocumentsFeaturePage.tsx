@@ -96,7 +96,11 @@ export function DocumentsFeaturePage() {
   );
 
   const documentsQuery = useQuery({
-    queryKey: ["documents", organizationId, { kind: kindFilter, status: statusFilter, offset }],
+    queryKey: [
+      "documents",
+      organizationId,
+      { kind: kindFilter, status: statusFilter, offset },
+    ],
     enabled: serviceReady,
     queryFn: () =>
       listDocuments({

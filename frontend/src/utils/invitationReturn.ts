@@ -22,7 +22,10 @@ export function sanitizeInvitationFlowReturnPath(raw: unknown): string | null {
     !trimmed.startsWith(`${INVITATION_ACCEPT_PATH}?`) ||
     trimmed.startsWith("//") ||
     trimmed.includes("\\") ||
-    /[\u0000-\u001f\u007f]/.test(trimmed)
+    [...trimmed].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    })
   ) {
     return null;
   }

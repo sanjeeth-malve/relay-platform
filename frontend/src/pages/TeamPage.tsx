@@ -100,13 +100,8 @@ function isValidEmailAddress(value: string): boolean {
  */
 export function TeamPage() {
   const queryClient = useQueryClient();
-  const {
-    role,
-    user,
-    isOwner,
-    selectedOrganization,
-    selectedOrganizationId,
-  } = useAuthRole();
+  const { role, user, isOwner, selectedOrganization, selectedOrganizationId } =
+    useAuthRole();
   const isMock = isMockModeEnabled();
 
   const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
@@ -125,7 +120,9 @@ export function TeamPage() {
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
-  const [cancelTarget, setCancelTarget] = useState<OrganizationInvitationOut | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<OrganizationInvitationOut | null>(
+    null,
+  );
 
   const invitationsQuery = useQuery({
     queryKey: ["invitations", organizationId],
@@ -392,7 +389,9 @@ export function TeamPage() {
               variant="primary"
               disabled={!canManageInvitations || createMutation.isPending}
             >
-              {createMutation.isPending ? "Sending invitation..." : "Send Reviewer Invite"}
+              {createMutation.isPending
+                ? "Sending invitation..."
+                : "Send Reviewer Invite"}
             </Button>
           </div>
         </form>
@@ -474,7 +473,10 @@ export function TeamPage() {
                       <span className="truncate text-sm font-semibold text-text-primary">
                         {inv.invited_email}
                       </span>
-                      <Badge tone={INVITATION_STATUS_TONE[inv.status]} label={inv.status} />
+                      <Badge
+                        tone={INVITATION_STATUS_TONE[inv.status]}
+                        label={inv.status}
+                      />
                       <Badge
                         tone={DELIVERY_STATUS_TONE[inv.delivery_status]}
                         label={DELIVERY_STATUS_LABEL[inv.delivery_status]}
@@ -534,7 +536,6 @@ export function TeamPage() {
             })}
           </ul>
         )}
-
       </Card>
 
       <ConfirmDialog

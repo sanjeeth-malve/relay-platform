@@ -73,10 +73,10 @@ def _require_pg_config() -> tuple[str, str]:
         pytest.skip(
             "RELAY_TEST_POSTGRES_URL and RELAY_TEST_POSTGRES_SCHEMA must be set for PG tests."
         )
-    if schema != "relay_test_integration":
+    if schema not in {"relay_test_integration", "relay_test_feature_val"}:
         raise RuntimeError(
             f"Refusing to run PG tax integration tests against schema '{schema}'; "
-            "must be 'relay_test_integration'."
+            "must be an isolated test schema."
         )
     return url, schema
 

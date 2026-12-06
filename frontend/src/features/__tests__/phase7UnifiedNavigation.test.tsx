@@ -223,9 +223,8 @@ describe("Phase 7 — Unified Navigation & Workspace Switching", () => {
   });
 
   afterEach(() => {
-    delete (
-      globalThis as unknown as { __RELAY_VITE_ENV__?: Record<string, unknown> }
-    ).__RELAY_VITE_ENV__;
+    delete (globalThis as unknown as { __RELAY_VITE_ENV__?: Record<string, unknown> })
+      .__RELAY_VITE_ENV__;
     resetSupabaseClientCacheForTests();
     vi.restoreAllMocks();
   });
@@ -268,14 +267,18 @@ describe("Phase 7 — Unified Navigation & Workspace Switching", () => {
 
     // In Review Work: Client-only Upload Bills & Team & Access are absent
     expect(screen.queryByRole("link", { name: "Upload Bills" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Team & Access/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Team & Access/i }),
+    ).not.toBeInTheDocument();
     expect(screen.getByLabelText("Active client organization")).toBeInTheDocument();
 
     // Switch to My Business from /reviews -> redirects to /app
     fireEvent.click(screen.getByRole("button", { name: "My Business" }));
     await waitFor(() => {
       expect(screen.getByText("Client Home App")).toBeInTheDocument();
-      expect(screen.getByTestId("nav-state").textContent).toContain("/app|my_business|client");
+      expect(screen.getByTestId("nav-state").textContent).toContain(
+        "/app|my_business|client",
+      );
     });
 
     // In My Business: Upload Bills & Team & Access appear; Review Queue & Org selector absent
@@ -287,7 +290,9 @@ describe("Phase 7 — Unified Navigation & Workspace Switching", () => {
     // Browser Back returns to /reviews -> Role Restricted with dual-role recovery CTA
     fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
     await waitFor(() => {
-      expect(screen.getByText("You do not have access to this workspace area")).toBeInTheDocument();
+      expect(
+        screen.getByText("You do not have access to this workspace area"),
+      ).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole("button", { name: "Switch to Review Work" }));
     await waitFor(() => {
@@ -344,7 +349,9 @@ describe("Phase 7 — Unified Navigation & Workspace Switching", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Review Work" }));
     await waitFor(() => {
-      expect(screen.getByText("Select a client organization to continue")).toBeInTheDocument();
+      expect(
+        screen.getByText("Select a client organization to continue"),
+      ).toBeInTheDocument();
     });
 
     // Pick Beta Client Pvt Ltd
@@ -395,10 +402,16 @@ describe("Phase 7 — Unified Navigation & Workspace Switching", () => {
 
     renderHarness("/reviews");
     await waitFor(() => {
-      expect(screen.getByText("You do not have access to this workspace area")).toBeInTheDocument();
+      expect(
+        screen.getByText("You do not have access to this workspace area"),
+      ).toBeInTheDocument();
     });
-    expect(screen.queryByRole("button", { name: /Switch to Review Work/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Workspace switcher" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Switch to Review Work/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Workspace switcher" }),
+    ).not.toBeInTheDocument();
   });
 
   it("blocks single-role Reviewer from switching to My Business and hides recovery CTA on /team", async () => {
@@ -430,14 +443,23 @@ describe("Phase 7 — Unified Navigation & Workspace Switching", () => {
 
     renderHarness("/team");
     await waitFor(() => {
-      expect(screen.getByText("You do not have access to this workspace area")).toBeInTheDocument();
+      expect(
+        screen.getByText("You do not have access to this workspace area"),
+      ).toBeInTheDocument();
     });
-    expect(screen.queryByRole("button", { name: /Switch to My Business/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Workspace switcher" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Switch to My Business/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Workspace switcher" }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps /invitations/accept and /auth/callback public without workspace redirects", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 401 })),
+    );
     const first = renderHarness("/invitations/accept");
     expect(screen.getByText("Invitation Accept Public")).toBeInTheDocument();
     first.unmount();

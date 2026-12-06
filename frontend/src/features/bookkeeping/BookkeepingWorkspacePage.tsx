@@ -101,10 +101,7 @@ export function BookkeepingWorkspacePage() {
         ? periods.find((p) => p.period_code === preferences.default_period)
         : undefined;
       const open =
-        shellMatch ??
-        periods.find((p) => p.status === "open") ??
-        preferred ??
-        periods[0];
+        shellMatch ?? periods.find((p) => p.status === "open") ?? preferred ?? periods[0];
       if (open) {
         setSelectedPeriodCode(open.period_code);
         setShellSelectedPeriod(open.period_code);

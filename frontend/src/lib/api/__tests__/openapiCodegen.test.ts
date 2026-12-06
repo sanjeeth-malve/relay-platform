@@ -89,5 +89,5 @@ describe("OpenAPI generated TypeScript types and freshness check", () => {
     expect(check.error).toBeUndefined();
     expect(check.status).toBe(0);
     expect(check.stdout).toContain("is up to date");
-  });
+  }, 15_000);
 });

@@ -441,7 +441,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
             ? "review_work"
             : workspaces.includes("my_business")
               ? "my_business"
-              : workspaces[0] ?? (me.role === "client" ? "my_business" : "review_work");
+              : (workspaces[0] ?? (me.role === "client" ? "my_business" : "review_work"));
 
       setOnboardingStatus(null);
       setUser(me);
@@ -925,7 +925,11 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
     if (user) {
       return deriveAvailableWorkspaces(user);
     }
-    return role === "client" ? ["my_business"] : role === "reviewer" ? ["review_work"] : [];
+    return role === "client"
+      ? ["my_business"]
+      : role === "reviewer"
+        ? ["review_work"]
+        : [];
   }, [role, user]);
 
   const reviewerOrganizations = useMemo<readonly ClientBusiness[]>(() => {
@@ -1007,13 +1011,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       });
       return true;
     },
-    [
-      activeWorkspace,
-      authorizedOrganizations,
-      availableWorkspaces,
-      queryClient,
-      user,
-    ],
+    [activeWorkspace, authorizedOrganizations, availableWorkspaces, queryClient, user],
   );
 
   const refreshAuthMe = useCallback(
@@ -1154,12 +1152,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
       return [];
     }
     if (role === "admin" || isDevOrMockMode) {
-      return [
-        "review.correct",
-        "review.revalidate",
-        "review.approve",
-        "accounting.post",
-      ];
+      return ["review.correct", "review.revalidate", "review.approve", "accounting.post"];
     }
     if (activeMembership) {
       if (activeMembership.role !== "reviewer" || activeMembership.status !== "active") {

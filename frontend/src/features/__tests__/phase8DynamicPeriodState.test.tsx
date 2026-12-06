@@ -177,16 +177,19 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
 
   afterEach(() => {
     vi.useRealTimers();
-    delete (
-      globalThis as unknown as { __RELAY_VITE_ENV__?: Record<string, unknown> }
-    ).__RELAY_VITE_ENV__;
+    delete (globalThis as unknown as { __RELAY_VITE_ENV__?: Record<string, unknown> })
+      .__RELAY_VITE_ENV__;
     resetSupabaseClientCacheForTests();
     vi.restoreAllMocks();
   });
 
   it("handles deterministic month, Dec->Jan, and UTC vs Asia/Kolkata timezone boundaries", () => {
-    expect(getCurrentCalendarPeriodCode(new Date("2026-12-31T23:59:59Z"), "UTC")).toBe("2026-12");
-    expect(getCurrentCalendarPeriodCode(new Date("2027-01-01T00:00:01Z"), "UTC")).toBe("2027-01");
+    expect(getCurrentCalendarPeriodCode(new Date("2026-12-31T23:59:59Z"), "UTC")).toBe(
+      "2026-12",
+    );
+    expect(getCurrentCalendarPeriodCode(new Date("2027-01-01T00:00:01Z"), "UTC")).toBe(
+      "2027-01",
+    );
     // 2027-01-31 19:00 UTC is 2027-02-01 00:30 IST
     const boundary = new Date("2027-01-31T19:00:00Z");
     expect(getCurrentCalendarPeriodCode(boundary, "UTC")).toBe("2027-01");
@@ -311,9 +314,7 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
         if (url.includes("/api/v1/bookkeeping/periods")) {
           if (orgHeader === ORG_B.id) {
             return new Response(
-              JSON.stringify([
-                makePeriod(ORG_B.id, "2027-04", "April 2027", "open"),
-              ]),
+              JSON.stringify([makePeriod(ORG_B.id, "2027-04", "April 2027", "open")]),
               { status: 200, headers: { "Content-Type": "application/json" } },
             );
           }
@@ -392,7 +393,10 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
               { status: 500, headers: { "Content-Type": "application/json" } },
             );
           }
-          return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+          return new Response("[]", {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
         }
         return new Response("{}", { status: 404 });
       }),
@@ -400,7 +404,9 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
 
     const first = renderShellWithPeriods("/app");
     await waitFor(() => {
-      expect(screen.getByTestId("period-observer").textContent).toContain("|empty|false|");
+      expect(screen.getByTestId("period-observer").textContent).toContain(
+        "|empty|false|",
+      );
     });
     expect(screen.queryByText(/2026-11/)).not.toBeInTheDocument();
     expect(postCalls).toHaveLength(0);
@@ -440,7 +446,10 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
-        if (url.includes("/api/v1/bookkeeping/periods") && !url.includes("close-status")) {
+        if (
+          url.includes("/api/v1/bookkeeping/periods") &&
+          !url.includes("close-status")
+        ) {
           return new Response(
             JSON.stringify([
               makePeriod(ORG_A.id, "2027-02", "February 2027", "closed"),
@@ -449,7 +458,10 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
-        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+        return new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }),
     );
 
@@ -601,7 +613,10 @@ describe("Phase 8 — Dynamic Accounting Period State & Calendar Boundaries", ()
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
-        if (url.includes("/api/v1/bookkeeping/periods") && !url.includes("close-status")) {
+        if (
+          url.includes("/api/v1/bookkeeping/periods") &&
+          !url.includes("close-status")
+        ) {
           return new Response(
             JSON.stringify([
               makePeriod(ORG_A.id, "2027-02", "February 2027", "closed"),

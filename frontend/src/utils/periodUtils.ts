@@ -97,11 +97,7 @@ export function financialPeriodsToOptions(
 }
 
 export type PeriodSelectionSource =
-  | "url"
-  | "preference"
-  | "open"
-  | "available"
-  | "calendar_fallback";
+  "url" | "preference" | "open" | "available" | "calendar_fallback";
 
 export interface ResolvedPeriodSelection {
   period: string;

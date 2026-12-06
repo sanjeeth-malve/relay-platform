@@ -279,9 +279,7 @@ async def _enqueue_transactional_email_handler(
         session, organization_id=ctx.organization_id, recipient_email=inp.recipient_email
     )
     vars_dict = inp.template_vars.model_dump(exclude_none=True)
-    validate_template_variables(
-        inp.template_id, vars_dict, template_version=inp.template_version
-    )
+    validate_template_variables(inp.template_id, vars_dict, template_version=inp.template_version)
     _actor_kind, actor_uid, actor_role = _actor_identity(ctx)
 
     outbox_row, created = await enqueue_email_outbox(

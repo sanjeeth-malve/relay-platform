@@ -257,9 +257,7 @@ async def verify_organization_membership(
         .where(
             tbl.c.user_id == user_id,
             tbl.c.organization_id == organization_id,
-            tbl.c.status.in_(
-                [MembershipStatus.active.value, MembershipStatus.suspended.value]
-            ),
+            tbl.c.status.in_([MembershipStatus.active.value, MembershipStatus.suspended.value]),
         )
     )
     if for_share and is_postgresql_session(session):
@@ -506,9 +504,7 @@ async def revoke_organization_membership(
     stmt = sa.select(tbl).where(
         tbl.c.organization_id == organization_id,
         tbl.c.user_id == target_user_id,
-        tbl.c.status.in_(
-            [MembershipStatus.active.value, MembershipStatus.suspended.value]
-        ),
+        tbl.c.status.in_([MembershipStatus.active.value, MembershipStatus.suspended.value]),
     )
     if is_postgresql_session(session):
         stmt = stmt.with_for_update(of=[tbl])

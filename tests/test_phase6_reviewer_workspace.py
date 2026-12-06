@@ -172,6 +172,7 @@ async def test_phase6_permission_separation_and_tenant_isolation() -> None:
     client = _build_prod_client(session, jwk=jwk)
 
     try:
+
         def _headers(uid: UUID, email: str, org_id: UUID = org_a) -> dict[str, str]:
             tok = _sign_es256(priv, sub=uid, email=email)
             return {
@@ -205,10 +206,7 @@ async def test_phase6_permission_separation_and_tenant_isolation() -> None:
             json={"party_name": "Vendor One Updated", "reason": "Fix spelling"},
         )
         assert r_corr.status_code == 200
-        assert (
-            r_corr.json()["workflow_status"]
-            != AccountingInvoiceWorkflowStatus.approved.value
-        )
+        assert r_corr.json()["workflow_status"] != AccountingInvoiceWorkflowStatus.approved.value
 
         assert (
             client.post(
@@ -239,10 +237,7 @@ async def test_phase6_permission_separation_and_tenant_isolation() -> None:
             headers=_headers(rev_revalidate, "reval@p6.test"),
         )
         assert r_reval.status_code == 200
-        assert (
-            r_reval.json()["workflow_status"]
-            != AccountingInvoiceWorkflowStatus.approved.value
-        )
+        assert r_reval.json()["workflow_status"] != AccountingInvoiceWorkflowStatus.approved.value
         assert (
             client.patch(
                 f"/api/v1/bookkeeping/invoices/{inv_id}/correct",
@@ -487,6 +482,7 @@ async def test_phase6_remediation_bypasses_fail_closed_and_cross_org_isolation()
     client = _build_prod_client(session, jwk=jwk)
 
     try:
+
         def _headers(uid: UUID, email: str, org_id: UUID | None = org_a) -> dict[str, str]:
             tok = _sign_es256(priv, sub=uid, email=email)
             hdrs = {"Authorization": f"Bearer {tok}"}

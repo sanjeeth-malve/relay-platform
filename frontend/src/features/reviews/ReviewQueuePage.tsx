@@ -76,12 +76,7 @@ function toneForRisk(risk: ReviewRiskLevel) {
 }
 
 type WorkspaceTab =
-  | "all"
-  | "pending"
-  | "assignments"
-  | "invoices"
-  | "completed"
-  | "organizations";
+  "all" | "pending" | "assignments" | "invoices" | "completed" | "organizations";
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: WorkspaceTab; label: string }> = [
   { id: "all", label: "All Queue" },
@@ -256,7 +251,10 @@ export function ReviewQueuePage() {
       )}
 
       {/* Task 6.2: Review Dashboard Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Review dashboard summary">
+      <div
+        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+        aria-label="Review dashboard summary"
+      >
         <button
           type="button"
           onClick={() => setActiveTab("pending")}
@@ -335,14 +333,21 @@ export function ReviewQueuePage() {
       </div>
 
       {activeTab === "invoices" ? (
-        <Card title="Invoice Review" subtitle="Select an invoice to inspect evidence, correct, revalidate, or approve." surface={2}>
+        <Card
+          title="Invoice Review"
+          subtitle="Select an invoice to inspect evidence, correct, revalidate, or approve."
+          surface={2}
+        >
           {invoicesQuery.isLoading ? (
             <div className="flex items-center gap-2 py-8 text-xs text-text-secondary">
               <Spinner />
               <span>Loading organization invoices...</span>
             </div>
           ) : invoicesQuery.error ? (
-            <ErrorBanner title="Failed to load invoices" {...describeError(invoicesQuery.error)} />
+            <ErrorBanner
+              title="Failed to load invoices"
+              {...describeError(invoicesQuery.error)}
+            />
           ) : (invoicesQuery.data?.items ?? []).length === 0 ? (
             <EmptyState
               title="No invoices found"
@@ -361,7 +366,12 @@ export function ReviewQueuePage() {
                         {inv.invoice_number} · {inv.party_name}
                       </span>
                       <Badge
-                        tone={inv.workflow_status === "approved" || inv.workflow_status === "posted" ? "success" : "warning"}
+                        tone={
+                          inv.workflow_status === "approved" ||
+                          inv.workflow_status === "posted"
+                            ? "success"
+                            : "warning"
+                        }
                         label={inv.workflow_status}
                       />
                       <Badge
@@ -370,7 +380,8 @@ export function ReviewQueuePage() {
                       />
                     </div>
                     <p className="font-mono text-xs text-text-secondary">
-                      {inv.invoice_date} · Period {inv.period} · Total {formatInr(inv.grand_total)}
+                      {inv.invoice_date} · Period {inv.period} · Total{" "}
+                      {formatInr(inv.grand_total)}
                     </p>
                   </div>
                   <Link
@@ -422,14 +433,17 @@ export function ReviewQueuePage() {
                         {isSelected && <Badge tone="success" label="Active" />}
                       </div>
                       <p className="font-mono text-xs text-text-secondary">
-                        GSTIN {org.gstin} · {org.filing_frequency} · State {org.state_code}
+                        GSTIN {org.gstin} · {org.filing_frequency} · State{" "}
+                        {org.state_code}
                       </p>
                     </div>
                     <Button
                       type="button"
                       variant={isSelected ? "secondary" : "primary"}
                       size="sm"
-                      disabled={isSelected || (mem !== undefined && mem.status !== "active")}
+                      disabled={
+                        isSelected || (mem !== undefined && mem.status !== "active")
+                      }
                       onClick={() => selectOrganization(org.id)}
                     >
                       {isSelected ? "Active Workspace" : "Switch to Organization"}
@@ -442,204 +456,205 @@ export function ReviewQueuePage() {
         </Card>
       ) : (
         <>
-
-      {/* Filter Bar */}
-      <Card
-        title="Queue Filters"
-        subtitle="Keyset cursor pagination via GET /api/v1/reviews/queue"
-        surface={2}
-      >
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <select
-            aria-label="Filter by review status"
-            value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as "all" | ReviewLifecycleStatus)
-            }
-            className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-primary"
+          {/* Filter Bar */}
+          <Card
+            title="Queue Filters"
+            subtitle="Keyset cursor pagination via GET /api/v1/reviews/queue"
+            surface={2}
           >
-            {STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <select
+                aria-label="Filter by review status"
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as "all" | ReviewLifecycleStatus)
+                }
+                className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-primary"
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
 
-          <select
-            aria-label="Filter by review category"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as "all" | ReviewCategory)}
-            className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-primary"
+              <select
+                aria-label="Filter by review category"
+                value={categoryFilter}
+                onChange={(e) =>
+                  setCategoryFilter(e.target.value as "all" | ReviewCategory)
+                }
+                className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-primary"
+              >
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by risk level"
+                value={riskFilter}
+                onChange={(e) => setRiskFilter(e.target.value as "all" | ReviewRiskLevel)}
+                className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-primary"
+              >
+                {RISK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                id={searchInputId}
+                type="search"
+                aria-label="Filter loaded items"
+                value={localSearch}
+                onChange={(e) => setLocalSearch(e.target.value)}
+                placeholder="Filter loaded rows by title, ID, kind..."
+                className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-3 text-xs text-text-primary focus:border-border-focus focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-border-subtle pt-3 text-xs text-text-secondary">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={assignedToMe}
+                  onChange={(e) => setAssignedToMe(e.target.checked)}
+                />
+                <span>Assigned to me</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={claimedByMe}
+                  onChange={(e) => setClaimedByMe(e.target.checked)}
+                />
+                <span>Claimed by me</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={completedOnly}
+                  onChange={(e) => setCompletedOnly(e.target.checked)}
+                />
+                <span>Completed / Decided only</span>
+              </label>
+            </div>
+          </Card>
+
+          {/* Queue List */}
+          <Card
+            title="Review Items"
+            subtitle={`Showing ${visibleItems.length} loaded of ${totalCount} matching items`}
+            surface={1}
           >
-            {CATEGORY_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by risk level"
-            value={riskFilter}
-            onChange={(e) => setRiskFilter(e.target.value as "all" | ReviewRiskLevel)}
-            className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-2.5 text-xs text-text-primary"
-          >
-            {RISK_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <input
-            id={searchInputId}
-            type="search"
-            aria-label="Filter loaded items"
-            value={localSearch}
-            onChange={(e) => setLocalSearch(e.target.value)}
-            placeholder="Filter loaded rows by title, ID, kind..."
-            className="h-9 rounded-[var(--radius-control)] border border-border-default bg-surface-1 px-3 text-xs text-text-primary focus:border-border-focus focus:outline-none"
-          />
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-border-subtle pt-3 text-xs text-text-secondary">
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              checked={assignedToMe}
-              onChange={(e) => setAssignedToMe(e.target.checked)}
-            />
-            <span>Assigned to me</span>
-          </label>
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              checked={claimedByMe}
-              onChange={(e) => setClaimedByMe(e.target.checked)}
-            />
-            <span>Claimed by me</span>
-          </label>
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              checked={completedOnly}
-              onChange={(e) => setCompletedOnly(e.target.checked)}
-            />
-            <span>Completed / Decided only</span>
-          </label>
-        </div>
-      </Card>
-
-      {/* Queue List */}
-      <Card
-        title="Review Items"
-        subtitle={`Showing ${visibleItems.length} loaded of ${totalCount} matching items`}
-        surface={1}
-      >
-        {queueQuery.isLoading ? (
-          <div className="py-10">
-            <Spinner label="Loading HITL queue..." />
-          </div>
-        ) : visibleItems.length === 0 ? (
-          <EmptyState
-            title="No review items match current filters"
-            description="Adjust status/category filters or clear loaded text search."
-          />
-        ) : (
-          <div className="space-y-3">
-            <ul className="space-y-3">
-              {visibleItems.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex flex-col justify-between gap-3 rounded-[var(--radius-control)] border border-border-default bg-surface-2 p-4 lg:flex-row lg:items-center"
-                >
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[11px] text-text-muted">
-                        {item.id}
-                      </span>
-                      <Badge
-                        tone={toneForReviewStatus(item.status)}
-                        label={item.status}
-                      />
-                      <Badge
-                        tone={toneForRisk(item.risk_level)}
-                        label={`risk: ${item.risk_level}`}
-                        showDot={false}
-                      />
-                      <Badge
-                        tone="neutral"
-                        label={item.review_category}
-                        showDot={false}
-                      />
-                      {item.required_permission === "admin" && (
-                        <Badge tone="danger" label="admin required" showDot={false} />
-                      )}
-                      <Badge
-                        tone="neutral"
-                        label={`v${item.proposed_version}`}
-                        showDot={false}
-                      />
-                    </div>
-                    <Link
-                      to={`/reviews/${item.id}`}
-                      className="block text-sm font-semibold text-text-primary hover:text-brand-forest hover:underline"
+            {queueQuery.isLoading ? (
+              <div className="py-10">
+                <Spinner label="Loading HITL queue..." />
+              </div>
+            ) : visibleItems.length === 0 ? (
+              <EmptyState
+                title="No review items match current filters"
+                description="Adjust status/category filters or clear loaded text search."
+              />
+            ) : (
+              <div className="space-y-3">
+                <ul className="space-y-3">
+                  {visibleItems.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-col justify-between gap-3 rounded-[var(--radius-control)] border border-border-default bg-surface-2 p-4 lg:flex-row lg:items-center"
                     >
-                      {item.title}
-                    </Link>
-                    <p className="text-xs leading-relaxed text-text-secondary">
-                      {item.summary}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-text-muted">
-                      <span>kind: {item.kind}</span>
-                      {item.task_id && (
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[11px] text-text-muted">
+                            {item.id}
+                          </span>
+                          <Badge
+                            tone={toneForReviewStatus(item.status)}
+                            label={item.status}
+                          />
+                          <Badge
+                            tone={toneForRisk(item.risk_level)}
+                            label={`risk: ${item.risk_level}`}
+                            showDot={false}
+                          />
+                          <Badge
+                            tone="neutral"
+                            label={item.review_category}
+                            showDot={false}
+                          />
+                          {item.required_permission === "admin" && (
+                            <Badge tone="danger" label="admin required" showDot={false} />
+                          )}
+                          <Badge
+                            tone="neutral"
+                            label={`v${item.proposed_version}`}
+                            showDot={false}
+                          />
+                        </div>
                         <Link
-                          to={`/tasks/${item.task_id}`}
-                          className="text-brand-forest hover:underline"
+                          to={`/reviews/${item.id}`}
+                          className="block text-sm font-semibold text-text-primary hover:text-brand-forest hover:underline"
                         >
-                          task: {item.task_id}
+                          {item.title}
                         </Link>
-                      )}
-                      {item.claimed_by && (
-                        <span className="text-text-primary">
-                          claimed by {item.claimed_by.slice(0, 8)}
-                          {item.claim_expires_at
-                            ? ` until ${new Date(item.claim_expires_at).toLocaleTimeString("en-IN")}`
-                            : ""}
-                        </span>
-                      )}
-                      <span>
-                        created {new Date(item.created_at).toLocaleString("en-IN")}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="shrink-0">
-                    <Link
-                      to={`/reviews/${item.id}`}
-                      className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-1 px-3.5 text-xs font-medium text-text-primary hover:bg-surface-hover"
-                    >
-                      Inspect & Decide →
-                    </Link>
-                  </div>
-                </li>
-              ))}
-            </ul>
+                        <p className="text-xs leading-relaxed text-text-secondary">
+                          {item.summary}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-text-muted">
+                          <span>kind: {item.kind}</span>
+                          {item.task_id && (
+                            <Link
+                              to={`/tasks/${item.task_id}`}
+                              className="text-brand-forest hover:underline"
+                            >
+                              task: {item.task_id}
+                            </Link>
+                          )}
+                          {item.claimed_by && (
+                            <span className="text-text-primary">
+                              claimed by {item.claimed_by.slice(0, 8)}
+                              {item.claim_expires_at
+                                ? ` until ${new Date(item.claim_expires_at).toLocaleTimeString("en-IN")}`
+                                : ""}
+                            </span>
+                          )}
+                          <span>
+                            created {new Date(item.created_at).toLocaleString("en-IN")}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="shrink-0">
+                        <Link
+                          to={`/reviews/${item.id}`}
+                          className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-border-interactive bg-surface-1 px-3.5 text-xs font-medium text-text-primary hover:bg-surface-hover"
+                        >
+                          Inspect & Decide →
+                        </Link>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
 
-            {queueQuery.hasNextPage && (
-              <div className="flex justify-center pt-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={queueQuery.isFetchingNextPage}
-                  onClick={() => void queueQuery.fetchNextPage()}
-                >
-                  {queueQuery.isFetchingNextPage ? "Loading more..." : "Load More"}
-                </Button>
+                {queueQuery.hasNextPage && (
+                  <div className="flex justify-center pt-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={queueQuery.isFetchingNextPage}
+                      onClick={() => void queueQuery.fetchNextPage()}
+                    >
+                      {queueQuery.isFetchingNextPage ? "Loading more..." : "Load More"}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        )}
-      </Card>
+          </Card>
         </>
       )}
     </div>

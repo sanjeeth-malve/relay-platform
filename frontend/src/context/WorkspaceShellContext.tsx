@@ -137,11 +137,7 @@ export function WorkspaceShellProvider({
   const value = useMemo<WorkspaceShellContextValue>(() => {
     const hasLiveSync = periodsStatus !== "idle";
     const periodOptions =
-      livePeriods !== null
-        ? livePeriods
-        : hasLiveSync
-          ? []
-          : ACCOUNTING_PERIOD_OPTIONS;
+      livePeriods !== null ? livePeriods : hasLiveSync ? [] : ACCOUNTING_PERIOD_OPTIONS;
 
     const activePeriodRecord =
       rawPeriods.find((p) => p.period_code === selectedPeriod) ?? null;
@@ -215,22 +211,24 @@ export function WorkspaceShellProvider({
  * components are rendered standalone (e.g., isolated unit or visual specs).
  */
 export function useWorkspaceShell(): WorkspaceShellContextValue {
-  return useContext(WorkspaceShellContext) ?? {
-    businessProfile: DEMO_BUSINESS_PROFILE,
-    selectedPeriod: getCurrentCalendarPeriodCode(),
-    setSelectedPeriod: () => {},
-    periodOptions: ACCOUNTING_PERIOD_OPTIONS,
-    setLivePeriods: () => {},
-    rawPeriods: [],
-    activePeriodRecord: null,
-    periodsStatus: "idle",
-    periodsError: null,
-    hasMultipleOpenPeriods: false,
-    preferredPeriod: null,
-    setPreferredPeriod: () => {},
-    syncOrganizationPeriods: () => {},
-    syncedOrganizationId: null,
-    activePeriodOption: ACCOUNTING_PERIOD_OPTIONS[0],
-    snapshot: buildDefaultSnapshot(getCurrentCalendarPeriodCode()),
-  };
+  return (
+    useContext(WorkspaceShellContext) ?? {
+      businessProfile: DEMO_BUSINESS_PROFILE,
+      selectedPeriod: getCurrentCalendarPeriodCode(),
+      setSelectedPeriod: () => {},
+      periodOptions: ACCOUNTING_PERIOD_OPTIONS,
+      setLivePeriods: () => {},
+      rawPeriods: [],
+      activePeriodRecord: null,
+      periodsStatus: "idle",
+      periodsError: null,
+      hasMultipleOpenPeriods: false,
+      preferredPeriod: null,
+      setPreferredPeriod: () => {},
+      syncOrganizationPeriods: () => {},
+      syncedOrganizationId: null,
+      activePeriodOption: ACCOUNTING_PERIOD_OPTIONS[0],
+      snapshot: buildDefaultSnapshot(getCurrentCalendarPeriodCode()),
+    }
+  );
 }

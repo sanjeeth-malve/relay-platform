@@ -128,12 +128,16 @@ async def test_phase5_auth_flow_creation_redemption_and_explicit_acceptance() ->
         assert len(flow_id) >= 32
 
         flow_row = (
-            await session.execute(
-                sa.select(invitation_auth_flows_table).where(
-                    invitation_auth_flows_table.c.invitation_id == inv_out.id
+            (
+                await session.execute(
+                    sa.select(invitation_auth_flows_table).where(
+                        invitation_auth_flows_table.c.invitation_id == inv_out.id
+                    )
                 )
             )
-        ).mappings().one()
+            .mappings()
+            .one()
+        )
         assert flow_row["flow_hash"] == hash_invitation_token(flow_id)
         assert flow_row["token_hash_snapshot"] == hash_invitation_token(raw_token)
         assert flow_row["consumed_at"] is None
@@ -208,9 +212,7 @@ async def test_phase5_auth_flow_creation_redemption_and_explicit_acceptance() ->
         assert r_proof_replay.status_code == 409
 
         # 10. Accepted invitation cannot create a new flow
-        r_after_accept = client.post(
-            "/api/v1/invitations/auth-flow", json={"token": raw_token}
-        )
+        r_after_accept = client.post("/api/v1/invitations/auth-flow", json={"token": raw_token})
         assert r_after_accept.status_code == 409
     finally:
         set_invitation_delivery_adapter(None)

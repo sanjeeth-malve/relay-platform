@@ -1057,9 +1057,7 @@ async def redeem_invitation_auth_flow(
     if inv_row is None:
         raise NotFoundError("Invitation not found or invalid.")
 
-    if not hmac.compare_digest(
-        str(flow_row["token_hash_snapshot"]), str(inv_row["token_hash"])
-    ):
+    if not hmac.compare_digest(str(flow_row["token_hash_snapshot"]), str(inv_row["token_hash"])):
         raise ConflictError(
             "This invitation was resent or rotated; open the latest invitation link."
         )
@@ -1075,9 +1073,7 @@ async def redeem_invitation_auth_flow(
         raise ConflictError("Target organization is inactive or unavailable.")
 
     if verified_email != str(inv_row["invited_email"]):
-        raise ForbiddenError(
-            "Authenticated email address does not match the invited recipient."
-        )
+        raise ForbiddenError("Authenticated email address does not match the invited recipient.")
 
     prof_row = (
         (
