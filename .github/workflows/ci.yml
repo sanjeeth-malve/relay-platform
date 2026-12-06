@@ -68,6 +68,9 @@ jobs:
       - name: Run Node security & utility tests
         working-directory: frontend
         run: node --test tests/*.test.mjs
+      - name: Build production bundle
+        working-directory: frontend
+        run: npm run build
 
   postgres-integration:
     name: PostgreSQL 17 Integration Tests
@@ -113,6 +116,3 @@ jobs:
 
       - name: Run PostgreSQL integration tests
         run: pytest tests/test_postgres_*.py -q
-      - name: Build production bundle
-        working-directory: frontend
-        run: npm run build
