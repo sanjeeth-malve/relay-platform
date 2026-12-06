@@ -1,194 +1,666 @@
-# RELAY — *the full-stack AI firm*
+# RELAY — AI Agent-Powered Financial Operations Platform
 
-> **"Work moves. Results happen."**  
-> **Hackathon:** Homingo (Track: `agents` | Deadline: 6 days)
+**RELAY is an AI agent-powered financial operations platform that helps businesses and accounting professionals automate, organize, and review accounting workflows.**
 
-**RELAY** is an AI-run firm for small Indian businesses. Instead of selling yet another tool to accountants, lawyers, or recruiters, RELAY operates as the service firm itself: customers upload photos of invoices/bills and bank statements, autonomous agents execute the end-to-end work across bookkeeping, GST tax preparation, compliance tracking, insurance claims, hiring, and customer support, and humans step in only for judgment calls and consequential approvals through a unified review queue. Every step is audited.
+Instead of treating AI as a simple chatbot, RELAY uses an agent orchestration architecture to coordinate multi-step financial tasks, interact with tools, process documents, and manage task execution.
 
-> **Repository Status:** Modular monolith backend (FastAPI + LangGraph worker + PostgreSQL), React/Vite frontend, and encrypted backup/recovery tooling. Local development runs with `AUTH_MODE=dev`, `LLM_MODE=fake`, and `EMAIL_PROVIDER=mock|disabled` against local PostgreSQL.
+The platform connects AI-assisted accounting operations with human review, organization-level workspaces, permission-controlled financial workflows, and reliable background processing.
 
----
-
-## Problem Statement
-
-> *"The full-stack AI firm. The obvious move is to sell AI tools to accountants, lawyers and recruiters. The bigger move is to become the firm. An agent-run company can deliver the service itself: bookkeeping, tax filing, compliance, insurance claims, hiring, customer support, with people only on the decisions that need judgment. These firms can price lower, deliver faster and serve customers no traditional firm would take. We want agents that do the whole job a service firm is paid for, not a step of it."*
-
-Small Indian businesses struggle with fragmented CA/compliance workflows, manual bill entry, GST reconciliation errors, missed statutory deadlines, slow claim handling, and costly hiring/support overhead. RELAY combines multimodal AI understanding with deterministic Indian accounting/tax rules and human-in-the-loop governance to deliver the complete firm service.
+**Hackathon Track: AI Agents**
 
 ---
 
-## Core Design Principle (The Golden Rule)
+## Table of Contents
 
-> **AI reads, understands, and writes; deterministic code does anything with an exact answer (tax math, validation, matching rules); humans decide judgment calls and approve consequential actions.**
-
----
-
-## Flagship & Supported Workflows
-
-### Flagship Workflow: Monthly Close
-For one client business and a `"YYYY-MM"` period:
-1. Upload invoice/bill photos and bank statement (`documents` + Supabase Storage).
-2. **Intake** classifies documents and routes the task.
-3. **Bookkeeping** reads/extracts line items (Gemini Vision), validates GSTIN/totals, categorizes accounts, reconciles bank transactions, and posts balanced double-entry `ledger_entries` (pausing for human review on low confidence, duplicates, or unmatched debits >= INR 5,000).
-4. **Verifier** performs an independent second check on ledger and source evidence.
-5. **Tax** reads verified data via `LedgerReader`, computes deterministic GST output tax, ITC eligibility, blocked credits, and prepares `GstReturnDraft`.
-6. Human reviewer approves the return package in the Review Queue before simulated GST filing (`simulated_actions`).
-7. **Compliance** updates the statutory obligation calendar and flags upcoming/overdue filings.
-8. Plain-language monthly summary is delivered to the client.
-
-### Additional Firm Workflows
-- **Insurance Claim:** Policy + bill/incident intake -> coverage check -> claim package -> human approval before simulated insurer submission.
-- **Hiring Shortlist:** Role requirements + resumes -> structured evaluation -> ranked shortlist (automatic) -> human approval before any offer.
-- **Support Chat:** Customer inquiry -> grounded response from client records -> automatic escalation to human review for refunds, disputes, complaints, negative sentiment, or ungrounded answers.
+- [What is RELAY?](#what-is-relay)
+- [Why RELAY?](#why-relay)
+- [AI Agent Architecture](#ai-agent-architecture)
+- [How the Agent Workflow Works](#how-the-agent-workflow-works)
+- [Agent Capabilities](#agent-capabilities)
+- [Agent Reliability and Orchestration](#agent-reliability-and-orchestration)
+- [Human-in-the-Loop Workflow](#human-in-the-loop-workflow)
+- [Platform Features](#platform-features)
+- [User Roles](#user-roles)
+- [Security and Permissions](#security-and-permissions)
+- [Technology Stack](#technology-stack)
+- [System Architecture](#system-architecture)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Testing and Reliability](#testing-and-reliability)
+- [Deployment](#deployment)
+- [Current Project Status](#current-project-status)
 
 ---
 
-## The Nine Agents (One Shared Runtime)
+# What is RELAY?
 
-All nine agents run on a single shared agent runtime loop (Gemini function calling) inside a LangGraph `StateGraph` with Postgres checkpointing. Agents collaborate through the shared database case file and the Supervisor—never by chatting directly with one another.
+Financial operations involve repetitive document processing, data extraction, accounting preparation, validation, and coordination between businesses and accounting professionals.
 
-| Agent | Role |
-| :--- | :--- |
-| **Supervisor** | Plans work, routes subtasks, tracks case state, handles escalations |
-| **Intake** | Classifies uploaded documents, validates task context, routes to domain agents |
-| **Bookkeeping** | Uses tools for extraction, validation, categorization, reconciliation, and ledger posting |
-| **Tax** | Computes GST returns via `LedgerReader` and deterministic `backend/rules/gst/` |
-| **Compliance** | Tracks Indian statutory obligations, deadlines, alerts, and notice drafts |
-| **Insurance Claims** | Parses policies/claims, assembles claim packets, gates submissions for approval |
-| **Hiring** | Screens resumes, scores against criteria, produces shortlists, gates offers |
-| **Support** | Answers grounded client queries and escalates disputes/refunds/ungrounded cases |
-| **Verifier** | Independent second check of other agents' outputs against collected evidence |
+These activities are often spread across multiple tools and require considerable manual effort.
 
-*Note: Extraction, categorization, and reconciliation are tools of the Bookkeeping agent, not separate agents. All tool calls pass through the single centralized Tool Executor.*
+RELAY brings these operations into one platform powered by AI agents.
+
+The platform is designed to:
+
+- Automate multi-step accounting-related workflows using AI agents.
+- Extract and organize information from financial documents.
+- Coordinate agent execution through a supervisor/planner architecture.
+- Use tools to perform specific operations during task execution.
+- Support GST return preparation workflows.
+- Maintain task state and execution history.
+- Allow human reviewers to correct, validate, and approve work.
+- Provide secure workspaces for businesses and accounting professionals.
+
+RELAY's central idea is simple:
+
+**AI agents handle structured operational work, while humans retain control over important financial decisions.**
+
+# Why RELAY?
+
+Traditional accounting workflows require people to repeatedly collect documents, extract information, prepare financial data, identify inconsistencies, and coordinate reviews.
+
+RELAY aims to reduce this operational burden through coordinated AI agents.
+
+Rather than relying on a single prompt-response interaction, RELAY is designed around tasks that involve multiple execution steps, tools, state transitions, and validation stages.
+
+This makes the system more suitable for structured financial workflows where reliability, traceability, and human oversight matter.
 
 ---
 
-## High-Level Architecture
+# AI Agent Architecture
+
+<badge color="success">Core Hackathon Focus</badge>
+
+AI agents are at the heart of RELAY.
+
+RELAY uses a supervisor/planner-oriented orchestration architecture to coordinate AI-assisted financial operations.
+
+The architecture is designed to move beyond basic conversational AI and support structured, multi-step task execution.
+
+## 1. Supervisor and Planner
+
+The supervisor/planner is responsible for coordinating the execution of an AI task.
+
+Its responsibilities include:
+
+- Understanding the task objective.
+- Planning the steps required to complete the task.
+- Coordinating agent execution.
+- Managing tool interactions.
+- Tracking execution progress.
+- Handling intermediate results.
+- Determining the next execution step.
+- Coordinating task completion or failure handling.
+
+The supervisor provides an orchestration layer between the user's requested financial operation and the underlying execution components.
+
+## 2. Tool-Assisted Agents
+
+RELAY's agent architecture supports interaction with application tools and backend services.
+
+Instead of relying only on information already present in a language model prompt, agents can use tools to perform operations and retrieve relevant information.
+
+The tool-assisted architecture supports workflows involving:
+
+- Financial document processing.
+- Data extraction.
+- Structured information preparation.
+- Accounting-related operations.
+- Backend service interactions.
+- Task-specific execution steps.
+
+Tool interactions are part of the task lifecycle and are managed through the orchestration architecture.
+
+## 3. Multi-Step Agent Execution
+
+A financial operation may require multiple steps rather than one model response.
+
+For example, a document-processing workflow can involve:
+
+1. Receiving a financial document.
+2. Extracting relevant information.
+3. Structuring the extracted data.
+4. Passing results through the relevant processing steps.
+5. Preparing information for accounting workflows.
+6. Making the output available for subsequent review.
+
+RELAY's orchestration architecture is designed to coordinate these steps as part of a managed task.
+
+## 4. State Management and Result Reduction
+
+Agent execution needs more than generating responses. Intermediate results must be handled consistently.
+
+RELAY includes task-state and result-handling mechanisms to manage execution progress and consolidate outputs.
+
+The orchestration and reducer-related work focuses on:
+
+- Managing intermediate execution results.
+- Handling state transitions.
+- Maintaining consistency between execution steps.
+- Supporting controlled task completion.
+- Preventing incorrect task-state updates during competing or interrupted execution.
+
+## 5. Financial Workflow Agents
+
+RELAY's AI capabilities are designed around practical financial operations rather than general-purpose conversation alone.
+
+Current workflow areas include:
+
+- Document extraction.
+- Accounting data preparation.
+- GST return preparation.
+- Multi-step financial task execution.
+- Tool-assisted processing.
+
+The objective is to make agents useful within real business workflows, where outputs need structure, validation, and appropriate authorization.
+
+---
+
+# How the Agent Workflow Works
+
+The following diagram represents the high-level architecture of an AI-assisted task.
+
+```mermaid
+flowchart TD
+    A[Financial Task Created] --> B[Task Worker Claims Task]
+    B --> C[Supervisor / Planner]
+    C --> D[Understand Task and Plan Steps]
+    D --> E[Coordinate Agent Execution]
+    E --> F[Tool Interaction]
+    F --> G[Process Tool Results]
+    G --> H{More Steps Required?}
+    H -->|Yes| E
+    H -->|No| I[Consolidate Results]
+    I --> J[Persist Task Result]
+    J --> K[Human Review]
+    K --> L[Correction / Validation / Approval]
+```
+
+At a high level:
+
+1. A financial operation is represented as a task.
+2. A worker claims the task.
+3. The supervisor/planner coordinates execution.
+4. Agents perform the required processing and tool interactions.
+5. Intermediate results are handled by the orchestration layer.
+6. The final task result is persisted.
+7. The output can enter a human review workflow.
+
+The actual execution path depends on the task type.
+
+---
+
+# Agent Capabilities
+
+| Capability | Description |
+|---|---|
+| Task planning | Organizes a task into execution steps |
+| Agent orchestration | Coordinates multi-step AI execution |
+| Tool interaction | Allows agents to interact with application tools |
+| Document extraction | Processes financial document information |
+| Structured outputs | Prepares extracted and processed information |
+| GST workflows | Supports GST return preparation |
+| State management | Handles intermediate task results |
+| Task persistence | Maintains task execution state |
+| Failure handling | Supports controlled failure and recovery |
+| Human review | Makes outputs available for review and validation |
+
+These capabilities are part of an evolving financial agent platform.
+
+---
+
+# Agent Reliability and Orchestration
+
+AI agents operating on real financial workflows must be reliable, not just intelligent.
+
+RELAY includes backend mechanisms designed to protect task execution from interruptions, duplicate processing, and stale workers.
+
+### Task Lifecycle Management
+
+- Database-backed task claiming.
+- Worker leases.
+- Worker ownership validation.
+- Task heartbeats.
+- Expired lease reconciliation.
+- Controlled task requeueing.
+- Cancellation handling.
+
+### Atomic Retry Allocation
+
+Task retry allocation and execution-state transitions are designed to avoid conflicting updates.
+
+The implementation includes database-backed safeguards for task claiming, interruption accounting, and lease ownership.
+
+### Interruption Handling
+
+When a worker shuts down unexpectedly or is interrupted, RELAY can:
+
+- Detect expired leases.
+- Reconcile task execution state.
+- Check worker ownership and fencing tokens.
+- Requeue eligible interrupted tasks.
+- Respect cancellation requests.
+- Track interruption counts.
+- Enforce maximum interruption limits.
+
+### Fencing Tokens
+
+Fencing tokens help prevent an older worker from modifying task state after a newer worker has taken ownership.
+
+This is important when multiple worker executions overlap or a previous worker becomes stale.
+
+### Idempotency
+
+Idempotency mechanisms are used in relevant processing paths to reduce duplicate side effects when operations are retried.
+
+**Known limitation:** Agent execution is not yet checkpointed in the middle of every model turn. An interruption during an agent turn may require that turn to be replayed. This is an area for further reliability improvements.
+
+---
+
+# Human-in-the-Loop Workflow
+
+RELAY does not treat AI-generated financial information as automatically approved accounting data.
+
+Human review remains an important part of the platform.
+
+The workflow separates:
+
+- AI-assisted preparation.
+- Human correction.
+- Revalidation.
+- Approval.
+- Accounting posting.
+
+Different actions require different permissions.
+
+This approach allows AI to reduce repetitive work while preserving human control over important financial operations.
+
+---
+
+# Platform Features
+
+Although AI agents are the core focus, RELAY provides the surrounding infrastructure needed to use them in practical financial workflows.
+
+## 1. Multi-Organization Workspaces
+
+- Organization-based workspaces.
+- Client-owned business organizations.
+- Reviewer access to multiple organizations.
+- Organization switching.
+- Organization-specific financial context.
+- Tenant-level data isolation.
+
+## 2. Client and Reviewer Roles
+
+**Client**
+- Owns the business workspace.
+- Accesses bookkeeping operations.
+- Manages authorized organization settings.
+- Manages team access where permitted.
+
+**Reviewer**
+- Works with assigned organizations.
+- Reviews financial information.
+- Corrects and revalidates work where authorized.
+- Approves work where permitted.
+
+## 3. Document Management
+
+- Financial document workflows.
+- Document processing through AI-assisted tasks.
+- Structured extraction workflows.
+- Secure object storage integration.
+- Association of documents with accounting operations.
+
+## 4. Bookkeeping Workspace
+
+- Centralized financial operations.
+- Accounting task workflows.
+- Period-based financial work.
+- Review and validation operations.
+
+## 5. Dynamic Accounting Periods
+
+- Current calendar month recognition.
+- Organization-specific accounting periods.
+- Open-period selection.
+- Historical and future period handling.
+- URL-based period selection.
+- Synchronized workspace and bookkeeping period context.
+
+## 6. Team and Access Management
+
+- Organization memberships.
+- Invitation infrastructure.
+- Client and Reviewer relationships.
+- Controlled invitation acceptance.
+- Backend-enforced membership checks.
+
+## 7. Email Notifications
+
+- Email outbox architecture.
+- Resend integration.
+- Template-based notifications.
+- Delivery tracking.
+- Provider idempotency.
+- Controlled email worker execution.
+
+---
+
+# User Roles
+
+RELAY uses two primary business membership roles.
+
+| Role | Responsibility |
+|---|---|
+| Client | Owns and manages the business workspace |
+| Reviewer | Performs authorized financial review operations |
+
+Access is further controlled through organization membership and granular permissions.
+
+Platform-level operational administration is separate from business membership roles.
+
+---
+
+# Security and Permissions
+
+RELAY uses backend-enforced security.
+
+Key mechanisms include:
+
+- Supabase authentication.
+- JWT/JWKS verification.
+- Organization membership validation.
+- Role-based access control.
+- Permission-based access control.
+- Tenant isolation.
+- Protected API operations.
+- Secure invitation acceptance.
+- Environment-based secret management.
+
+### Granular Financial Permissions
+
+| Permission | Purpose |
+|---|---|
+| `review.correct` | Correct financial or review information |
+| `review.revalidate` | Revalidate corrected work |
+| `review.approve` | Approve reviewed work |
+| `accounting.post` | Perform authorized accounting posting |
+
+These permissions are separate so that access to an organization does not automatically grant every financial operation.
+
+---
+
+# Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React, TypeScript, Vite |
+| Backend | Python, FastAPI |
+| Database | PostgreSQL |
+| ORM | SQLAlchemy |
+| Authentication | Supabase Auth |
+| Object Storage | Supabase Storage |
+| AI Model Integration | Google Gemini |
+| Agent Orchestration | RELAY Supervisor / Planner Architecture |
+| Email Provider | Resend |
+| Background Processing | Python Workers |
+| CI/CD | GitHub Actions |
+| Frontend and Backend Hosting | Render |
+| Version Control | Git and GitHub |
+
+---
+
+# System Architecture
 
 ```text
-+-------------------------------------------------------------------------+
-|                   Frontend (React / TypeScript / Vite)                  |
-|   Client Upload & Portal | Live Task Timeline (SSE) | Review Queue      |
-|   Domain Workspaces (Bookkeeping, Tax, Compliance, Claims, Hiring,      |
-|   Support) | Simulated Actions Log                                      |
-+------------------------------------+------------------------------------+
-                                     | HTTPS (/api/v1 REST + fetch SSE)
-                                     v
-+-------------------------------------------------------------------------+
-|                Backend Modular Monolith (FastAPI + Worker)              |
-|   API Routes -> Supabase JWT Auth (or AUTH_MODE=dev) -> Task Queue      |
-|   Polling Worker (FOR UPDATE SKIP LOCKED) -> LangGraph StateGraph       |
-|   Shared Agent Runtime (Gemini SDK) <-> Centralized Tool Executor       |
-|   Deterministic Rules (backend/rules/) | LedgerReader Interface         |
-+------------------+-----------------------------------+------------------+
-                   |                                   |
-                   v                                   v
-+----------------------------------+ +------------------------------------+
-|       PostgreSQL (per dev)       | |      External / Simulated          |
-|  Shared Tables + Domain Tables   | |  Gemini API (GEMINI_MODEL*)        |
-|  LangGraph Checkpoints (separate)| |  Supabase Storage (documents)      |
-|  RLS on main client tables       | |  simulated_actions (no live filing)|
-+----------------------------------+ +------------------------------------+
-                                       *Optional late: Crustdata, Olostep
+                      RELAY PLATFORM
+                            |
+             +--------------+--------------+
+             |                             |
+         FRONTEND                       BACKEND
+       React / Vite                    FastAPI
+             |                             |
+             |                    Authentication
+             |                             |
+             |                    Authorization
+             |                             |
+             |                    Business Logic
+             |                             |
+             +-----------------------------+
+                                           |
+                               +-----------+-----------+
+                               |           |           |
+                            Database    Storage     AI Layer
+                          PostgreSQL   Supabase    Gemini
+                               |                       |
+                               |                 Supervisor
+                               |                  / Planner
+                               |                       |
+                               |                 Agent Execution
+                               |                       |
+                               |                 Tool Interaction
+                               |                       |
+                               |                 Result Handling
+                               |                       |
+                               +-----------+-----------+
+                                           |
+                                    Worker System
+                                           |
+                               +-----------+-----------+
+                               |                       |
+                          Email Worker            Task Worker
+                               |                       |
+                             Resend              AI Workflows
 ```
 
 ---
 
-## Technology Stack
+# Project Structure
 
-| Layer | Technologies | Status |
-| :--- | :--- | :--- |
-| **Frontend** | React, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query; OpenAPI-generated TS types (React Flow optional later upgrade; Spline out) | Planned |
-| **Backend** | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.x (`asyncpg`), LangGraph, `pytest`, `ruff` | Planned |
-| **LLM** | Official Google GenAI Python SDK (`GEMINI_MODEL` pending verification: must support image input and function calling); `LLM_MODE=fake\|real` | Pending verification |
-| **Database & Auth** | PostgreSQL (plain SQL in `supabase/migrations/`, no Alembic), Supabase Auth JWT + `AUTH_MODE=dev`, Supabase Storage, separate LangGraph checkpoints | Planned |
-| **Optional / Late** | LangSmith (observability), Crustdata, Olostep, n8n, Keploy | Optional / Late |
-
----
-
-## Team, Branch Model & 6-Day Plan
-
-### Two-Person Team
-| Owner | Base Phase Scope | Domain Phase Scope |
-| :--- | :--- | :--- |
-| **Lead** | Docs, backend spine, shared contracts, Intake, Supervisor, Verifier | Bookkeeping (backend + domain UI) |
-| **Sanjeet** | Frontend shell, auth/layout, shared SSE timeline & review UI | Tax & Compliance (backend + frontend) |
-| *Unassigned until split checkpoint* | — | Insurance Claims, Hiring, Support |
-
-### Git Branching Model
-- **`main`** is protected (reviewed PRs only; no `develop` branch).
-- Short-lived task branches named `<owner>/<task>` (e.g., `lead/bookkeeping-extraction`, `sanjeet/tax-gst-engine`).
-- Remote legacy branches (`origin/develop`, `origin/feature/*`) will be retired after the Phase 0 docs PR is merged.
-
-### 6-Day Vertical-Slice Plan
-1. **Phase 0 (Setup & Pivot):** Align docs, rules, `.env.example`, verify `GEMINI_MODEL` access.
-2. **Phase 1 (Base Spine + Golden Slice):** Auth, Storage, DB spine, worker loop, Tool Executor, SSE, OpenAPI export, stub routes, frontend shell, and a working "hello" vertical slice. *(Split checkpoint follows.)*
-3. **Phase 2 (Bookkeeping Deep):** Invoice/bank ingestion, deterministic validation/matching, balanced ledger, Verifier check.
-4. **Phase 3 (Tax & Compliance):** `LedgerReader`-backed GST computation, approval-gated return package, compliance calendar.
-5. **Phase 4–6 (Claims, Hiring, Support):** Lighter vertical slices for remaining firm services.
-6. **Phase 7 (Integration & Demo):** End-to-end monthly close + multi-service local demo hardening.
-
----
-
-## Local Setup
-
-1. **Start / check existing local PostgreSQL:**
-   Ensure the local PostgreSQL container (`relay-pg-test` on `127.0.0.1:5432`, database `relay_test`, schema `relay_test_integration`) is running:
-   ```bash
-   docker ps --filter name=relay-pg-test
-   ```
-2. **Create virtual environment & install dependencies:**
-   ```bash
-   python3 -m venv .venv
-   # Windows PowerShell: .\.venv\Scripts\Activate.ps1
-   # Linux/macOS: source .venv/bin/activate
-   pip install --upgrade pip
-   pip install -e .
-   cd frontend && npm install && cd ..
-   ```
-3. **Configure local environment files (never commit `.env` or `frontend/.env`):**
-   ```bash
-   cp .env.example .env
-   cp frontend/.env.example frontend/.env
-   ```
-   - Root `.env` defaults: `AUTH_MODE=dev`, `LLM_MODE=fake` (deterministic offline fixture/planner mode — no external LLM API calls), `EMAIL_PROVIDER=mock` (or `disabled` — records/simulates outbox emails in-memory without calling Resend), `DB_SCHEMA=relay_test_integration`, and local `DATABASE_URL=postgresql+asyncpg://relay_test:<LOCAL_DB_PASSWORD>@127.0.0.1:5432/relay_test`.
-   - `frontend/.env` defaults: `VITE_API_BASE_URL=http://localhost:8000` and `VITE_USE_MOCKS=false`.
-4. **Apply SQL migrations (first-time local DB setup only):**
-   ```bash
-   python scripts/migrate.py --list
-   python scripts/migrate.py
-   ```
-5. **Start the Backend API (port `8000`):**
-   ```bash
-   uvicorn backend.main:app --reload --port 8000
-   ```
-6. **Start the Polling Worker (separate terminal):**
-   ```bash
-   python -m backend.workers
-   ```
-7. **Start the Frontend (separate terminal, port `5173`):**
-   ```bash
-   cd frontend && npm run dev
-   ```
-8. **Check health endpoints:**
-   - Liveness: `GET http://127.0.0.1:8000/api/v1/health/live` -> `200 OK`
-   - Readiness: `GET http://127.0.0.1:8000/api/v1/health/ready` -> `200 OK` (verifies local PostgreSQL connectivity and schema)
-9. **Run lint, formatting check, and offline tests:**
-   ```bash
-   ruff check .
-   ruff format --check .
-   pytest -q
-   cd frontend && npm run typecheck && npm test
-   ```
+```text
+relay-platform/
+|
+|-- backend/
+|   |-- agents/
+|   |   `-- supervisor/
+|   |
+|   |-- api/
+|   |   |-- routes/
+|   |   `-- stubs/
+|   |
+|   |-- auth/
+|   |
+|   |-- db/
+|   |   `-- runtime/
+|   |
+|   |-- integrations/
+|   |
+|   |-- workers/
+|   |
+|   `-- ...
+|
+|-- frontend/
+|   |-- src/
+|   `-- ...
+|
+|-- scripts/
+|   |-- backup_storage.py
+|   |-- restore_storage.py
+|   `-- seed_dev.py
+|
+|-- supabase/
+|   `-- migrations/
+|
+|-- .github/
+|   `-- workflows/
+|
+|-- tests/
+|
+|-- .env.example
+`-- README.md
+```
 
 ---
 
-## Documentation Map
+# Getting Started
 
-- [**AGENTS.md**](AGENTS.md) — Mandatory coding rules, Golden Rule, merge-safety layout, auto-discovery, and workflow.
-- [**Decisions Log**](docs/DECISIONS.md) — Numbered technical decisions, tenancy, default approval thresholds, and open decisions.
-- [**Master Development Blueprint**](docs/MASTER_DEVELOPMENT_BLUEPRINT.md) — Full product, agent, database, frontend, security, and lifecycle spec.
-- [**API & Integration Contracts**](docs/API_INTEGRATION_CONTRACTS.md) — `/api/v1` REST conventions, task/SSE contracts, internal interfaces, and OpenAPI CI rules.
-- [**Data Contracts**](docs/DATA_CONTRACTS.md) — Shared Pydantic/DB data models (`Decimal`, INR, ISO dates, `"YYYY-MM"` periods) and `LedgerReader`.
-- [**Team Taskbook**](docs/TEAM_TASKBOOK.md) — Two-person ownership, 6-day phased plan, base-done criteria, and Git workflow.
-- [**Domain Contracts Index**](docs/contracts/README.md) — Per-domain API/data appendices and [`CHANGE_REQUESTS.md`](docs/contracts/CHANGE_REQUESTS.md).
+## Prerequisites
+
+- Git
+- Python
+- Node.js and npm
+- PostgreSQL or an accessible PostgreSQL database
+- Supabase project
+- Google Gemini API key
+- Resend account for email functionality
+
+## Clone the Repository
+
+```bash
+git clone https://github.com/sanjeeth-malve/relay-platform.git
+
+cd relay-platform
+```
+
+## Backend Setup
+
+Create a virtual environment:
+
+```powershell
+python -m venv .venv
+
+.\.venv\Scripts\Activate.ps1
+```
+
+Install dependencies using the repository's dependency configuration:
+
+```powershell
+pip install -r requirements.txt
+```
+
+Configure the backend environment using `.env.example`.
+
+Start the backend using the project's configured application entry point.
+
+## Frontend Setup
+
+```bash
+cd frontend
+
+npm install
+
+npm run dev
+```
+
+Configure frontend variables using `frontend/.env.example`.
+
+---
+
+# Testing and Reliability
+
+RELAY includes automated tests covering:
+
+- Backend logic.
+- API functionality.
+- Authentication.
+- Organization isolation.
+- Role and permission enforcement.
+- Invitation security.
+- Database integration.
+- Task claiming and lifecycle management.
+- Worker interruption handling.
+- Retry and lease behavior.
+- Email outbox processing.
+- Frontend functionality.
+- Frontend builds and type checking.
+
+GitHub Actions runs backend, PostgreSQL integration, and frontend validation workflows.
+
+---
+
+# Deployment
+
+The current infrastructure uses:
+
+- Render for frontend and backend hosting.
+- Supabase for database, authentication, and storage.
+- GitHub Actions for controlled background worker execution.
+- Resend for email delivery.
+- Google Gemini for AI-assisted task processing.
+
+The worker architecture is designed around on-demand GitHub Actions execution instead of requiring a continuously running paid worker service.
+
+The AI task worker remains manual-only pending further controlled validation.
+
+---
+
+# Current Project Status
+
+RELAY is actively being developed.
+
+### Implemented Areas
+
+- Supervisor/planner-oriented agent orchestration.
+- AI-assisted document and accounting workflows.
+- Tool-assisted agent execution infrastructure.
+- GST return preparation workflow support.
+- Task lifecycle and worker reliability mechanisms.
+- Multi-organization workspaces.
+- Client and Reviewer roles.
+- Granular financial permissions.
+- Dynamic accounting-period selection.
+- Team and access management infrastructure.
+- Secure invitation acceptance infrastructure.
+- Email outbox and Resend integration.
+- Database and Storage backup/recovery tooling.
+- Automated backend, frontend, and PostgreSQL integration tests.
+
+### Recently Verified
+
+- Main-branch CI validation.
+- PostgreSQL integration tests.
+- Frontend checks and build.
+- Production database migrations through Migration 21.
+- Controlled production email delivery through GitHub Actions and Resend.
+
+### Further Validation Required
+
+- Complete real-user invitation and acceptance workflow.
+- End-to-end Client-to-Reviewer financial workflow.
+- Controlled production AI task-worker execution.
+- Live Storage backup and recovery verification.
+- Additional agent checkpointing and recovery improvements.
+
+---
+
+# Future Development
+
+Planned areas of continued development include:
+
+- More specialized financial agents.
+- Improved agent checkpointing.
+- Better recovery from interrupted model turns.
+- Expanded document-processing capabilities.
+- More advanced accounting workflows.
+- Stronger end-to-end validation.
+- Improved agent observability and execution tracing.
+- Expanded human review and approval capabilities.
+
+---
+
+# Core Principles
+
+1. **Agent-first automation** — use AI agents to coordinate real multi-step financial operations.
+2. **Tool-assisted execution** — agents interact with application capabilities rather than relying only on conversational responses.
+3. **Reliable orchestration** — manage task state, leases, retries, and interruptions.
+4. **Human oversight** — preserve human review and authorization for financial decisions.
+5. **Secure workspaces** — enforce organization isolation and backend permissions.
+6. **Traceable operations** — maintain structured task and workflow state.
+7. **Cost-conscious infrastructure** — use controlled background execution without requiring a continuously running paid worker.
+
+---
+
+## RELAY
+
+**From documents to decisions — AI agents coordinating financial work, with humans in control.**
