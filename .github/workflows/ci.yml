@@ -89,7 +89,7 @@ jobs:
     env:
       AUTH_MODE: dev
       LLM_MODE: fake
-      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/relay_test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/relay_test
       DB_SCHEMA: relay_test_integration
       RELAY_TEST_POSTGRES_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/relay_test
       RELAY_TEST_POSTGRES_SCHEMA: relay_test_integration
