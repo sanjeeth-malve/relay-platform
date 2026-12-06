@@ -121,9 +121,10 @@ async def test_postgres_migration21_interruption_shutdown_and_fencing() -> None:
                 )
 
             # 1. Initial claim -> attempt_count=1, interruption_count=0; shutdown release -> queued.
+            claim_ts = utcnow() + timedelta(seconds=1)
             async with maker() as s, s.begin():
                 c1 = await claim_next_task(
-                    s, worker_id="pg-w1", lease_seconds=120.0, organization_id=org_id, now=now
+                    s, worker_id="pg-w1", lease_seconds=120.0, organization_id=org_id, now=claim_ts
                 )
                 assert c1 is not None
                 assert c1["attempt_count"] == 1
@@ -137,7 +138,7 @@ async def test_postgres_migration21_interruption_shutdown_and_fencing() -> None:
                     task_id=t_row.id,
                     expected_worker_id="pg-w1",
                     expected_fencing_token=tok1,
-                    now=now,
+                    now=claim_ts,
                 )
                 assert rel == "requeued"
 
@@ -155,7 +156,7 @@ async def test_postgres_migration21_interruption_shutdown_and_fencing() -> None:
             # 2. Reclaim -> attempt_count=1, interruption_count=1; concurrent cancel preserved!
             async with maker() as s, s.begin():
                 c2 = await claim_next_task(
-                    s, worker_id="pg-w2", lease_seconds=1.0, organization_id=org_id, now=now
+                    s, worker_id="pg-w2", lease_seconds=1.0, organization_id=org_id, now=claim_ts
                 )
                 assert c2 is not None
                 assert c2["attempt_count"] == 1
