@@ -245,6 +245,7 @@ class SqliteAsyncSession:
             migrations.append("20261203050000_sanjeet_shared_platform_runtime.sql")
             migrations.append("20261203060000_sanjeet_shared_platform_hardening.sql")
             migrations.append("20261203070000_sanjeet_phase6_hitl_reviews.sql")
+            migrations.append("20261206040000_sanjeet_worker_interruption_accounting.sql")
         for filename in migrations:
             sql_text = (MIGRATIONS_DIR / filename).read_text(encoding="utf-8")
             self.conn.executescript(_convert_ddl_for_sqlite(sql_text))

@@ -401,6 +401,7 @@ async def run_agent(
     actor_verifier: ActorVerifier | None = None,
     settings: Settings | None = None,
     sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    stop_event: asyncio.Event | None = None,
 ) -> AgentResult:
     """Run a registered RELAY agent bounded by ExecutionContext and Tool Executor."""
     cfg = settings or get_settings()
@@ -537,6 +538,8 @@ async def run_agent(
         if owns_managed_client:
             await exit_stack.enter_async_context(client)  # type: ignore[arg-type]
         for step in range(1, agent_spec.max_steps + 1):
+            if stop_event is not None and stop_event.is_set():
+                raise asyncio.CancelledError
             state.step_count = step
             await emit_runtime_event(
                 event_sink,

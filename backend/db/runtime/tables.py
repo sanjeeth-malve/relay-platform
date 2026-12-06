@@ -42,6 +42,8 @@ tasks_table = sa.Table(
     sa.Column("error_message", sa.Text(), nullable=True),
     sa.Column("attempt_count", sa.Integer(), nullable=False),
     sa.Column("max_attempts", sa.Integer(), nullable=False),
+    sa.Column("interruption_count", sa.Integer(), nullable=False, server_default="0"),
+    sa.Column("max_interruptions", sa.Integer(), nullable=False, server_default="5"),
     sa.Column("next_run_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("locked_by", sa.Text(), nullable=True),
     sa.Column("locked_at", sa.DateTime(timezone=True), nullable=True),
