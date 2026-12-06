@@ -343,6 +343,8 @@ async def test_postgresql_e2e_onboarding_security_recovery_rename_and_tenancy_in
     get_auth_user_verifier().set_transport(transport)
 
     seed_conn = await asyncpg.connect(raw_dsn)
+    seeded_client_id: UUID | None = None
+    baseline_clients = 0
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
@@ -350,14 +352,26 @@ async def test_postgresql_e2e_onboarding_security_recovery_rename_and_tenancy_in
         ) as http:
             # Capture baseline existing clients before test
             baseline_clients = await seed_conn.fetchval(f'SELECT count(*) FROM "{schema}".clients')
-            # Seed synthetic staff profile + membership against an existing client only temporarily
+            # Seed synthetic staff profile + membership against an existing or disposable client
             existing_client_id = await seed_conn.fetchval(
                 f'SELECT id FROM "{schema}".clients ORDER BY id LIMIT 1'
             )
-            assert existing_client_id is not None
             now = datetime.now(UTC)
             async with seed_conn.transaction():
                 await seed_conn.execute(f"SET LOCAL search_path TO {quote_schema_ident(schema)}")
+                if existing_client_id is None:
+                    seeded_client_id = uuid4()
+                    existing_client_id = seeded_client_id
+                    await seed_conn.execute(
+                        "INSERT INTO clients "
+                        "(id, name, gstin, state_code, business_type, filing_frequency, "
+                        "is_active, created_at, updated_at) "
+                        "VALUES ($1, $2, $3, '29', 'pvt_ltd', 'monthly', true, $4, $4)",
+                        seeded_client_id,
+                        f"Seed Org {seeded_client_id.hex[:6]}",
+                        _gstin(f"29AADCS{seeded_client_id.int % 9000 + 1000}K1Z"),
+                        now,
+                    )
                 await seed_conn.execute(
                     "INSERT INTO user_profiles "
                     "(id, organization_id, role, display_name, email, "
@@ -617,6 +631,8 @@ async def test_postgresql_e2e_onboarding_security_recovery_rename_and_tenancy_in
                     )
                     await seed_conn.execute("DELETE FROM user_profiles WHERE id = $1", uid)
                     await seed_conn.execute("DELETE FROM clients WHERE owner_user_id = $1", uid)
+                if seeded_client_id is not None:
+                    await seed_conn.execute("DELETE FROM clients WHERE id = $1", seeded_client_id)
         finally:
             remaining_clients = await seed_conn.fetchval(f'SELECT count(*) FROM "{schema}".clients')
             await seed_conn.close()
