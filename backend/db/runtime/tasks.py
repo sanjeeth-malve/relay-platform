@@ -367,6 +367,8 @@ async def create_or_get_task(
                         error_message=None,
                         attempt_count=0,
                         max_attempts=3,
+                        interruption_count=0,
+                        max_interruptions=5,
                         next_run_at=now,
                         locked_by=None,
                         locked_at=None,
@@ -691,6 +693,7 @@ async def claim_next_task(
         eligible_clause,
         tasks_table.c.cancel_requested.is_(False),
         tasks_table.c.attempt_count < tasks_table.c.max_attempts,
+        tasks_table.c.interruption_count < tasks_table.c.max_interruptions,
     ]
     if organization_id is not None:
         where_clauses.append(tasks_table.c.organization_id == organization_id)
@@ -710,15 +713,21 @@ async def claim_next_task(
 
     current_token = int(candidate.get("lease_fencing_token", 0))
     next_token = current_token + 1
-    new_status = (
-        TaskStatus.planning.value
-        if candidate["status"] == TaskStatus.queued.value
-        else candidate["status"]
+    is_queued_claim = candidate["status"] == TaskStatus.queued.value
+    new_status = TaskStatus.planning.value if is_queued_claim else candidate["status"]
+    next_attempt_count = (
+        int(candidate["attempt_count"]) + 1 if is_queued_claim else int(candidate["attempt_count"])
+    )
+    next_interruption_count = (
+        int(candidate.get("interruption_count", 0))
+        if is_queued_claim
+        else int(candidate.get("interruption_count", 0)) + 1
     )
     update_clauses: list[Any] = [
         tasks_table.c.id == candidate["id"],
         tasks_table.c.status == candidate["status"],
         tasks_table.c.lease_fencing_token == current_token,
+        tasks_table.c.cancel_requested.is_(False),
     ]
     if organization_id is not None:
         update_clauses.append(tasks_table.c.organization_id == organization_id)
@@ -730,7 +739,8 @@ async def claim_next_task(
                 .where(*update_clauses)
                 .values(
                     status=new_status,
-                    attempt_count=candidate["attempt_count"] + 1,
+                    attempt_count=next_attempt_count,
+                    interruption_count=next_interruption_count,
                     locked_by=worker_id,
                     locked_at=ts,
                     lease_expires_at=lease_until,
@@ -780,6 +790,7 @@ async def reconcile_expired_task_leases(
         sa.or_(
             tasks_table.c.cancel_requested.is_(True),
             tasks_table.c.attempt_count >= tasks_table.c.max_attempts,
+            tasks_table.c.interruption_count >= tasks_table.c.max_interruptions,
         ),
     )
     where_clauses: list[Any] = [orphaned_clause]
@@ -800,10 +811,27 @@ async def reconcile_expired_task_leases(
     for row in candidates:
         cur_token = int(row.get("lease_fencing_token", 0))
         is_cancel = bool(row.get("cancel_requested", False))
+        interruption_exhausted = int(row.get("interruption_count", 0)) >= int(
+            row.get("max_interruptions", 5)
+        )
         target_status = TaskStatus.cancelled if is_cancel else TaskStatus.failed
-        err_code = None if is_cancel else "WORKER_LEASE_EXPIRED_MAX_ATTEMPTS"
+        err_code = (
+            None
+            if is_cancel
+            else (
+                "WORKER_INTERRUPTION_LIMIT_EXCEEDED"
+                if interruption_exhausted
+                else "WORKER_LEASE_EXPIRED_MAX_ATTEMPTS"
+            )
+        )
         err_msg = (
-            None if is_cancel else "Worker lease expired after reaching maximum retry attempts."
+            None
+            if is_cancel
+            else (
+                "Worker interruption limit exceeded after repeated lease expirations."
+                if interruption_exhausted
+                else "Worker lease expired after reaching maximum retry attempts."
+            )
         )
         update_clauses: list[Any] = [
             tasks_table.c.id == row["id"],
@@ -847,7 +875,15 @@ async def reconcile_expired_task_leases(
             data={
                 "task_id": str(updated["id"]),
                 "status": target_status.value,
-                "reason": "lease_expired_cancel" if is_cancel else "lease_expired_max_attempts",
+                "reason": (
+                    "lease_expired_cancel"
+                    if is_cancel
+                    else (
+                        "lease_expired_max_interruptions"
+                        if interruption_exhausted
+                        else "lease_expired_max_attempts"
+                    )
+                ),
             },
         )
         await record_runtime_audit_event(
@@ -901,6 +937,173 @@ async def heartbeat_task_lease(
     if row is None:
         return False, True
     return True, bool(row["cancel_requested"])
+
+
+async def release_task_lease_on_shutdown(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    task_id: UUID,
+    expected_worker_id: str,
+    expected_fencing_token: int,
+    now: datetime | None = None,
+) -> str:
+    """Atomically release a task lease on worker shutdown without erasing cancel_requested."""
+    ts = ensure_utc(now) or utcnow()
+    sel = sa.select(tasks_table).where(
+        tasks_table.c.id == task_id,
+        tasks_table.c.organization_id == organization_id,
+    )
+    if is_postgresql_session(session):
+        sel = sel.with_for_update()
+    row = (await session.execute(sel)).mappings().first()
+    if row is None:
+        raise NotFoundError(f"Task {task_id} was not found in organization {organization_id}.")
+    if (
+        row["status"] not in ACTIVE_WORKER_STATUSES
+        or row.get("locked_by") != expected_worker_id
+        or int(row.get("lease_fencing_token", 0)) != expected_fencing_token
+    ):
+        raise StaleTaskLeaseError(
+            f"Stale lease for task {task_id} (worker={expected_worker_id}, "
+            f"token={expected_fencing_token})."
+        )
+
+    next_token = expected_fencing_token + 1
+    if bool(row.get("cancel_requested", False)):
+        updated = (
+            (
+                await session.execute(
+                    sa.update(tasks_table)
+                    .where(
+                        tasks_table.c.id == task_id,
+                        tasks_table.c.organization_id == organization_id,
+                        tasks_table.c.locked_by == expected_worker_id,
+                        tasks_table.c.lease_fencing_token == expected_fencing_token,
+                        tasks_table.c.cancel_requested.is_(True),
+                    )
+                    .values(
+                        status=TaskStatus.cancelled.value,
+                        locked_by=None,
+                        locked_at=None,
+                        lease_expires_at=None,
+                        lease_fencing_token=next_token,
+                        cancelled_at=row.get("cancelled_at") or ts,
+                        completed_at=ts,
+                        updated_at=ts,
+                    )
+                    .returning(tasks_table)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if updated is None:
+            raise StaleTaskLeaseError(f"Task {task_id} lease changed during shutdown cancellation.")
+        await record_task_event(
+            session,
+            organization_id=organization_id,
+            task_id=task_id,
+            event_type=EventType.task_status,
+            event_subtype="task.cancelled",
+            data={"task_id": str(task_id), "status": TaskStatus.cancelled.value},
+        )
+        return "cancelled"
+
+    next_interruption = int(row.get("interruption_count", 0)) + 1
+    max_interr = int(row.get("max_interruptions", 5))
+    if next_interruption >= max_interr:
+        updated = (
+            (
+                await session.execute(
+                    sa.update(tasks_table)
+                    .where(
+                        tasks_table.c.id == task_id,
+                        tasks_table.c.organization_id == organization_id,
+                        tasks_table.c.locked_by == expected_worker_id,
+                        tasks_table.c.lease_fencing_token == expected_fencing_token,
+                        tasks_table.c.cancel_requested.is_(False),
+                    )
+                    .values(
+                        status=TaskStatus.failed.value,
+                        interruption_count=next_interruption,
+                        error_code="WORKER_INTERRUPTION_LIMIT_EXCEEDED",
+                        error_message=(
+                            "Worker interruption limit exceeded during graceful shutdown."
+                        ),
+                        locked_by=None,
+                        locked_at=None,
+                        lease_expires_at=None,
+                        lease_fencing_token=next_token,
+                        completed_at=ts,
+                        updated_at=ts,
+                    )
+                    .returning(tasks_table)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if updated is None:
+            raise StaleTaskLeaseError(f"Task {task_id} lease changed during shutdown release.")
+        await record_task_event(
+            session,
+            organization_id=organization_id,
+            task_id=task_id,
+            event_type=EventType.task_failed,
+            event_subtype="task.failed",
+            data={
+                "error_code": "WORKER_INTERRUPTION_LIMIT_EXCEEDED",
+                "interruption_count": next_interruption,
+            },
+        )
+        return "failed"
+
+    restored_attempt = max(0, int(row.get("attempt_count", 1)) - 1)
+    updated = (
+        (
+            await session.execute(
+                sa.update(tasks_table)
+                .where(
+                    tasks_table.c.id == task_id,
+                    tasks_table.c.organization_id == organization_id,
+                    tasks_table.c.locked_by == expected_worker_id,
+                    tasks_table.c.lease_fencing_token == expected_fencing_token,
+                    tasks_table.c.cancel_requested.is_(False),
+                )
+                .values(
+                    status=TaskStatus.queued.value,
+                    attempt_count=restored_attempt,
+                    interruption_count=next_interruption,
+                    locked_by=None,
+                    locked_at=None,
+                    lease_expires_at=None,
+                    next_run_at=ts,
+                    lease_fencing_token=next_token,
+                    updated_at=ts,
+                )
+                .returning(tasks_table)
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if updated is None:
+        raise StaleTaskLeaseError(f"Task {task_id} lease changed during shutdown release.")
+    await record_task_event(
+        session,
+        organization_id=organization_id,
+        task_id=task_id,
+        event_type=EventType.task_status,
+        event_subtype="task.interrupted",
+        data={
+            "task_id": str(task_id),
+            "status": TaskStatus.queued.value,
+            "interruption_count": next_interruption,
+            "reason": "worker_shutdown",
+        },
+    )
+    return "requeued"
 
 
 async def claim_direct_task_lease(

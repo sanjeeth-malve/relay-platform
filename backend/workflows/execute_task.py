@@ -9,6 +9,7 @@ Note on orchestration engine:
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal
@@ -283,6 +284,8 @@ async def execute_task(
     extractor: Any = None,
     event_sink: RuntimeEventSink | None = None,
     fault_injector: Callable[[str], None] | None = None,
+    stop_event: asyncio.Event | None = None,
+    node_timeout_seconds: float = 360.0,
 ) -> TaskWorkflowOutcome:
     """Execute a queued/resumed task with checkpointed rules and injected LLM providers."""
     cfg = settings or get_settings()
@@ -631,6 +634,8 @@ async def execute_task(
             resolve_staff_execution_actor=_resolve_staff_execution_actor,
             model_client=model_client,
             fault_injector=fault_injector,
+            stop_event=stop_event,
+            node_timeout_seconds=node_timeout_seconds,
         )
 
     # ------------------------------------------------------------------
@@ -721,16 +726,21 @@ async def execute_task(
                     settings=cfg,
                 ):
                     for doc_id in docs_to_extract:
-                        res = await execute_tool(
-                            "bookkeeping.extract_document",
-                            {
-                                "document_id": str(doc_id),
-                                "idempotency_key": f"task-{task_id}-extract-{doc_id}",
-                            },
-                            intake_ctx,
-                            session=s,
-                            event_sink=persistent_sink,
-                            settings=cfg,
+                        if stop_event is not None and stop_event.is_set():
+                            raise asyncio.CancelledError
+                        res = await asyncio.wait_for(
+                            execute_tool(
+                                "bookkeeping.extract_document",
+                                {
+                                    "document_id": str(doc_id),
+                                    "idempotency_key": f"task-{task_id}-extract-{doc_id}",
+                                },
+                                intake_ctx,
+                                session=s,
+                                event_sink=persistent_sink,
+                                settings=cfg,
+                            ),
+                            timeout=node_timeout_seconds,
                         )
                         if res.status not in (
                             ToolExecutionStatus.succeeded,
@@ -816,6 +826,8 @@ async def execute_task(
     # ------------------------------------------------------------------
     # Step 2: Bookkeeping Preparation & Bound Review Creation
     # ------------------------------------------------------------------
+    if stop_event is not None and stop_event.is_set():
+        raise asyncio.CancelledError
     early_stop = await _abort_if_cancelled_or_rejected()
     if early_stop is not None:
         return early_stop
@@ -921,19 +933,25 @@ async def execute_task(
             )
 
             async def _run_bk_agent(agent_s: AsyncSession) -> Any:
-                return await run_agent(
-                    BOOKKEEPING_AGENT,
-                    task_input={
-                        "message": message or "Analyze and stage bookkeeping documents.",
-                        "period": target_period,
-                        "document_ids": [str(d) for d in effective_document_ids],
-                        "mode": "extract_and_stage" if extractions_to_stage else "monthly_close",
-                    },
-                    execution_context=bk_agent_ctx,
-                    session=agent_s,
-                    model_client=model_client,
-                    event_sink=persistent_sink,
-                    settings=cfg,
+                return await asyncio.wait_for(
+                    run_agent(
+                        BOOKKEEPING_AGENT,
+                        task_input={
+                            "message": message or "Analyze and stage bookkeeping documents.",
+                            "period": target_period,
+                            "document_ids": [str(d) for d in effective_document_ids],
+                            "mode": "extract_and_stage"
+                            if extractions_to_stage
+                            else "monthly_close",
+                        },
+                        execution_context=bk_agent_ctx,
+                        session=agent_s,
+                        model_client=model_client,
+                        event_sink=persistent_sink,
+                        settings=cfg,
+                        stop_event=stop_event,
+                    ),
+                    timeout=node_timeout_seconds,
                 )
 
             bk_agent_result = await _without_tx(factory, _run_bk_agent)
@@ -1391,6 +1409,8 @@ async def execute_task(
     # ------------------------------------------------------------------
     # Step 4: Execute Approved Postings & Monthly Close
     # ------------------------------------------------------------------
+    if stop_event is not None and stop_event.is_set():
+        raise asyncio.CancelledError
     if last_step < 4:
         bk_exec_run_id = uuid4()
         posted_invoices: list[str] = []
@@ -1755,6 +1775,8 @@ async def execute_task(
     # ------------------------------------------------------------------
     # Step 5: Independent Verifier & Simulated Finalization
     # ------------------------------------------------------------------
+    if stop_event is not None and stop_event.is_set():
+        raise asyncio.CancelledError
     early_stop = await _abort_if_cancelled_or_rejected()
     if early_stop is not None:
         return early_stop

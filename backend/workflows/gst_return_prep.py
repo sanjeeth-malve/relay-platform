@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID, uuid4
@@ -80,6 +81,8 @@ async def execute_gst_return_prep_workflow(
     resolve_staff_execution_actor: Callable[..., Awaitable[tuple[UUID, Role] | None]],
     model_client: Any = None,
     fault_injector: Callable[[str], None] | None = None,
+    stop_event: asyncio.Event | None = None,
+    node_timeout_seconds: float = 360.0,
 ) -> Any:
     """Execute checkpointed `gst_return_prep` lifecycle after Supervisor planning."""
     from backend.workflows.execute_task import TaskWorkflowOutcome
@@ -161,14 +164,20 @@ async def execute_gst_return_prep_workflow(
                     settings=cfg,
                 )
             )
-            tax_result = await run_agent(
-                TAX_AGENT,
-                task_input={"period": resolved_period, "message": message or ""},
-                execution_context=ctx,
-                model_client=model_client,
-                session=s,
-                event_sink=persistent_sink,
-                settings=cfg,
+            if stop_event is not None and stop_event.is_set():
+                raise asyncio.CancelledError
+            tax_result = await asyncio.wait_for(
+                run_agent(
+                    TAX_AGENT,
+                    task_input={"period": resolved_period, "message": message or ""},
+                    execution_context=ctx,
+                    model_client=model_client,
+                    session=s,
+                    event_sink=persistent_sink,
+                    settings=cfg,
+                    stop_event=stop_event,
+                ),
+                timeout=node_timeout_seconds,
             )
             if tax_result.status == AgentResultStatus.failed:
                 safe_err = sanitize_text(

@@ -1,0 +1,62 @@
+name: RELAY Email Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: "Optional organization UUID to scope this run (leave blank for all organizations)"
+        required: false
+        default: ""
+  # Prepared for future scheduling after manual validation (do not enable yet):
+  # schedule:
+  #   - cron: "*/5 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-email-worker-prod
+  cancel-in-progress: false
+
+jobs:
+  email-worker:
+    name: Process Email Outbox (--mode email)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      AUTH_MODE: prod
+      DB_SCHEMA: relay_prod
+      DB_POOL_SIZE: "2"
+      DB_MAX_OVERFLOW: "2"
+      EMAIL_PROVIDER: resend
+      EMAIL_FROM_NAME: RELAY
+      EMAIL_FROM_ADDRESS: ${{ vars.EMAIL_FROM_ADDRESS }}
+      EMAIL_PAYLOAD_ENCRYPTION_KEY_ID: ${{ secrets.EMAIL_PAYLOAD_ENCRYPTION_KEY_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements-prod.txt
+
+      - name: Install production dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -c requirements-prod.txt -e .
+
+      - name: Run email-only worker once
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_PAYLOAD_ENCRYPTION_KEYS: ${{ secrets.EMAIL_PAYLOAD_ENCRYPTION_KEYS }}
+          ORG_ID: ${{ github.event.inputs.organization_id }}
+        run: |
+          if [ -n "${ORG_ID}" ]; then
+            python -m backend.workers --once --mode email --max-runtime-seconds 120 --organization-id "${ORG_ID}"
+          else
+            python -m backend.workers --once --mode email --max-runtime-seconds 120
+          fi

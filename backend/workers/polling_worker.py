@@ -12,7 +12,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from asyncpg import PostgresError
@@ -32,6 +32,7 @@ from backend.db.runtime.tasks import (
     heartbeat_task_lease,
     reconcile_expired_task_leases,
     record_task_event,
+    release_task_lease_on_shutdown,
     update_task_progress,
 )
 from backend.db.runtime.tools import record_runtime_audit_event
@@ -65,6 +66,10 @@ def _validate_interval(value: float, *, name: str, max_seconds: float | None = N
     return numeric
 
 
+WorkerMode = Literal["all", "email", "tasks"]
+VALID_WORKER_MODES: frozenset[str] = frozenset({"all", "email", "tasks"})
+
+
 @dataclass(frozen=True)
 class WorkerConfig:
     worker_id: str = field(
@@ -77,6 +82,7 @@ class WorkerConfig:
     retry_base_seconds: float = 1.0
     retry_max_seconds: float = 60.0
     organization_id: UUID | None = None
+    mode: WorkerMode = "all"
 
     def __post_init__(self) -> None:
         _validate_interval(
@@ -98,6 +104,9 @@ class WorkerConfig:
                 "retry_max_seconds must be greater than or equal to retry_base_seconds."
             )
         if self.organization_id is not None and not isinstance(self.organization_id, UUID):
+            raise ValueError("organization_id must be a valid UUID when provided.")
+        if self.mode not in VALID_WORKER_MODES:
+            raise ValueError(f"mode must be one of {sorted(VALID_WORKER_MODES)}.")
             if isinstance(self.organization_id, str) and self.organization_id.strip():
                 try:
                     object.__setattr__(self, "organization_id", UUID(self.organization_id.strip()))
@@ -140,20 +149,28 @@ async def run_worker_once(
     cfg_worker = config or WorkerConfig()
     cfg_app = settings or get_settings()
     scoped_org_id = resolve_worker_organization_scope(cfg_worker, cfg_app)
-    email_enabled = email_provider is not None or cfg_app.EMAIL_PROVIDER != "disabled"
+    run_email = cfg_worker.mode in ("all", "email")
+    run_tasks = cfg_worker.mode in ("all", "tasks")
+    email_enabled = run_email and (
+        email_provider is not None or cfg_app.EMAIL_PROVIDER != "disabled"
+    )
 
     if run_maintenance:
         async with session_factory() as sweep_session, sweep_session.begin():
             if scoped_org_id is not None:
-                await expire_overdue_reviews(sweep_session, organization_id=scoped_org_id)
-                await reconcile_expired_task_leases(sweep_session, organization_id=scoped_org_id)
+                if run_tasks:
+                    await expire_overdue_reviews(sweep_session, organization_id=scoped_org_id)
+                    await reconcile_expired_task_leases(
+                        sweep_session, organization_id=scoped_org_id
+                    )
                 if email_enabled:
                     await reconcile_expired_email_outbox_leases(
                         sweep_session, organization_id=scoped_org_id
                     )
             else:
-                await expire_overdue_reviews(sweep_session)
-                await reconcile_expired_task_leases(sweep_session)
+                if run_tasks:
+                    await expire_overdue_reviews(sweep_session)
+                    await reconcile_expired_task_leases(sweep_session)
                 if email_enabled:
                     await reconcile_expired_email_outbox_leases(sweep_session)
 
@@ -173,6 +190,9 @@ async def run_worker_once(
             run_maintenance=False,
         )
         email_did_work = email_outcome.claimed > 0
+
+    if not run_tasks or (stop_event is not None and stop_event.is_set()):
+        return email_did_work
 
     async with session_factory() as claim_session, claim_session.begin():
         if scoped_org_id is not None:
@@ -276,19 +296,35 @@ async def run_worker_once(
             model_client=model_client,
             extractor=extractor,
             fault_injector=fault_injector,
+            stop_event=stop_event,
         )
     )
 
     async def _heartbeat_loop() -> None:
         nonlocal cancel_reason
         while not stop_heartbeat.is_set():
-            try:
-                await asyncio.wait_for(
-                    stop_heartbeat.wait(), timeout=cfg_worker.heartbeat_interval_seconds
-                )
+            if stop_event is not None and stop_event.is_set():
+                cancel_reason = "worker_shutdown"
+                exec_task_coro.cancel()
                 break
-            except TimeoutError:
-                pass
+            wait_tasks = [asyncio.create_task(stop_heartbeat.wait())]
+            if stop_event is not None:
+                wait_tasks.append(asyncio.create_task(stop_event.wait()))
+            done, pending = await asyncio.wait(
+                wait_tasks,
+                timeout=cfg_worker.heartbeat_interval_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for p in pending:
+                p.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            if stop_heartbeat.is_set():
+                break
+            if stop_event is not None and stop_event.is_set():
+                cancel_reason = "worker_shutdown"
+                exec_task_coro.cancel()
+                break
             if exec_task_coro.done():
                 break
             async with session_factory() as hb_session, hb_session.begin():
@@ -316,6 +352,17 @@ async def run_worker_once(
         return True
     except asyncio.CancelledError:
         if cancel_reason == "lease_lost":
+            return True
+        if cancel_reason == "worker_shutdown":
+            with suppress(StaleTaskLeaseError):
+                async with session_factory() as ss, ss.begin():
+                    await release_task_lease_on_shutdown(
+                        ss,
+                        organization_id=org_id,
+                        task_id=task_id,
+                        expected_worker_id=cfg_worker.worker_id,
+                        expected_fencing_token=fencing_token,
+                    )
             return True
         with suppress(StaleTaskLeaseError):
             async with session_factory() as cs, cs.begin():
