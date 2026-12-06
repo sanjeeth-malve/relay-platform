@@ -8,6 +8,11 @@ import {
   getSupabaseClient,
   isSupabaseAuthConfigured,
 } from "../services/supabaseAuth";
+import {
+  isValidInviteFlowId,
+  peekTabInviteFlowId,
+  saveTabInviteFlowId,
+} from "../utils/invitationReturn";
 
 function stripOAuthCallbackQueryParams(): void {
   if (typeof window === "undefined" || window.location.pathname !== "/auth/callback") {
@@ -19,6 +24,7 @@ function stripOAuthCallbackQueryParams(): void {
     for (const param of [
       "code",
       "sb_flow_id",
+      "invite_flow",
       "error",
       "error_description",
       "error_code",
@@ -50,6 +56,31 @@ export function OAuthCallbackPage() {
   );
   const [checkedNoSession, setCheckedNoSession] = useState(false);
   const [exchangeSettledWithSession, setExchangeSettledWithSession] = useState(false);
+  const [inviteFlowId] = useState<string | null>(() => {
+    const params = new URLSearchParams(
+      location.search.startsWith("?") ? location.search.slice(1) : location.search,
+    );
+    const paramFlow = params.get("invite_flow")?.trim() ?? "";
+    if (isValidInviteFlowId(paramFlow)) {
+      return paramFlow;
+    }
+    return peekTabInviteFlowId();
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || window.location.pathname !== "/auth/callback") {
+      return;
+    }
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has("invite_flow")) {
+        cleanUrl.searchParams.delete("invite_flow");
+        window.history.replaceState(window.history.state, "", cleanUrl.toString());
+      }
+    } catch {
+      // Best-effort invite_flow scrubbing.
+    }
+  }, []);
 
   useEffect(() => {
     const urlError = extractOAuthCallbackError(location.search, location.hash);
@@ -122,9 +153,17 @@ export function OAuthCallbackPage() {
       authStatus === "no_organization_access" ||
       authStatus === "prod_auth_unavailable"
     ) {
+      if (inviteFlowId) {
+        saveTabInviteFlowId(inviteFlowId);
+        navigate("/invitations/accept", {
+          replace: true,
+          state: { inviteFlowId },
+        });
+        return;
+      }
       navigate("/app", { replace: true });
     }
-  }, [authStatus, callbackError, navigate]);
+  }, [authStatus, callbackError, inviteFlowId, navigate]);
 
   const effectiveError =
     callbackError ??

@@ -991,7 +991,9 @@ async def test_bookkeeping_and_tax_agents_with_openai_through_executor_and_no_fa
         await session.close()
 
 
-async def test_health_endpoints_report_openai_primary_and_gemini_secondary() -> None:
+async def test_health_endpoints_report_openai_primary_and_gemini_secondary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     session = SqliteAsyncSession(load_phase4=True, load_runtime=True)
     try:
         settings = _openai_cfg()
@@ -1008,6 +1010,9 @@ async def test_health_endpoints_report_openai_primary_and_gemini_secondary() -> 
             assert r_live.json()["llm_mode"] == "openai"
             assert r_live.json()["llm_provider"] == "openai"
 
+            monkeypatch.setenv(
+                "RELAY_OPS_OPERATOR_USER_IDS", "11111111-1111-4111-8111-111111111112"
+            )
             r_ops = client.get("/api/v1/health/ops", headers={"X-Dev-Role": "reviewer"})
             assert r_ops.status_code == 200
             deps = {d["name"]: d for d in r_ops.json()["dependencies"]}
@@ -1378,7 +1383,9 @@ async def test_worker_startup_aborts_on_missing_live_llm_credentials(caplog: Any
     assert "SecretWorkerPass99" not in caplog.text
 
 
-async def test_health_endpoints_distinguish_active_standby_unconfigured_and_unavailable() -> None:
+async def test_health_endpoints_distinguish_active_standby_unconfigured_and_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     session = SqliteAsyncSession(load_phase4=True, load_runtime=True)
     try:
 
@@ -1400,6 +1407,9 @@ async def test_health_endpoints_distinguish_active_standby_unconfigured_and_unav
         with TestClient(fake_app) as tc:
             live = tc.get("/api/v1/health/live").json()
             assert live["llm_mode"] == "fake" and live["llm_provider"] == "fake"
+            monkeypatch.setenv(
+                "RELAY_OPS_OPERATOR_USER_IDS", "11111111-1111-4111-8111-111111111112"
+            )
             ops = tc.get("/api/v1/health/ops", headers={"X-Dev-Role": "reviewer"}).json()
             assert ops["llm_provider"] == "fake"
             for name in ("openai", "gemini", "openrouter"):
@@ -1428,6 +1438,9 @@ async def test_health_endpoints_distinguish_active_standby_unconfigured_and_unav
             live = tc.get("/api/v1/health/live").json()
             assert live["llm_mode"] == "real" and live["llm_provider"] == "openai"
 
+            monkeypatch.setenv(
+                "RELAY_OPS_OPERATOR_USER_IDS", "11111111-1111-4111-8111-111111111112"
+            )
             r_ops = tc.get("/api/v1/health/ops", headers={"X-Dev-Role": "reviewer"})
             assert r_ops.status_code == 200
             raw_text = r_ops.text

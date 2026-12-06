@@ -174,7 +174,6 @@ describe("Mock-mode rendering of main pages, role switcher, SSE timeline, and do
       "/hiring",
       "/support",
       "/workspace",
-      "/team",
       "/reports",
       "/approvals",
       "/activity",

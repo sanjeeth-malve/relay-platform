@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router";
+import { useAuthRole } from "../../app/roleContext";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { SelectDropdown } from "../../components/SelectDropdown";
 import {
@@ -53,6 +54,8 @@ function formatBytes(bytes: number | null | undefined): string {
 export function DocumentsFeaturePage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { user, selectedOrganizationId } = useAuthRole();
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const { businessProfile } = useWorkspaceShell();
   const { preferences } = useUserProfile();
   const fileInputId = useId();
@@ -93,7 +96,7 @@ export function DocumentsFeaturePage() {
   );
 
   const documentsQuery = useQuery({
-    queryKey: ["documents", { kind: kindFilter, status: statusFilter, offset }],
+    queryKey: ["documents", organizationId, { kind: kindFilter, status: statusFilter, offset }],
     enabled: serviceReady,
     queryFn: () =>
       listDocuments({

@@ -1,5 +1,7 @@
-import { Link } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { useAuthRole } from "../../app/roleContext";
+import { resolvePostWorkspaceSwitchPath } from "../../app/workspaceNavigation";
+import type { WorkspaceType } from "../../types/api";
 import { useWorkspaceShell } from "../../context/WorkspaceShellContext";
 import { isMockModeEnabled } from "../../lib/api";
 import { findStateByCode } from "../../utils/onboardingValidation";
@@ -32,18 +34,48 @@ export function WorkspaceHeader({
     role,
     authStatus,
     authorizedOrganizations,
+    reviewerOrganizations,
     selectedOrganization,
+    activeWorkspace,
+    availableWorkspaces,
+    switchWorkspace,
     requestLogout,
   } = useAuthRole();
-  const { businessProfile, selectedPeriod, setSelectedPeriod, snapshot } =
-    useWorkspaceShell();
+  const {
+    businessProfile,
+    selectedPeriod,
+    setSelectedPeriod,
+    periodOptions,
+    periodsStatus,
+    hasMultipleOpenPeriods,
+    snapshot,
+  } = useWorkspaceShell();
+  const location = useLocation();
+  const navigate = useNavigate();
   const isMock = isMockModeEnabled();
+
+  const handleSwitchWorkspace = (nextWorkspace: WorkspaceType) => {
+    if (!switchWorkspace(nextWorkspace)) {
+      return;
+    }
+    const redirectTo = resolvePostWorkspaceSwitchPath(location.pathname, nextWorkspace);
+    if (redirectTo) {
+      navigate(redirectTo);
+    }
+  };
 
   const resolvedProfile = useMemoProfile(
     businessProfile,
     selectedOrganization ?? user?.client ?? undefined,
   );
-  const showStaffOrgSelector = role !== "client" && authorizedOrganizations.length > 0;
+  const staffOrgCount =
+    user?.role === "admin"
+      ? authorizedOrganizations.length
+      : reviewerOrganizations.length > 0
+        ? reviewerOrganizations.length
+        : authorizedOrganizations.length;
+  const showStaffOrgSelector = role !== "client" && staffOrgCount > 0;
+  const showWorkspaceSwitcher = availableWorkspaces.length > 1;
 
   return (
     <header className="sticky top-0 z-20 border-b border-border-default bg-surface-elevated/92 backdrop-blur-md">
@@ -85,6 +117,39 @@ export function WorkspaceHeader({
                 </Link>
               )}
           </div>
+
+          {showWorkspaceSwitcher && (
+            <div
+              role="group"
+              aria-label="Workspace switcher"
+              className="inline-flex shrink-0 items-center rounded-[var(--radius-control)] border border-border-default bg-surface-1 p-0.5 shadow-[var(--shadow-control)]"
+            >
+              <button
+                type="button"
+                aria-pressed={activeWorkspace === "my_business"}
+                onClick={() => handleSwitchWorkspace("my_business")}
+                className={`rounded-[calc(var(--radius-control)-2px)] px-2.5 py-1 text-xs font-medium transition-colors ${
+                  activeWorkspace === "my_business"
+                    ? "bg-brand-forest text-on-deep"
+                    : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                My Business
+              </button>
+              <button
+                type="button"
+                aria-pressed={activeWorkspace === "review_work"}
+                onClick={() => handleSwitchWorkspace("review_work")}
+                className={`rounded-[calc(var(--radius-control)-2px)] px-2.5 py-1 text-xs font-medium transition-colors ${
+                  activeWorkspace === "review_work"
+                    ? "bg-brand-forest text-on-deep"
+                    : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                Review Work
+              </button>
+            </div>
+          )}
 
           {showStaffOrgSelector && <OrganizationSelector variant="header" />}
         </div>
@@ -131,9 +196,20 @@ export function WorkspaceHeader({
             <PeriodSelector
               id="shell-accounting-period"
               value={selectedPeriod}
+              options={periodOptions}
+              status={periodsStatus}
               onChange={setSelectedPeriod}
               size="header"
             />
+            {hasMultipleOpenPeriods && (
+              <span
+                role="status"
+                title="Multiple open accounting periods exist for this organization; showing most recent open period."
+                className="inline-flex shrink-0 items-center rounded-[var(--radius-badge)] border border-warning/40 bg-warning/10 px-2 py-0.5 font-mono text-[10px] font-medium text-warning"
+              >
+                Multiple open
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -151,16 +227,18 @@ export function WorkspaceHeader({
               </kbd>
             </button>
 
-            <Link
-              to="/documents"
-              aria-label="Upload Bills"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-accent-sage bg-accent-sage px-2.5 text-xs font-medium text-on-accent shadow-[var(--shadow-control)] transition-colors whitespace-nowrap hover:border-accent-sage-hover hover:bg-accent-sage-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:px-3.5 motion-reduce:transition-none"
-            >
-              <PlusUploadIcon size={14} />
-              <span>
-                Upload<span className="sr-only sm:not-sr-only"> Bills</span>
-              </span>
-            </Link>
+            {(role === "client" || role === "admin") && (
+              <Link
+                to="/documents"
+                aria-label="Upload Bills"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-accent-sage bg-accent-sage px-2.5 text-xs font-medium text-on-accent shadow-[var(--shadow-control)] transition-colors whitespace-nowrap hover:border-accent-sage-hover hover:bg-accent-sage-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:px-3.5 motion-reduce:transition-none"
+              >
+                <PlusUploadIcon size={14} />
+                <span>
+                  Upload<span className="sr-only sm:not-sr-only"> Bills</span>
+                </span>
+              </Link>
+            )}
 
             {authStatus === "authenticated" && (
               <button

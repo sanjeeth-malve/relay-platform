@@ -36,15 +36,18 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from backend.api.routes.documents import get_storage_client
 from backend.auth.dependencies import (
     clear_jwks_cache,
+    get_auth_user_verifier,
     get_jwks_cache,
 )
 from backend.core.config import Settings, get_settings, quote_schema_ident, validate_db_schema
 from backend.db.connection import create_db_engine, dispose_db_engine
 from backend.db.documents import clients_table, user_profiles_table
+from backend.db.memberships import create_organization_membership
 from backend.db.session import get_db_session
 from backend.integrations.supabase_storage import DownloadedObject, StoredObject
 from backend.main import create_app
 from backend.rules.gst.india_gst import compute_gstin_check_digit
+from backend.schemas.membership import BusinessRole, ReviewerPermission
 from backend.workers import WorkerConfig, run_worker_once
 from scripts.migrate import (
     DEFAULT_MIGRATIONS_DIR,
@@ -288,18 +291,55 @@ async def test_postgres_phase12_e2e_lifecycle_auth_worker_hitl_reports() -> None
                     "now": now,
                 },
             )
+            await create_organization_membership(
+                s,
+                organization_id=org_a,
+                user_id=client_a,
+                role=BusinessRole.client,
+                is_owner=True,
+            )
+            await create_organization_membership(
+                s,
+                organization_id=org_b,
+                user_id=client_b,
+                role=BusinessRole.client,
+                is_owner=True,
+            )
+            await create_organization_membership(
+                s,
+                organization_id=org_a,
+                user_id=reviewer_id,
+                role=BusinessRole.reviewer,
+                permissions=[
+                    ReviewerPermission.review_correct,
+                    ReviewerPermission.review_revalidate,
+                    ReviewerPermission.review_approve,
+                    ReviewerPermission.accounting_post,
+                ],
+            )
 
         priv, jwk = _generate_ec_keypair()
         clear_jwks_cache()
-        get_jwks_cache().set_transport(
-            httpx.MockTransport(
-                lambda req: (
-                    httpx.Response(200, json={"keys": [jwk]})
-                    if req.url.path.endswith("/.well-known/jwks.json")
-                    else httpx.Response(404)
+
+        def _mock_auth(req: httpx.Request) -> httpx.Response:
+            if req.url.path.endswith("/.well-known/jwks.json"):
+                return httpx.Response(200, json={"keys": [jwk]})
+            if req.url.path.endswith("/auth/v1/user"):
+                token = req.headers.get("authorization", "").split(" ", 1)[-1]
+                claims = jwt.decode(token, options={"verify_signature": False})
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": claims["sub"],
+                        "email": claims.get("email"),
+                        "email_confirmed_at": "2026-12-05T00:00:00Z",
+                    },
                 )
-            )
-        )
+            return httpx.Response(404)
+
+        transport = httpx.MockTransport(_mock_auth)
+        get_jwks_cache().set_transport(transport)
+        get_auth_user_verifier().set_transport(transport)
         storage = _InMemoryPgStorage()
         settings = Settings(
             AUTH_MODE="prod",
@@ -385,7 +425,9 @@ async def test_postgres_phase12_e2e_lifecycle_auth_worker_hitl_reports() -> None
                 ran1 = await run_worker_once(
                     maker,
                     config=WorkerConfig(
-                        worker_id="p12-pg-worker-1", heartbeat_interval_seconds=60.0
+                        worker_id="p12-pg-worker-1",
+                        heartbeat_interval_seconds=60.0,
+                        organization_id=org_a,
                     ),
                     settings=settings,
                     storage_client=storage,
@@ -438,7 +480,9 @@ async def test_postgres_phase12_e2e_lifecycle_auth_worker_hitl_reports() -> None
                 ran2 = await run_worker_once(
                     maker,
                     config=WorkerConfig(
-                        worker_id="p12-pg-worker-2", heartbeat_interval_seconds=60.0
+                        worker_id="p12-pg-worker-2",
+                        heartbeat_interval_seconds=60.0,
+                        organization_id=org_a,
                     ),
                     settings=settings,
                     storage_client=storage,
@@ -486,6 +530,14 @@ async def test_postgres_phase12_e2e_lifecycle_auth_worker_hitl_reports() -> None
                 )
                 assert r_csv.status_code == 201, r_csv.text
 
+                # Legacy admin is blocked from org-scoped business reports (403)
+                assert (
+                    await http.get(
+                        "/api/v1/bookkeeping/reports/profit-and-loss?start_date=2026-11-01&end_date=2026-11-30",
+                        headers=h_adm_a,
+                    )
+                ).status_code == 403
+
                 for rep in (
                     "profit-and-loss?start_date=2026-11-01&end_date=2026-11-30",
                     "balance-sheet?as_of_date=2026-11-30",
@@ -494,7 +546,7 @@ async def test_postgres_phase12_e2e_lifecycle_auth_worker_hitl_reports() -> None
                     "general-ledger?start_date=2026-11-01&end_date=2026-11-30",
                     "gst-summary?start_date=2026-11-01&end_date=2026-11-30",
                 ):
-                    r_rep = await http.get(f"/api/v1/bookkeeping/reports/{rep}", headers=h_adm_a)
+                    r_rep = await http.get(f"/api/v1/bookkeeping/reports/{rep}", headers=h_rev_a)
                     assert r_rep.status_code == 200, f"{rep}: {r_rep.text}"
                     if rep.startswith("balance-sheet"):
                         bs = r_rep.json()
@@ -508,16 +560,24 @@ async def test_postgres_phase12_e2e_lifecycle_auth_worker_hitl_reports() -> None
 
                 r_pdf = await http.get(
                     "/api/v1/bookkeeping/reports/balance-sheet/export?format=pdf&as_of_date=2026-11-30",
-                    headers=h_adm_a,
+                    headers=h_rev_a,
                 )
                 assert r_pdf.status_code == 200
                 assert r_pdf.content.startswith(b"%PDF-")
         finally:
             get_jwks_cache().set_transport(None)
+            get_auth_user_verifier().set_transport(None)
             clear_jwks_cache()
             # Clean synthetic rows for both org_a and org_b in dependency order
             async with maker() as s, s.begin():
                 quoted = quote_schema_ident(schema)
+                await s.execute(
+                    sa.text(
+                        f"DELETE FROM {quoted}.organization_memberships "
+                        "WHERE organization_id IN (:oa, :ob)"
+                    ),
+                    {"oa": org_a, "ob": org_b},
+                )
                 await s.execute(
                     sa.text(
                         f"DELETE FROM {quoted}.staff_organization_memberships "

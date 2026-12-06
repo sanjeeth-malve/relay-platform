@@ -145,6 +145,15 @@ class Settings(BaseSettings):
 
     STORAGE_BUCKET: str = "documents"
 
+    EMAIL_PROVIDER: Literal["mock", "resend", "disabled"] = "disabled"
+    EMAIL_FROM_ADDRESS: str = "noreply@relay.local"
+    EMAIL_FROM_NAME: str = "RELAY"
+    EMAIL_REQUEST_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0.0, le=60.0)
+    RESEND_API_KEY: SecretStr | None = None
+    RESEND_BASE_URL: str = "https://api.resend.com"
+    EMAIL_PAYLOAD_ENCRYPTION_KEY_ID: str = ""
+    EMAIL_PAYLOAD_ENCRYPTION_KEYS: SecretStr | None = None
+
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_CORS_ORIGINS)
     )
@@ -195,6 +204,8 @@ class Settings(BaseSettings):
             self.OPENAI_API_KEY,
             self.GEMINI_API_KEY,
             self.OPENROUTER_API_KEY,
+            self.RESEND_API_KEY,
+            self.EMAIL_PAYLOAD_ENCRYPTION_KEYS,
         )
         return [
             secret.get_secret_value()

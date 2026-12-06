@@ -226,6 +226,9 @@ class _FakeSeedConn:
                 return [{"schema_name": schema_name, "table_name": None}]
             return [{"schema_name": schema_name, "table_name": table} for table in present]
 
+        if "information_schema.columns" in query or "information_schema.tables" in query:
+            return []
+
         if "schema_migrations" in query:
             return [{"filename": name} for name in sorted(self.applied_migrations)]
 
@@ -276,7 +279,11 @@ def test_dev_seed_sql_structure_and_exact_identities() -> None:
     assert DEFAULT_SEED_FILE.parent.name == "seeds"
     assert DEFAULT_SEED_FILE not in discover_migrations(DEFAULT_MIGRATIONS_DIR)
 
-    assert list(DEV_SEED_ALLOWED_SCHEMAS) == ["relay_sanjeet"]
+    assert set(DEV_SEED_ALLOWED_SCHEMAS) == {
+        "relay_sanjeet",
+        "relay_dev",
+        "relay_test_integration",
+    }
     assert str(DEV_ORGANIZATION_ID) == EXPECTED_DEV_CLIENT.id
     assert str(DEV_USER_ID) == DEV_CLIENT_USER_ID
     assert str(STUB_CLIENT.id) == EXPECTED_DEV_CLIENT.id
@@ -391,7 +398,7 @@ async def test_guard_rejects_prod_auth_and_unapproved_schemas(
     assert await run_dev_seed(dry_run=True, settings=prod_settings) == 1
     assert "AUTH_MODE='prod'" in capsys.readouterr().out
 
-    for bad_schema in ("relay_lead", "relay_demo", "relay_prod", "relay_dev", "relay_custom"):
+    for bad_schema in ("relay_lead", "relay_demo", "relay_prod", "relay_custom"):
         bad_settings = Settings(
             AUTH_MODE="dev",
             DB_SCHEMA=bad_schema,
@@ -627,7 +634,7 @@ async def test_dry_run_without_and_with_database_url_and_secret_redaction(
     assert "NOT verified" in dry_no_db_out
 
     # Dry-run with DATABASE_URL runs read-only preflight + diff check with zero writes.
-    dsn = "postgresql://postgres:topsecretpw@db.example.com:5432/postgres"
+    dsn = "postgresql://postgres:topsecretpw@127.0.0.1:5432/postgres"
     db_settings = Settings(
         AUTH_MODE="dev",
         DB_SCHEMA="relay_sanjeet",
@@ -771,7 +778,7 @@ async def test_dry_run_reports_verified_when_all_records_already_match(
     seed_conn.transactions_started = 0
     seed_conn.closed = False
 
-    dsn = "postgresql://postgres:topsecretpw@db.example.com:5432/postgres"
+    dsn = "postgresql://postgres:topsecretpw@127.0.0.1:5432/postgres"
     db_settings = Settings(
         AUTH_MODE="dev",
         DB_SCHEMA="relay_sanjeet",

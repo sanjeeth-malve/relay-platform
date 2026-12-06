@@ -440,3 +440,27 @@ export type UserPreferencesUpdate = components["schemas"]["UserPreferencesUpdate
 export type ProfileUpdateRequest = components["schemas"]["ProfileUpdateRequest"];
 export type UserProfileOut = components["schemas"]["UserProfileOut"];
 export type AvatarUploadOut = components["schemas"]["AvatarUploadOut"];
+
+/** Identity, Membership & Reviewer Invitation OpenAPI wire contracts (Phase 1–5) */
+export type BusinessRole = components["schemas"]["BusinessRole"];
+export type ReviewerPermission = components["schemas"]["ReviewerPermission"];
+export type MembershipStatus = components["schemas"]["MembershipStatus"];
+export type WorkspaceType = components["schemas"]["WorkspaceType"];
+export type AccountAuthState = components["schemas"]["AccountAuthState"];
+export type OrganizationMembership = components["schemas"]["OrganizationMembership"];
+export type InvitationStatus = components["schemas"]["InvitationStatus"];
+export type InvitationDeliveryStatus = components["schemas"]["InvitationDeliveryStatus"];
+export type InvitationCreateRequest = components["schemas"]["InvitationCreateRequest"];
+export type InvitationTokenRequest = components["schemas"]["InvitationTokenRequest"];
+export type InvitationAcceptRequest = components["schemas"]["InvitationAcceptRequest"];
+export type InvitationFlowRedeemRequest =
+  components["schemas"]["InvitationFlowRedeemRequest"];
+export type InvitationAuthFlowCreateOut =
+  components["schemas"]["InvitationAuthFlowCreateOut"];
+export type InvitationAuthFlowRedeemOut =
+  components["schemas"]["InvitationAuthFlowRedeemOut"];
+export type OrganizationInvitationOut =
+  components["schemas"]["OrganizationInvitationOut"];
+export type InvitationListOut = components["schemas"]["InvitationListOut"];
+export type InvitationInspectOut = components["schemas"]["InvitationInspectOut"];
+export type InvitationAcceptOut = components["schemas"]["InvitationAcceptOut"];

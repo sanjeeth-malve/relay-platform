@@ -761,3 +761,211 @@ async def test_unscoped_worker_once_preserves_no_org_kwarg_and_claims_all(
         assert row["locked_by"] == "unscoped-once"
     finally:
         session.conn.close()
+
+
+async def test_run_worker_process_once_invokes_run_worker_once_and_never_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    once_calls: list[UUID | None] = []
+    loop_calls: list[bool] = []
+    disposed: list[bool] = []
+
+    class _DummyEngine:
+        pass
+
+    async def _fake_dispose(_engine: Any) -> None:
+        disposed.append(True)
+
+    async def _fake_once(
+        _session_factory: Any,
+        *,
+        config: WorkerConfig,
+        settings: Settings,
+        **_kwargs: Any,
+    ) -> bool:
+        del settings
+        once_calls.append(config.organization_id)
+        return False
+
+    async def _forbid_loop(*_args: Any, **_kwargs: Any) -> None:
+        loop_calls.append(True)
+
+    monkeypatch.setattr(worker_cli, "create_db_engine", lambda _cfg: _DummyEngine())
+    monkeypatch.setattr(worker_cli, "create_session_factory", lambda _eng: object())
+    monkeypatch.setattr(worker_cli, "dispose_db_engine", _fake_dispose)
+    monkeypatch.setattr(worker_cli, "run_worker_once", _fake_once)
+    monkeypatch.setattr(worker_cli, "run_worker_loop", _forbid_loop)
+
+    cfg = Settings(
+        AUTH_MODE="dev",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_test",
+        DATABASE_URL="postgresql://relay:pw@localhost:5432/postgres",
+        _env_file=None,
+    )
+    code = await run_worker_process(settings=cfg, organization_id=ORG_RELAY_DEMO, once=True)
+    assert code == 0
+    assert once_calls == [ORG_RELAY_DEMO]
+    assert loop_calls == []
+    assert disposed == [True]
+
+
+async def test_run_worker_process_once_waiting_approval_exits_after_single_cycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _seed_two_orgs()
+    try:
+        now = datetime.now(UTC)
+        demo_task = uuid4()
+        await _insert_task(
+            session,
+            task_id=demo_task,
+            org_id=ORG_RELAY_DEMO,
+            user_id=USER_DEMO,
+            created_at=now,
+        )
+
+        loop_calls: list[bool] = []
+        execute_calls: list[UUID] = []
+
+        async def _waiting_approval_execute(
+            *,
+            task_id: UUID,
+            organization_id: UUID,
+            worker_id: str,
+            lease_fencing_token: int,
+            session_factory: Any,
+            **_kwargs: Any,
+        ) -> None:
+            execute_calls.append(task_id)
+            async with session_factory() as s, s.begin():
+                await polling_worker.update_task_progress(
+                    s,
+                    organization_id=organization_id,
+                    task_id=task_id,
+                    status=polling_worker.TaskStatus.waiting_approval,
+                    expected_worker_id=worker_id,
+                    expected_fencing_token=lease_fencing_token,
+                    clear_lock=True,
+                )
+
+        async def _forbid_loop(*_args: Any, **_kwargs: Any) -> None:
+            loop_calls.append(True)
+
+        async def _noop_dispose(_engine: Any) -> None:
+            return None
+
+        monkeypatch.setattr(worker_cli, "create_db_engine", lambda _cfg: object())
+        monkeypatch.setattr(
+            worker_cli, "create_session_factory", lambda _eng: _session_factory(session)
+        )
+        monkeypatch.setattr(worker_cli, "dispose_db_engine", _noop_dispose)
+        monkeypatch.setattr(worker_cli, "run_worker_loop", _forbid_loop)
+        monkeypatch.setattr(polling_worker, "execute_task", _waiting_approval_execute)
+
+        cfg = Settings(
+            AUTH_MODE="dev",
+            LLM_MODE="fake",
+            DB_SCHEMA="relay_test",
+            DATABASE_URL="postgresql://relay:pw@localhost:5432/postgres",
+            WORKER_ORGANIZATION_ID=str(ORG_RELAY_DEMO),
+            _env_file=None,
+        )
+        code = await run_worker_process(settings=cfg, organization_id=ORG_RELAY_DEMO, once=True)
+        assert code == 0
+        assert execute_calls == [demo_task]
+        assert loop_calls == []
+
+        row = (
+            (await session.execute(sa.select(tasks_table).where(tasks_table.c.id == demo_task)))
+            .mappings()
+            .one()
+        )
+        assert row["status"] == "waiting_approval"
+    finally:
+        session.conn.close()
+
+
+async def test_run_worker_process_once_exception_returns_nonzero_and_omitted_once_uses_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    disposed: list[bool] = []
+    loop_calls: list[UUID | None] = []
+
+    async def _fake_dispose(_engine: Any) -> None:
+        disposed.append(True)
+
+    async def _boom_once(*_args: Any, **_kwargs: Any) -> bool:
+        raise RuntimeError("simulated once failure")
+
+    async def _fake_loop(_sf: Any, *, config: WorkerConfig, **_kwargs: Any) -> None:
+        loop_calls.append(config.organization_id)
+
+    monkeypatch.setattr(worker_cli, "create_db_engine", lambda _cfg: object())
+    monkeypatch.setattr(worker_cli, "create_session_factory", lambda _eng: object())
+    monkeypatch.setattr(worker_cli, "dispose_db_engine", _fake_dispose)
+    monkeypatch.setattr(worker_cli, "run_worker_once", _boom_once)
+    monkeypatch.setattr(worker_cli, "run_worker_loop", _fake_loop)
+
+    cfg = Settings(
+        AUTH_MODE="dev",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_test",
+        DATABASE_URL="postgresql://relay:pw@localhost:5432/postgres",
+        _env_file=None,
+    )
+    fail_code = await run_worker_process(settings=cfg, organization_id=ORG_RELAY_DEMO, once=True)
+    assert fail_code == 1
+    assert disposed == [True]
+
+    loop_code = await run_worker_process(settings=cfg, organization_id=ORG_RELAY_DEMO, once=False)
+    assert loop_code == 0
+    assert loop_calls == [ORG_RELAY_DEMO]
+
+
+def test_cli_once_flag_and_conflicting_scope_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_calls: list[tuple[UUID | None, bool]] = []
+
+    async def _fake_process(
+        settings: Settings | None = None,
+        *,
+        organization_id: UUID | None = None,
+        once: bool = False,
+    ) -> int:
+        del settings
+        seen_calls.append((organization_id, once))
+        return 0
+
+    monkeypatch.setattr(worker_cli, "run_worker_process", _fake_process)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["relay-worker", "--organization-id", str(ORG_RELAY_DEMO), "--once"],
+    )
+    with pytest.raises(SystemExit) as exc_ok:
+        worker_cli.main()
+    assert exc_ok.value.code == 0
+    assert seen_calls == [(ORG_RELAY_DEMO, True)]
+
+    # Conflicting scope with --once still fails closed before run_worker_once.
+    monkeypatch.undo()
+    once_called: list[bool] = []
+
+    async def _forbid_once(*_args: Any, **_kwargs: Any) -> bool:
+        once_called.append(True)
+        return False
+
+    monkeypatch.setattr(worker_cli, "run_worker_once", _forbid_once)
+    cfg = Settings(
+        AUTH_MODE="dev",
+        LLM_MODE="fake",
+        DB_SCHEMA="relay_test",
+        DATABASE_URL="postgresql://relay:pw@localhost:5432/postgres",
+        WORKER_ORGANIZATION_ID=str(ORG_VECTORS),
+        _env_file=None,
+    )
+    code = asyncio.run(run_worker_process(settings=cfg, organization_id=ORG_RELAY_DEMO, once=True))
+    assert code == 1
+    assert once_called == []

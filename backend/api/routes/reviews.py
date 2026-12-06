@@ -14,9 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.dependencies import (
     AuthContext,
     RequestScopeInput,
+    assert_reviewer_permission,
     get_current_user,
     get_request_scope_input,
     require_reviewer,
+    require_reviewer_permission,
     resolve_scoped_organization_id,
     revalidate_actor_membership_in_tx,
 )
@@ -73,6 +75,7 @@ from backend.db.runtime.reviews import (
     submit_review_information as repo_submit_review_information,
 )
 from backend.db.session import get_db_session
+from backend.schemas.membership import ReviewerPermission
 from backend.schemas.reviews import (
     ReviewApproveRequest,
     ReviewCategory,
@@ -673,7 +676,9 @@ async def approve_review(
     review_id: UUID,
     payload: ReviewApproveRequest | None = None,
     organization_id: UUID | None = Query(default=None),
-    current_user: AuthContext = Depends(require_reviewer),
+    current_user: AuthContext = Depends(
+        require_reviewer_permission(ReviewerPermission.review_approve)
+    ),
     scope: RequestScopeInput = Depends(get_request_scope_input),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewDetailOut:
@@ -890,6 +895,13 @@ async def decide_review(
         ReviewStatus.modified,
     ):
         raise BadRequestError("Decision status must be approved, rejected, or modified.")
+    if payload.status in (ReviewStatus.approved, ReviewStatus.modified):
+        assert_reviewer_permission(
+            current_user,
+            ReviewerPermission.review_approve,
+            settings=scope.settings,
+            requested_organization_id=organization_id,
+        )
 
     async def _op(target_org: UUID | None) -> ReviewItem:
         item, _tid, _resumed = await repo_decide_review_item(

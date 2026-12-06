@@ -29,6 +29,9 @@ describe("OpenAPI generated TypeScript types and freshness check", () => {
       organization_id: "22222222-2222-4222-8222-222222222222",
       role: "admin",
       is_active: true,
+      email_verified: true,
+      is_owner: false,
+      profile_completed: true,
       client: {
         id: "22222222-2222-4222-8222-222222222222",
         name: "Demo Client",

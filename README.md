@@ -5,7 +5,7 @@
 
 **RELAY** is an AI-run firm for small Indian businesses. Instead of selling yet another tool to accountants, lawyers, or recruiters, RELAY operates as the service firm itself: customers upload photos of invoices/bills and bank statements, autonomous agents execute the end-to-end work across bookkeeping, GST tax preparation, compliance tracking, insurance claims, hiring, and customer support, and humans step in only for judgment calls and consequential approvals through a unified review queue. Every step is audited.
 
-> **Repository Status:** Phase 0B backend scaffold complete (config, Pydantic schemas, auto-discovered typed stub routes, OpenAPI export, CLI tooling, and CI). No real database queries, agent runtime, LLM calls, SQL migrations, or frontend app code exist yet.
+> **Repository Status:** Modular monolith backend (FastAPI + LangGraph worker + PostgreSQL), React/Vite frontend, and encrypted backup/recovery tooling. Local development runs with `AUTH_MODE=dev`, `LLM_MODE=fake`, and `EMAIL_PROVIDER=mock|disabled` against local PostgreSQL.
 
 ---
 
@@ -132,44 +132,53 @@ All nine agents run on a single shared agent runtime loop (Gemini function calli
 
 ## Local Setup
 
-1. **Prerequisites:** Python 3.11+, Node.js (LTS, for later frontend setup), Git, a personal Postgres/Supabase DB (`DATABASE_URL`), and a Google GenAI API key.
-2. **Create virtual environment & install backend dependencies:**
+1. **Start / check existing local PostgreSQL:**
+   Ensure the local PostgreSQL container (`relay-pg-test` on `127.0.0.1:5432`, database `relay_test`, schema `relay_test_integration`) is running:
+   ```bash
+   docker ps --filter name=relay-pg-test
+   ```
+2. **Create virtual environment & install dependencies:**
    ```bash
    python3 -m venv .venv
-   source .venv/bin/activate
+   # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+   # Linux/macOS: source .venv/bin/activate
    pip install --upgrade pip
    pip install -e .
+   cd frontend && npm install && cd ..
    ```
-3. **Configure environment variables:**
+3. **Configure local environment files (never commit `.env` or `frontend/.env`):**
    ```bash
    cp .env.example .env
+   cp frontend/.env.example frontend/.env
    ```
-   Edit `.env` locally (never commit `.env`). For offline development and tests, set `AUTH_MODE=dev` and `LLM_MODE=fake`.
-4. **Run the FastAPI server:**
+   - Root `.env` defaults: `AUTH_MODE=dev`, `LLM_MODE=fake` (deterministic offline fixture/planner mode — no external LLM API calls), `EMAIL_PROVIDER=mock` (or `disabled` — records/simulates outbox emails in-memory without calling Resend), `DB_SCHEMA=relay_test_integration`, and local `DATABASE_URL=postgresql+asyncpg://relay_test:<LOCAL_DB_PASSWORD>@127.0.0.1:5432/relay_test`.
+   - `frontend/.env` defaults: `VITE_API_BASE_URL=http://localhost:8000` and `VITE_USE_MOCKS=false`.
+4. **Apply SQL migrations (first-time local DB setup only):**
    ```bash
-   uvicorn backend.main:app --reload
+   python scripts/migrate.py --list
+   python scripts/migrate.py
    ```
-5. **Run lint, formatting check, and tests (offline, no DB or real APIs):**
+5. **Start the Backend API (port `8000`):**
+   ```bash
+   uvicorn backend.main:app --reload --port 8000
+   ```
+6. **Start the Polling Worker (separate terminal):**
+   ```bash
+   python -m backend.workers
+   ```
+7. **Start the Frontend (separate terminal, port `5173`):**
+   ```bash
+   cd frontend && npm run dev
+   ```
+8. **Check health endpoints:**
+   - Liveness: `GET http://127.0.0.1:8000/api/v1/health/live` -> `200 OK`
+   - Readiness: `GET http://127.0.0.1:8000/api/v1/health/ready` -> `200 OK` (verifies local PostgreSQL connectivity and schema)
+9. **Run lint, formatting check, and offline tests:**
    ```bash
    ruff check .
    ruff format --check .
    pytest -q
-   ```
-6. **Export OpenAPI schema (`docs/contracts/openapi.json`):**
-   ```bash
-   python scripts/export_openapi.py
-   ```
-7. **Apply SQL migrations (when `supabase/migrations/*.sql` files exist):**
-   ```bash
-   python scripts/migrate.py --list
-   python scripts/migrate.py --dry-run
-   python scripts/migrate.py
-   ```
-8. **Create private Supabase Storage bucket & smoke-test Gemini:**
-   ```bash
-   python scripts/setup_storage.py
-   python scripts/check_gemini.py --list
-   python scripts/check_gemini.py
+   cd frontend && npm run typecheck && npm test
    ```
 
 ---

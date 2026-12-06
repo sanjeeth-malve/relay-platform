@@ -319,6 +319,39 @@ async def get_onboarding_status(
             session, organization_id=reg_row["organization_id"]
         )
 
+    if profile is None:
+        from backend.db.memberships import (
+            has_organization_memberships_table,
+            list_user_memberships,
+        )
+        from backend.schemas.membership import BusinessRole
+
+        if await has_organization_memberships_table(session):
+            mem_collection = await list_user_memberships(
+                session, user_id=identity.user_id, include_inactive=True
+            )
+            if any(m.role == BusinessRole.reviewer for m in mem_collection.memberships):
+                return OnboardingStatusOut(
+                    lifecycle_state=OnboardingLifecycleState.inactive_or_blocked,
+                    user_id=identity.user_id,
+                    verified_email=identity.email,
+                    email_verified=identity.email_verified,
+                    suggested_full_name=identity.full_name,
+                    has_profile=False,
+                    role=Role.reviewer,
+                    is_active=True,
+                    organization_id=None,
+                    client=None,
+                    registration=None,
+                    can_register=False,
+                    recovery_available=False,
+                    redirect_to="/app",
+                    message=(
+                        "Reviewer accounts use organization memberships and cannot "
+                        "self-register a client business."
+                    ),
+                )
+
     if profile is not None:
         try:
             role = Role(str(profile["role"]))
@@ -544,6 +577,7 @@ async def get_onboarding_status(
             message="An incomplete organization link was detected. Run onboarding recovery.",
         )
 
+    email_ready = identity.email_verified or identity.auth_provider == "dev"
     return OnboardingStatusOut(
         lifecycle_state=OnboardingLifecycleState.authenticated_unregistered,
         user_id=identity.user_id,
@@ -556,10 +590,14 @@ async def get_onboarding_status(
         organization_id=None,
         client=None,
         registration=None,
-        can_register=True,
+        can_register=email_ready,
         recovery_available=False,
-        redirect_to="/onboarding",
-        message="Complete business registration to provision your RELAY workspace.",
+        redirect_to="/onboarding" if email_ready else "/login",
+        message=(
+            "Complete business registration to provision your RELAY workspace."
+            if email_ready
+            else "Verify your email address before registering your business."
+        ),
     )
 
 
@@ -589,9 +627,68 @@ async def upsert_registration_draft(
     payload: RegistrationDraftUpsertRequest,
 ) -> OnboardingRegistrationOut:
     """Create or update the authenticated user's server-side onboarding draft."""
+    if identity.auth_provider != "dev" and not identity.email_verified:
+        raise ForbiddenError(
+            "Verify your email address before saving business registration.",
+            code="EMAIL_VERIFICATION_REQUIRED",
+        )
     await _acquire_user_onboarding_lock(session, user_id=identity.user_id)
 
+    from backend.db.memberships import (
+        has_organization_memberships_table,
+        list_user_memberships,
+    )
+    from backend.schemas.membership import BusinessRole
+
+    if await has_organization_memberships_table(session):
+        mem_coll = await list_user_memberships(
+            session, user_id=identity.user_id, include_inactive=True
+        )
+        if any(m.role == BusinessRole.reviewer for m in mem_coll.memberships):
+            raise ForbiddenError(
+                "Staff accounts cannot create or modify self-service business registrations."
+            )
+        if any(m.role == BusinessRole.client for m in mem_coll.memberships):
+            raise ConflictError(
+                "This account already owns a provisioned RELAY business organization "
+                "(one account = one business).",
+                code="ACCOUNT_ALREADY_OWNS_BUSINESS",
+            )
+
     profile = await _fetch_profile_row(session, user_id=identity.user_id, for_update=True)
+    if profile is None:
+        from backend.db.memberships import (
+            has_organization_memberships_table,
+            list_user_memberships,
+        )
+        from backend.schemas.membership import BusinessRole
+
+        if await has_organization_memberships_table(session):
+            mem_collection = await list_user_memberships(
+                session, user_id=identity.user_id, include_inactive=True
+            )
+            if any(m.role == BusinessRole.reviewer for m in mem_collection.memberships):
+                return OnboardingStatusOut(
+                    lifecycle_state=OnboardingLifecycleState.inactive_or_blocked,
+                    user_id=identity.user_id,
+                    verified_email=identity.email,
+                    email_verified=identity.email_verified,
+                    suggested_full_name=identity.full_name,
+                    has_profile=False,
+                    role=Role.reviewer,
+                    is_active=True,
+                    organization_id=None,
+                    client=None,
+                    registration=None,
+                    can_register=False,
+                    recovery_available=False,
+                    redirect_to="/app",
+                    message=(
+                        "Reviewer accounts use organization memberships and cannot "
+                        "self-register a client business."
+                    ),
+                )
+
     if profile is not None:
         role_val = str(profile["role"])
         if role_val in (Role.reviewer.value, Role.admin.value):
@@ -777,7 +874,27 @@ async def submit_business_registration(
     payload: RegistrationSubmitRequest,
 ) -> OnboardingSubmitResponse:
     """Atomically provision one client organization, owner profile, and initial setup."""
+    if identity.auth_provider != "dev" and not identity.email_verified:
+        raise ForbiddenError(
+            "Verify your email address before creating a business organization.",
+            code="EMAIL_VERIFICATION_REQUIRED",
+        )
     await _acquire_user_onboarding_lock(session, user_id=identity.user_id)
+
+    from backend.db.memberships import (
+        has_organization_memberships_table,
+        list_user_memberships,
+    )
+    from backend.schemas.membership import BusinessRole
+
+    has_client_membership = False
+    if await has_organization_memberships_table(session):
+        mem_coll = await list_user_memberships(
+            session, user_id=identity.user_id, include_inactive=True
+        )
+        if any(m.role == BusinessRole.reviewer for m in mem_coll.memberships):
+            raise ForbiddenError("Staff accounts cannot self-register a business organization.")
+        has_client_membership = any(m.role == BusinessRole.client for m in mem_coll.memberships)
 
     # Recompute authoritative GST/state/frequency & payload hash inside tx.
     norm_gstin, effective_state, effective_freq = validate_onboarding_gst_rules(
@@ -874,6 +991,12 @@ async def submit_business_registration(
             code="ACCOUNT_ALREADY_OWNS_BUSINESS",
         )
 
+    if has_client_membership:
+        raise ConflictError(
+            "This account already owns a RELAY business organization (one account = one business).",
+            code="ACCOUNT_ALREADY_OWNS_BUSINESS",
+        )
+
     if reg_row is not None:
         reg_status = OnboardingRegistrationStatus(str(reg_row["status"]))
         if reg_status == OnboardingRegistrationStatus.blocked:
@@ -966,6 +1089,25 @@ async def submit_business_registration(
                 updated_at=now,
             )
         )
+
+        from backend.db.memberships import (
+            create_organization_membership,
+            has_organization_memberships_table,
+        )
+        from backend.schemas.membership import BusinessRole, MembershipStatus
+
+        if await has_organization_memberships_table(session):
+            await create_organization_membership(
+                session,
+                user_id=identity.user_id,
+                organization_id=org_id,
+                role=BusinessRole.client,
+                is_owner=True,
+                status=MembershipStatus.active,
+                granted_by=None,
+                sync_client_owner=False,
+                now=now,
+            )
 
         # Initialize standard Indian SMB Chart of Accounts and open period atomically.
         await seed_default_chart_of_accounts(session, organization_id=org_id, currency="INR")
@@ -1103,6 +1245,39 @@ async def reconcile_onboarding_recovery(
         session, user_id=identity.user_id, for_update=True
     )
 
+    if profile is None:
+        from backend.db.memberships import (
+            has_organization_memberships_table,
+            list_user_memberships,
+        )
+        from backend.schemas.membership import BusinessRole
+
+        if await has_organization_memberships_table(session):
+            mem_collection = await list_user_memberships(
+                session, user_id=identity.user_id, include_inactive=True
+            )
+            if any(m.role == BusinessRole.reviewer for m in mem_collection.memberships):
+                return OnboardingStatusOut(
+                    lifecycle_state=OnboardingLifecycleState.inactive_or_blocked,
+                    user_id=identity.user_id,
+                    verified_email=identity.email,
+                    email_verified=identity.email_verified,
+                    suggested_full_name=identity.full_name,
+                    has_profile=False,
+                    role=Role.reviewer,
+                    is_active=True,
+                    organization_id=None,
+                    client=None,
+                    registration=None,
+                    can_register=False,
+                    recovery_available=False,
+                    redirect_to="/app",
+                    message=(
+                        "Reviewer accounts use organization memberships and cannot "
+                        "self-register a client business."
+                    ),
+                )
+
     if profile is not None:
         if not bool(profile["is_active"]) or str(profile["role"]) in (
             Role.reviewer.value,
@@ -1138,6 +1313,31 @@ async def reconcile_onboarding_recovery(
                 recovered=False,
                 message="Provisioned organization is missing or inactive.",
             )
+
+        from backend.db.memberships import (
+            create_organization_membership,
+            get_active_membership_for_org,
+            has_organization_memberships_table,
+        )
+        from backend.schemas.membership import BusinessRole, MembershipStatus
+
+        if await has_organization_memberships_table(session):
+            existing_mem = await get_active_membership_for_org(
+                session,
+                user_id=identity.user_id,
+                organization_id=org_id,
+            )
+            if existing_mem is None:
+                await create_organization_membership(
+                    session,
+                    user_id=identity.user_id,
+                    organization_id=org_id,
+                    role=BusinessRole.client,
+                    is_owner=True,
+                    status=MembershipStatus.active,
+                    granted_by=None,
+                    sync_client_owner=(owner_client is None),
+                )
 
         # Ensure initial COA & period exist (idempotent) + reconcile registration row if needed.
         existing_acct = (

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import inspect
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,8 +18,8 @@ import httpx
 import jwt
 import sqlalchemy as sa
 from cryptography.hazmat.primitives.asymmetric import ec
-from fastapi import Depends, Header, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import Depends, Header, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.config import Settings, get_settings
@@ -37,6 +39,13 @@ from backend.db.tenancy import (
     verify_staff_org_membership,
 )
 from backend.schemas.bookkeeping import Client
+from backend.schemas.membership import (
+    BusinessRole,
+    MembershipStatus,
+    OrganizationAccessContext,
+    OrganizationMembership,
+    ReviewerPermission,
+)
 from backend.schemas.shared.enums import Role
 
 DEV_USER_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -66,6 +75,9 @@ class AuthContext(BaseModel):
     organization_id: UUID | None = None
     role: Role
     is_active: bool = True
+    email_verified: bool = False
+    memberships: list[OrganizationMembership] = Field(default_factory=list)
+    active_membership: OrganizationMembership | None = None
 
 
 class VerifiedJwtIdentity(BaseModel):
@@ -82,6 +94,16 @@ class VerifiedJwtIdentity(BaseModel):
     email_verified: bool = False
     full_name: str | None = None
     auth_provider: str | None = None
+
+
+class SupabaseAuthUser(BaseModel):
+    """Authoritative Supabase Auth user record fetched from /auth/v1/user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    email: str | None = None
+    email_verified: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +328,113 @@ def clear_jwks_cache() -> None:
     _DEFAULT_JWKS_CACHE.clear()
 
 
+class SupabaseAuthUserVerifier:
+    """Server-side verifier querying Supabase Auth /auth/v1/user for email_confirmed_at."""
+
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float = DEFAULT_JWKS_HTTP_TIMEOUT_SECONDS,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._timeout_seconds = timeout_seconds
+        self._transport = transport
+
+    def set_transport(self, transport: httpx.AsyncBaseTransport | None) -> None:
+        """Set or reset an injected httpx async transport (primarily for offline tests)."""
+        self._transport = transport
+
+    async def verify_user(
+        self,
+        token: str,
+        *,
+        settings: Settings,
+        expected_user_id: UUID,
+    ) -> SupabaseAuthUser:
+        """Fetch authoritative Supabase Auth user state; fail closed on any error."""
+        base_url = _validate_http_url(settings.SUPABASE_URL or "", label="SUPABASE_URL")
+        user_url = f"{base_url}/auth/v1/user"
+        headers: dict[str, str] = {"Authorization": f"Bearer {token}"}
+        if settings.SUPABASE_PUBLISHABLE_KEY is not None:
+            api_key = settings.SUPABASE_PUBLISHABLE_KEY.get_secret_value().strip()
+            if api_key:
+                headers["apikey"] = api_key
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                response = await client.get(user_url, headers=headers)
+        except httpx.HTTPError as exc:
+            raise ServiceUnavailableError(
+                "Unable to verify user email status with authentication service."
+            ) from exc
+
+        if response.status_code in (401, 403):
+            raise UnauthorizedError("Authentication token was rejected by Supabase Auth.")
+        if response.status_code == 404:
+            raise UnauthorizedError("Authenticated Supabase user record was not found.")
+        if response.status_code != 200:
+            raise ServiceUnavailableError(
+                "Authentication service returned an unexpected status during user lookup."
+            )
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ServiceUnavailableError(
+                "Authentication service returned invalid user JSON."
+            ) from exc
+        if not isinstance(payload, dict):
+            raise ServiceUnavailableError(
+                "Authentication service returned an invalid user payload."
+            )
+
+        try:
+            auth_user_id = UUID(str(payload.get("id")))
+        except (TypeError, ValueError) as exc:
+            raise UnauthorizedError("Supabase Auth user payload is missing a valid id.") from exc
+        if auth_user_id != expected_user_id:
+            raise UnauthorizedError("Supabase Auth user identity does not match token subject.")
+
+        raw_email = payload.get("email")
+        email = (
+            raw_email.strip().lower() if isinstance(raw_email, str) and raw_email.strip() else None
+        )
+        raw_confirmed = payload.get("email_confirmed_at")
+        email_verified = isinstance(raw_confirmed, str) and bool(raw_confirmed.strip())
+        return SupabaseAuthUser(
+            user_id=auth_user_id,
+            email=email,
+            email_verified=email_verified,
+        )
+
+
+_DEFAULT_AUTH_USER_VERIFIER = SupabaseAuthUserVerifier()
+
+
+def get_auth_user_verifier() -> SupabaseAuthUserVerifier:
+    """Return the process-wide Supabase Auth user verifier."""
+    return _DEFAULT_AUTH_USER_VERIFIER
+
+
+async def fetch_supabase_auth_user(
+    token: str,
+    *,
+    settings: Settings,
+    expected_user_id: UUID,
+    verifier: SupabaseAuthUserVerifier | None = None,
+) -> SupabaseAuthUser:
+    """Query Supabase Auth /auth/v1/user for authoritative email_confirmed_at."""
+    active_verifier = verifier or get_auth_user_verifier()
+    return await active_verifier.verify_user(
+        token,
+        settings=settings,
+        expected_user_id=expected_user_id,
+    )
+
+
 def _extract_bearer_token(authorization: str | None) -> str:
     if not isinstance(authorization, str) or not authorization.strip():
         raise UnauthorizedError("Missing Bearer authorization token.")
@@ -484,7 +613,14 @@ async def _resolve_prod_auth_context(
     *,
     user_id: UUID,
     org_header: str | None,
+    email_verified: bool = False,
 ) -> AuthContext:
+    from backend.db.memberships import (
+        has_organization_memberships_table,
+        list_user_memberships,
+        verify_organization_membership,
+    )
+
     entered_in_tx = session.in_transaction()
     try:
         profile = await _load_user_profile(session, user_id=user_id)
@@ -493,6 +629,60 @@ async def _resolve_prod_auth_context(
         except ValueError as exc:
             raise ForbiddenError("Authenticated user profile has an unrecognized role.") from exc
         profile_org_id: UUID | None = profile["organization_id"]
+
+        if await has_organization_memberships_table(session):
+            all_memberships = await list_user_memberships(
+                session, user_id=user_id, include_inactive=True
+            )
+            if all_memberships.memberships:
+                active_list = all_memberships.active_memberships
+                if org_header is not None and org_header.strip():
+                    target_org_id = parse_organization_id_header(org_header)
+                    membership, client_obj = await verify_organization_membership(
+                        session,
+                        user_id=user_id,
+                        organization_id=target_org_id,
+                    )
+                    return AuthContext(
+                        user_id=user_id,
+                        organization_id=client_obj.id,
+                        role=Role(membership.role.value),
+                        is_active=True,
+                        email_verified=email_verified,
+                        memberships=active_list,
+                        active_membership=membership,
+                    )
+
+                if all_memberships.client_membership is not None:
+                    client_m = all_memberships.client_membership
+                    client_obj = await get_client_summary_by_id(
+                        session, organization_id=client_m.organization_id, require_active=True
+                    )
+                    if client_obj is None:
+                        raise ForbiddenError("Client organization does not exist or is inactive.")
+                    return AuthContext(
+                        user_id=user_id,
+                        organization_id=client_obj.id,
+                        role=Role.client,
+                        is_active=True,
+                        email_verified=email_verified,
+                        memberships=active_list,
+                        active_membership=client_m,
+                    )
+
+                if all_memberships.reviewer_memberships:
+                    return AuthContext(
+                        user_id=user_id,
+                        organization_id=None,
+                        role=Role.reviewer,
+                        is_active=True,
+                        email_verified=email_verified,
+                        memberships=active_list,
+                        active_membership=None,
+                    )
+
+                if role != Role.admin:
+                    raise ForbiddenError("User has no active organization memberships.")
 
         if role == Role.client:
             client_obj = await resolve_authorized_organization_for_actor(
@@ -507,6 +697,7 @@ async def _resolve_prod_auth_context(
                 organization_id=client_obj.id,
                 role=role,
                 is_active=True,
+                email_verified=email_verified,
             )
 
         if profile_org_id is not None:
@@ -528,6 +719,7 @@ async def _resolve_prod_auth_context(
             organization_id=selected_org_id,
             role=role,
             is_active=True,
+            email_verified=email_verified,
         )
     finally:
         if not entered_in_tx and session.in_transaction():
@@ -560,7 +752,10 @@ async def get_current_user(
 
         async with _open_prod_auth_session(req_obj, settings=settings) as prod_session:
             return await _resolve_prod_auth_context(
-                prod_session, user_id=user_id, org_header=org_header
+                prod_session,
+                user_id=user_id,
+                org_header=org_header,
+                email_verified=False,
             )
 
     # AUTH_MODE=dev preserves local role switching and canonical seed identities.
@@ -587,6 +782,7 @@ async def get_current_user(
         organization_id=resolved_org_id,
         role=role,
         is_active=True,
+        email_verified=True,
     )
 
 
@@ -608,15 +804,21 @@ async def get_verified_jwt_identity(
                 "Development role override headers are forbidden in AUTH_MODE=prod."
             )
         user_id = UUID(str(claims["sub"]))
+        auth_user = await fetch_supabase_auth_user(
+            token,
+            settings=settings,
+            expected_user_id=user_id,
+        )
         raw_email = claims.get("email")
-        email = (
+        claim_email = (
             raw_email.strip().lower() if isinstance(raw_email, str) and raw_email.strip() else None
         )
+        email = auth_user.email or claim_email
         user_meta = claims.get("user_metadata")
         user_meta_dict = user_meta if isinstance(user_meta, dict) else {}
         app_meta = claims.get("app_metadata")
         app_meta_dict = app_meta if isinstance(app_meta, dict) else {}
-        email_verified = claims.get("email_verified") is True
+        email_verified = auth_user.email_verified
         raw_name = user_meta_dict.get("full_name") or user_meta_dict.get("name")
         full_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
         raw_provider = app_meta_dict.get("provider")
@@ -660,6 +862,208 @@ async def require_reviewer(
     if current_user.role not in (Role.reviewer, Role.admin):
         raise ForbiddenError("Reviewer or admin role is required for this operation.")
     return current_user
+
+
+def _parse_ops_operator_user_ids() -> frozenset[UUID]:
+    raw = os.getenv("RELAY_OPS_OPERATOR_USER_IDS", "").strip()
+    if not raw:
+        return frozenset()
+    parsed: set[UUID] = set()
+    for part in raw.split(","):
+        candidate = part.strip()
+        if not candidate:
+            continue
+        try:
+            parsed.add(UUID(candidate))
+        except ValueError:
+            # Fail closed if allowlist contains malformed UUID entries.
+            return frozenset()
+    return frozenset(parsed)
+
+
+async def require_verified_email(
+    current_user: AuthContext = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> AuthContext:
+    """Enforce verified email via Supabase Auth in AUTH_MODE=prod for sensitive actions."""
+    if settings.AUTH_MODE == "prod":
+        auth_header = authorization if isinstance(authorization, str) else None
+        token = _extract_bearer_token(auth_header)
+        auth_user = await fetch_supabase_auth_user(
+            token,
+            settings=settings,
+            expected_user_id=current_user.user_id,
+        )
+        if not auth_user.email_verified:
+            raise ForbiddenError(
+                "Email address must be verified before accessing this resource.",
+                code="EMAIL_VERIFICATION_REQUIRED",
+            )
+        return current_user.model_copy(update={"email_verified": True})
+    return current_user
+
+
+async def require_ops_access(
+    current_user: AuthContext = Depends(get_current_user),
+    x_ops_token: Annotated[str | None, Header(alias="X-Ops-Token")] = None,
+) -> AuthContext:
+    """Require explicit platform operator authorization (never granted by business roles alone)."""
+    allowed_ids = _parse_ops_operator_user_ids()
+    if current_user.user_id in allowed_ids:
+        return current_user
+
+    configured_token = os.getenv("RELAY_OPS_TOKEN", "").strip()
+    provided_token = x_ops_token.strip() if isinstance(x_ops_token, str) else ""
+    if (
+        len(configured_token) >= 16
+        and provided_token
+        and hmac.compare_digest(configured_token, provided_token)
+    ):
+        return current_user
+
+    raise ForbiddenError("Platform operational access requires explicit operator authorization.")
+
+
+async def require_client_membership(
+    current_user: AuthContext = Depends(get_current_user),
+) -> AuthContext:
+    """Require caller to hold an active Client membership for the resolved organization."""
+    if current_user.active_membership is not None:
+        if (
+            current_user.active_membership.role != BusinessRole.client
+            or current_user.active_membership.status != MembershipStatus.active
+        ):
+            raise ForbiddenError("Active Client membership is required for this operation.")
+        return current_user
+    if current_user.role != Role.client or current_user.organization_id is None:
+        raise ForbiddenError("Active Client membership is required for this operation.")
+    return current_user
+
+
+async def require_reviewer_membership(
+    current_user: AuthContext = Depends(get_current_user),
+) -> AuthContext:
+    """Require caller to hold an active Reviewer membership (rejects Client-only)."""
+    if current_user.active_membership is not None:
+        if (
+            current_user.active_membership.role != BusinessRole.reviewer
+            or current_user.active_membership.status != MembershipStatus.active
+        ):
+            raise ForbiddenError("Active Reviewer membership is required for this operation.")
+        return current_user
+    if current_user.role != Role.reviewer:
+        raise ForbiddenError("Active Reviewer membership is required for this operation.")
+    return current_user
+
+
+async def require_owner_membership(
+    current_user: AuthContext = Depends(get_current_user),
+) -> AuthContext:
+    """Require caller to be the active Client owner (`is_owner=True`) of the organization."""
+    if current_user.active_membership is None:
+        raise ForbiddenError("Active Client owner membership is required for this operation.")
+    if (
+        current_user.active_membership.role != BusinessRole.client
+        or current_user.active_membership.status != MembershipStatus.active
+        or not current_user.active_membership.is_owner
+    ):
+        raise ForbiddenError("Only the active Client owner may perform this operation.")
+    return current_user
+
+
+def assert_reviewer_permission(
+    current_user: AuthContext,
+    permission: ReviewerPermission,
+    *,
+    settings: Settings,
+    requested_organization_id: UUID | None = None,
+) -> None:
+    """Enforce ReviewerPermission fail-closed when active membership is required."""
+    if current_user.role == Role.client:
+        raise ForbiddenError("Active Reviewer membership is required for this operation.")
+    if current_user.active_membership is None:
+        if settings.AUTH_MODE == "prod":
+            raise ForbiddenError(
+                "Active Reviewer organization membership is required for this operation.",
+                code="PERMISSION_DENIED",
+            )
+        return
+    if (
+        requested_organization_id is not None
+        and requested_organization_id != current_user.active_membership.organization_id
+    ):
+        raise ForbiddenError(
+            "Query parameter organization_id cannot override authorized X-Organization-Id."
+        )
+    if (
+        current_user.active_membership.role != BusinessRole.reviewer
+        or current_user.active_membership.status != MembershipStatus.active
+    ):
+        raise ForbiddenError("Active Reviewer membership is required for this operation.")
+    if permission not in current_user.active_membership.effective_permissions:
+        raise ForbiddenError(
+            f"Reviewer lacks required '{permission.value}' permission.",
+            code="PERMISSION_DENIED",
+        )
+
+
+def require_reviewer_permission(permission: ReviewerPermission):
+    """Require caller to be active staff and hold the specific ReviewerPermission."""
+
+    async def _dependency(
+        organization_id: UUID | None = Query(default=None),
+        current_user: AuthContext = Depends(require_reviewer),
+        settings: Settings = Depends(get_settings),
+    ) -> AuthContext:
+        assert_reviewer_permission(
+            current_user,
+            permission,
+            settings=settings,
+            requested_organization_id=organization_id,
+        )
+        return current_user
+
+    return _dependency
+
+
+async def resolve_organization_access_context(
+    session: AsyncSession,
+    *,
+    current_user: AuthContext,
+    x_organization_id: str | None = None,
+    required_role: BusinessRole | None = None,
+    require_owner: bool = False,
+    for_share: bool = False,
+) -> OrganizationAccessContext:
+    """Resolve and verify an authoritative OrganizationAccessContext from DB memberships."""
+    from backend.db.memberships import verify_organization_membership
+
+    target_org_id = (
+        parse_organization_id_header(x_organization_id)
+        if x_organization_id is not None and x_organization_id.strip()
+        else current_user.organization_id
+    )
+    if target_org_id is None:
+        raise BadRequestError(
+            "X-Organization-Id header is required for organization-scoped requests."
+        )
+    membership, _ = await verify_organization_membership(
+        session,
+        user_id=current_user.user_id,
+        organization_id=target_org_id,
+        required_role=required_role,
+        require_owner=require_owner,
+        for_share=for_share,
+    )
+    return OrganizationAccessContext(
+        user_id=current_user.user_id,
+        organization_id=membership.organization_id,
+        membership_id=membership.id,
+        role=membership.role,
+        is_owner=membership.is_owner,
+        status=membership.status,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -732,6 +1136,16 @@ async def resolve_scoped_organization_id(
                     require_staff=require_staff,
                     for_share=lock_for_share,
                 )
+                if current_user.active_membership is not None:
+                    from backend.db.memberships import verify_organization_membership
+
+                    await verify_organization_membership(
+                        session,
+                        user_id=current_user.user_id,
+                        organization_id=current_user.organization_id,
+                        required_role=BusinessRole.client,
+                        for_share=lock_for_share,
+                    )
                 return current_user.organization_id
 
             target_org_id = header_org_id or current_user.organization_id
@@ -786,11 +1200,18 @@ async def resolve_scoped_organization_id(
 
         explicit_org = header_org_id or requested_organization_id
         if allow_unscoped_staff_in_dev:
-            profile_org = explicit_org or current_user.organization_id
-            if profile_org is not None and verify_actor_in_dev:
+            if explicit_org is not None and verify_actor_in_dev:
+                await verify_staff_org_membership(
+                    session,
+                    user_id=current_user.user_id,
+                    expected_role=current_user.role,
+                    organization_id=explicit_org,
+                    for_share=lock_for_share,
+                )
+            elif current_user.organization_id is not None and verify_actor_in_dev:
                 await verify_active_actor_profile(
                     session,
-                    organization_id=profile_org,
+                    organization_id=current_user.organization_id,
                     actor_user_id=current_user.user_id,
                     actor_role=current_user.role.value,
                     action=action,
@@ -805,13 +1226,11 @@ async def resolve_scoped_organization_id(
                 "X-Organization-Id header is required for staff organization-scoped requests."
             )
         if verify_actor_in_dev:
-            await verify_active_actor_profile(
+            await verify_staff_org_membership(
                 session,
+                user_id=current_user.user_id,
+                expected_role=current_user.role,
                 organization_id=target_org_id,
-                actor_user_id=current_user.user_id,
-                actor_role=current_user.role.value,
-                action=action,
-                require_staff=require_staff,
                 for_share=lock_for_share,
             )
         return target_org_id
@@ -866,6 +1285,16 @@ async def revalidate_actor_membership_in_tx(
             require_staff=require_staff,
             for_share=True,
         )
+        if current_user.active_membership is not None:
+            from backend.db.memberships import verify_organization_membership
+
+            await verify_organization_membership(
+                session,
+                user_id=current_user.user_id,
+                organization_id=organization_id,
+                required_role=BusinessRole.client,
+                for_share=True,
+            )
         return
 
     profile_org = organization_id or current_user.organization_id

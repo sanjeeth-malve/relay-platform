@@ -84,7 +84,9 @@ def _make_es256_jwt(
     return tok, jwk
 
 
-async def test_health_live_ready_ops_and_security_headers() -> None:
+async def test_health_live_ready_ops_and_security_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     session = _OpsSqliteSession()
     try:
         org_id = uuid4()
@@ -213,6 +215,7 @@ async def test_health_live_ready_ops_and_security_headers() -> None:
 
             keys_payload["keys"] = [jwk, jwk_rev]
             clear_jwks_cache()
+            monkeypatch.setenv("RELAY_OPS_OPERATOR_USER_IDS", str(rev_id))
             r_ops = client.get(
                 "/api/v1/health/ops", headers={"Authorization": f"Bearer {priv_rev_tok}"}
             )
@@ -580,6 +583,7 @@ async def test_prod_storage_api_worker_startup_and_readiness_rejection(
 
         ops_app.dependency_overrides[get_db_session] = _override_ops_db
         ops_client = TestClient(ops_app)
+        monkeypatch.setenv("RELAY_OPS_OPERATOR_USER_IDS", str(rev_id))
         r_ops = ops_client.get("/api/v1/health/ops", headers={"Authorization": f"Bearer {tok_rev}"})
         assert r_ops.status_code == 200, r_ops.text
         storage_dep = next(

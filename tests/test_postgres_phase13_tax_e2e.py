@@ -38,9 +38,11 @@ from backend.auth.dependencies import clear_jwks_cache, get_jwks_cache
 from backend.core.config import Settings, get_settings, quote_schema_ident, validate_db_schema
 from backend.db.connection import create_db_engine, dispose_db_engine
 from backend.db.documents import clients_table, user_profiles_table
+from backend.db.memberships import create_organization_membership
 from backend.db.session import get_db_session
 from backend.main import create_app
 from backend.rules.gst.india_gst import compute_gstin_check_digit
+from backend.schemas.membership import BusinessRole, ReviewerPermission
 from backend.schemas.shared.enums import TaskStatus
 from backend.workers import WorkerConfig, run_worker_once
 from scripts.migrate import (
@@ -263,6 +265,7 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
         client_a = uuid4()
         client_b = uuid4()
         reviewer_id = uuid4()
+        reviewer2_id = uuid4()
         admin_id = uuid4()
         now = datetime.now(UTC)
 
@@ -338,6 +341,16 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
                             "created_at": now,
                             "updated_at": now,
                         },
+                        {
+                            "id": reviewer2_id,
+                            "organization_id": None,
+                            "role": "reviewer",
+                            "display_name": "P13 PG Reviewer 2",
+                            "email": f"p13-rev2-{str(reviewer2_id)[:8]}@test.local",
+                            "is_active": True,
+                            "created_at": now,
+                            "updated_at": now,
+                        },
                     ]
                 )
             )
@@ -349,18 +362,54 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
                     "VALUES "
                     "(:id1, :rev, 'reviewer', :oa, TRUE, :now, :now), "
                     "(:id2, :adm, 'admin', :oa, TRUE, :now, :now), "
-                    "(:id3, :adm, 'admin', :ob, TRUE, :now, :now)"
+                    "(:id3, :adm, 'admin', :ob, TRUE, :now, :now), "
+                    "(:id4, :rev2, 'reviewer', :oa, TRUE, :now, :now)"
                 ),
                 {
                     "id1": uuid4(),
                     "id2": uuid4(),
                     "id3": uuid4(),
+                    "id4": uuid4(),
                     "rev": reviewer_id,
+                    "rev2": reviewer2_id,
                     "adm": admin_id,
                     "oa": org_a,
                     "ob": org_b,
                     "now": now,
                 },
+            )
+            await create_organization_membership(
+                s,
+                organization_id=org_a,
+                user_id=client_a,
+                role=BusinessRole.client,
+                is_owner=True,
+            )
+            await create_organization_membership(
+                s,
+                organization_id=org_b,
+                user_id=client_b,
+                role=BusinessRole.client,
+                is_owner=True,
+            )
+            await create_organization_membership(
+                s,
+                organization_id=org_a,
+                user_id=reviewer_id,
+                role=BusinessRole.reviewer,
+                permissions=[
+                    ReviewerPermission.review_correct,
+                    ReviewerPermission.review_revalidate,
+                    ReviewerPermission.review_approve,
+                    ReviewerPermission.accounting_post,
+                ],
+            )
+            await create_organization_membership(
+                s,
+                organization_id=org_a,
+                user_id=reviewer2_id,
+                role=BusinessRole.reviewer,
+                permissions=[ReviewerPermission.review_approve],
             )
 
         priv, jwk = _generate_ec_keypair()
@@ -393,10 +442,12 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
 
         tok_cli_a = _sign_es256(priv, sub=client_a, email="p13-ca@test.local")
         tok_rev = _sign_es256(priv, sub=reviewer_id, email="p13-rev@test.local")
+        tok_rev2 = _sign_es256(priv, sub=reviewer2_id, email="p13-rev2@test.local")
         tok_adm = _sign_es256(priv, sub=admin_id, email="p13-adm@test.local")
 
         h_cli = {"Authorization": f"Bearer {tok_cli_a}"}
         h_rev = {"Authorization": f"Bearer {tok_rev}", "X-Organization-Id": str(org_a)}
+        h_rev2 = {"Authorization": f"Bearer {tok_rev2}", "X-Organization-Id": str(org_a)}
         h_adm = {"Authorization": f"Bearer {tok_adm}", "X-Organization-Id": str(org_a)}
 
         @asynccontextmanager
@@ -633,21 +684,24 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
                 )
                 assert Decimal(g3b["payload"]["gstr1_cross_check_diff"]) == Decimal("0.00")
 
-                # 6. Claim review, verify stale payload hash -> 409, approve BOTH drafts with admin
+                # 6. Legacy admin is blocked (403); reviewer claims and approves
                 for d in (g1, g3b):
                     rid = d["review_item_id"]
                     assert (
                         await http.post(f"/api/v1/reviews/{rid}/claim", headers=h_adm, json={})
+                    ).status_code == 403
+                    assert (
+                        await http.post(f"/api/v1/reviews/{rid}/claim", headers=h_rev, json={})
                     ).status_code == 200
                     assert (
                         await http.post(
                             f"/api/v1/reviews/{rid}/approve",
-                            headers=h_adm,
+                            headers=h_rev,
                             json={"expected_payload_hash": "0" * 64},
                         )
                     ).status_code == 409
                     assert (
-                        await http.post(f"/api/v1/reviews/{rid}/approve", headers=h_adm, json={})
+                        await http.post(f"/api/v1/reviews/{rid}/approve", headers=h_rev, json={})
                     ).status_code == 200
 
                 # 7. Worker resumes task -> Supervisor -> TaxAgent submits -> Verifier passes!
@@ -716,6 +770,13 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
                         headers=h_adm,
                         json={"reason": "Verify December invoice serial first"},
                     )
+                ).status_code == 403
+                assert (
+                    await http.post(
+                        f"/api/v1/reviews/{rev1}/reject",
+                        headers=h_rev2,
+                        json={"reason": "Verify December invoice serial first"},
+                    )
                 ).status_code == 200
 
                 r_req2 = await http.post(
@@ -727,12 +788,12 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
                     await http.post(f"/api/v1/reviews/{rev2}/approve", headers=h_rev, json={})
                 ).status_code == 403
                 assert (
-                    await http.post(f"/api/v1/reviews/{rev2}/approve", headers=h_adm, json={})
+                    await http.post(f"/api/v1/reviews/{rev2}/approve", headers=h_rev2, json={})
                 ).status_code == 200
 
                 r_to = await http.post(
                     f"/api/v1/tax/gst/returns/{dec_id}/submit",
-                    headers=h_adm,
+                    headers=h_rev2,
                     json={
                         "idempotency_key": f"p13-pg-to-{uuid4()}",
                         "expected_version": r_dec_prep.json()["current_version"],
@@ -745,7 +806,7 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
                 att_id = r_to.json()["attempt"]["id"]
 
                 r_poll = await http.post(
-                    f"/api/v1/tax/gst/filing-attempts/{att_id}/poll", headers=h_adm
+                    f"/api/v1/tax/gst/filing-attempts/{att_id}/poll", headers=h_rev2
                 )
                 assert r_poll.status_code == 200, r_poll.text
                 assert r_poll.json()["draft"]["status"] == "filed_and_acknowledged"
@@ -760,6 +821,13 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
             async with maker() as s, s.begin():
                 await s.execute(
                     sa.text(
+                        f"DELETE FROM {quote_schema_ident(schema)}.organization_memberships "
+                        "WHERE organization_id IN (:oa, :ob)"
+                    ),
+                    {"oa": org_a, "ob": org_b},
+                )
+                await s.execute(
+                    sa.text(
                         f"DELETE FROM {quote_schema_ident(schema)}.staff_organization_memberships "
                         "WHERE organization_id IN (:oa, :ob)"
                     ),
@@ -767,5 +835,8 @@ async def test_postgres_phase13_tax_e2e_full_lifecycle_and_recovery() -> None:
                 )
             await _cleanup_phase13_org(maker, schema=schema, org_id=org_a, user_ids=[client_a])
             await _cleanup_phase13_org(
-                maker, schema=schema, org_id=org_b, user_ids=[client_b, reviewer_id, admin_id]
+                maker,
+                schema=schema,
+                org_id=org_b,
+                user_ids=[client_b, reviewer_id, reviewer2_id, admin_id],
             )

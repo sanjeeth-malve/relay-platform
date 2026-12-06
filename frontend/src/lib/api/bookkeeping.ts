@@ -391,6 +391,30 @@ export async function correctAccountingInvoice(
   });
 }
 
+export async function getAccountingInvoice(
+  invoiceId: string,
+  overrides: OrgScoped = {},
+): Promise<AccountingInvoiceOut> {
+  return apiFetchJson<AccountingInvoiceOut>({
+    path: `/api/v1/bookkeeping/invoices/${encodeURIComponent(invoiceId)}`,
+    method: "GET",
+    query: { organization_id: overrides.organizationId },
+    ...overrides,
+  });
+}
+
+export async function revalidateAccountingInvoice(
+  invoiceId: string,
+  overrides: OrgScoped = {},
+): Promise<AccountingInvoiceOut> {
+  return apiFetchJson<AccountingInvoiceOut>({
+    path: `/api/v1/bookkeeping/invoices/${encodeURIComponent(invoiceId)}/revalidate`,
+    method: "POST",
+    query: { organization_id: overrides.organizationId },
+    ...overrides,
+  });
+}
+
 export async function approveAccountingInvoice(
   invoiceId: string,
   overrides: OrgScoped = {},

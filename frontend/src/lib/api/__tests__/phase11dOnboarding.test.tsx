@@ -461,12 +461,19 @@ describe("Phase 11D Self-Service Business Onboarding UI & State Machine", () => 
     });
     const rLogin = renderOnboardingApp(["/login"]);
     fireEvent.click(screen.getByRole("tab", { name: /create account/i }));
+    fireEvent.change(screen.getByLabelText(/full name/i), {
+      target: { value: "Founder NewCo" },
+    });
     fireEvent.change(screen.getByLabelText(/work email/i), {
       target: { value: "founder@newco.in" },
     });
     fireEvent.change(screen.getByLabelText(/^password$/i), {
       target: { value: "StrongPassword!123" },
     });
+    fireEvent.change(screen.getByLabelText(/confirm password/i), {
+      target: { value: "StrongPassword!123" },
+    });
+    fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: /^create account$/i }));
     expect(
       await screen.findByText(/Check your inbox for a confirmation link/i),

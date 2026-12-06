@@ -1,6 +1,7 @@
 import type { FeatureNavEntry, FeatureRouteDefinition } from "../../app/featureRegistry";
 import { ReviewDetailPage } from "./ReviewDetailPage";
 import { ReviewQueuePage } from "./ReviewQueuePage";
+import { ReviewerInvoicePage } from "./ReviewerInvoicePage";
 
 export const featureNav: FeatureNavEntry = {
   id: "reviews",
@@ -14,5 +15,6 @@ export const featureNav: FeatureNavEntry = {
 
 export const featureRoutes: readonly FeatureRouteDefinition[] = [
   { path: "/reviews", element: <ReviewQueuePage /> },
+  { path: "/reviews/invoices/:invoiceId", element: <ReviewerInvoicePage /> },
   { path: "/reviews/:reviewId", element: <ReviewDetailPage /> },
 ];

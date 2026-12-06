@@ -48,6 +48,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/auth/sync-profile": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Safely synchronize verified identity email/display name on existing user profile
+     * @description Sync verified JWT email (never trusting unverified metadata) without altering roles.
+     */
+    post: operations["sync_profile_api_v1_auth_sync_profile_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/bookkeeping/accounts": {
     parameters: {
       query?: never;
@@ -335,6 +355,23 @@ export interface paths {
     put?: never;
     /** Post Invoice Endpoint */
     post: operations["post_invoice_endpoint_api_v1_bookkeeping_invoices__invoice_id__post_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/bookkeeping/invoices/{invoice_id}/revalidate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Revalidate Invoice Endpoint */
+    post: operations["revalidate_invoice_endpoint_api_v1_bookkeeping_invoices__invoice_id__revalidate_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -772,6 +809,108 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/email/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List email outbox deliveries for the authorized organization */
+    get: operations["list_email_deliveries_route_api_v1_email_deliveries_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/email/deliveries/{outbox_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get sanitized email delivery status by outbox ID */
+    get: operations["get_email_delivery_route_api_v1_email_deliveries__outbox_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/email/deliveries/{outbox_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel an eligible pending or retry-scheduled email delivery */
+    post: operations["cancel_email_delivery_route_api_v1_email_deliveries__outbox_id__cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/email/deliveries/{outbox_id}/resolve-uncertain": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Explicitly resolve an uncertain email delivery with rationale */
+    post: operations["resolve_uncertain_email_route_api_v1_email_deliveries__outbox_id__resolve_uncertain_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/email/deliveries/{outbox_id}/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Retry an eligible failed/dead-letter email delivery */
+    post: operations["retry_email_delivery_route_api_v1_email_deliveries__outbox_id__retry_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/email/observability": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get safe operational metrics for the organization email outbox */
+    get: operations["get_email_observability_route_api_v1_email_observability_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/health": {
     parameters: {
       query?: never;
@@ -834,6 +973,126 @@ export interface paths {
     get: operations["health_ready_api_v1_health_ready_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/invitations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Reviewer invitations for the owner's organization */
+    get: operations["list_invitations_route_api_v1_invitations_get"];
+    put?: never;
+    /** Create a Reviewer invitation for the owner's organization */
+    post: operations["create_invitation_route_api_v1_invitations_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/invitations/{invitation_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel a pending Reviewer invitation */
+    post: operations["cancel_invitation_route_api_v1_invitations__invitation_id__cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/invitations/{invitation_id}/resend": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Rotate invitation token, extend expiry, and resend Reviewer invitation */
+    post: operations["resend_invitation_route_api_v1_invitations__invitation_id__resend_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/invitations/accept": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Accept a Reviewer invitation as the verified intended recipient */
+    post: operations["accept_invitation_route_api_v1_invitations_accept_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/invitations/auth-flow": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Exchange an invitation token for a short-lived opaque auth flow handle */
+    post: operations["create_invitation_auth_flow_route_api_v1_invitations_auth_flow_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/invitations/auth-flow/redeem": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Redeem an opaque invitation auth flow handle after Supabase authentication */
+    post: operations["redeem_invitation_auth_flow_route_api_v1_invitations_auth_flow_redeem_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/invitations/inspect": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Inspect non-sensitive invitation metadata by token */
+    post: operations["inspect_invitation_route_api_v1_invitations_inspect_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1959,6 +2218,20 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * AccountAuthState
+     * @description Explicit backend authentication and onboarding state model (Phase 2).
+     * @enum {string}
+     */
+    AccountAuthState:
+      | "email_unverified"
+      | "profile_incomplete"
+      | "no_active_membership"
+      | "onboarding_incomplete"
+      | "active_client"
+      | "active_reviewer"
+      | "dual_role"
+      | "membership_suspended_or_revoked";
     /** AccountCreate */
     AccountCreate: {
       account_type: components["schemas"]["AccountType"];
@@ -2588,16 +2861,39 @@ export interface components {
      * @description Response model for `/api/v1/auth/me`.
      */
     AuthMeOut: {
+      account_state?: components["schemas"]["AccountAuthState"] | null;
+      active_membership?: components["schemas"]["OrganizationMembership"] | null;
       /** Authorized Organizations */
       authorized_organizations?: components["schemas"]["Client"][];
+      /** Available Workspaces */
+      available_workspaces?: components["schemas"]["WorkspaceType"][];
       client?: components["schemas"]["Client"] | null;
+      /**
+       * Email Verified
+       * @default false
+       */
+      email_verified: boolean;
       /**
        * Is Active
        * @default true
        */
       is_active: boolean;
+      /**
+       * Is Owner
+       * @default false
+       */
+      is_owner: boolean;
+      /** Memberships */
+      memberships?: components["schemas"]["OrganizationMembership"][];
+      /** Onboarding State */
+      onboarding_state?: string | null;
       /** Organization Id */
       organization_id?: string | null;
+      /**
+       * Profile Completed
+       * @default true
+       */
+      profile_completed: boolean;
       role: components["schemas"]["Role"];
       /**
        * User Id
@@ -3280,6 +3576,12 @@ export interface components {
       name: string;
     };
     /**
+     * BusinessRole
+     * @description Finalized organization-level business roles (Phase 1).
+     * @enum {string}
+     */
+    BusinessRole: "client" | "reviewer";
+    /**
      * BusinessTypeOption
      * @enum {string}
      */
@@ -3604,6 +3906,153 @@ export interface components {
      * @enum {string}
      */
     DocumentStatus: "uploaded" | "processing" | "processed" | "failed";
+    /** EmailCancelRequest */
+    EmailCancelRequest: {
+      /**
+       * Reason
+       * @default Cancelled via authorized API request.
+       */
+      reason: string;
+    };
+    /** EmailDeliveryListOut */
+    EmailDeliveryListOut: {
+      /** Items */
+      items?: components["schemas"]["EmailDeliverySummaryOut"][];
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+      /**
+       * Organization Id
+       * Format: uuid
+       */
+      organization_id: string;
+      /** Total */
+      total: number;
+    };
+    /**
+     * EmailDeliverySummaryOut
+     * @description Minimal, non-disclosing API representation of an email delivery record.
+     */
+    EmailDeliverySummaryOut: {
+      /** Attempt Count */
+      attempt_count: number;
+      /** Correlation Id */
+      correlation_id?: string | null;
+      /** Correlation Type */
+      correlation_type?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Email Type */
+      email_type: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Idempotency Key */
+      idempotency_key: string;
+      /** Last Attempt At */
+      last_attempt_at?: string | null;
+      last_error_classification?:
+        components["schemas"]["EmailErrorClassification"] | null;
+      /** Last Error Code */
+      last_error_code?: string | null;
+      /** Max Attempts */
+      max_attempts: number;
+      /**
+       * Next Attempt At
+       * Format: date-time
+       */
+      next_attempt_at: string;
+      /**
+       * Organization Id
+       * Format: uuid
+       */
+      organization_id: string;
+      /** Provider Message Id */
+      provider_message_id?: string | null;
+      /** Provider Name */
+      provider_name?: string | null;
+      /** Sent At */
+      sent_at?: string | null;
+      status: components["schemas"]["EmailOutboxStatus"];
+      /** Template Id */
+      template_id: string;
+      /** Template Version */
+      template_version: string;
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /**
+     * EmailErrorClassification
+     * @description Provider failure classification driving retry vs dead-letter vs uncertain handling.
+     * @enum {string}
+     */
+    EmailErrorClassification: "transient" | "permanent" | "uncertain";
+    /**
+     * EmailObservabilityOut
+     * @description Safe operational metrics for an organization's email outbox (zero PII/secrets).
+     */
+    EmailObservabilityOut: {
+      /** Counts By Status */
+      counts_by_status?: {
+        [key: string]: number;
+      };
+      /** Dead Letter Count */
+      dead_letter_count: number;
+      /** Oldest Pending Age Seconds */
+      oldest_pending_age_seconds?: number | null;
+      /**
+       * Organization Id
+       * Format: uuid
+       */
+      organization_id: string;
+      /** Total Attempts */
+      total_attempts: number;
+      /** Total Count */
+      total_count: number;
+      /** Uncertain Count */
+      uncertain_count: number;
+    };
+    /**
+     * EmailOutboxStatus
+     * @description Lifecycle states for a durable email outbox entry.
+     * @enum {string}
+     */
+    EmailOutboxStatus:
+      | "pending"
+      | "processing"
+      | "retry_scheduled"
+      | "sent"
+      | "uncertain"
+      | "failed"
+      | "dead_letter"
+      | "cancelled";
+    /** EmailResolveUncertainRequest */
+    EmailResolveUncertainRequest: {
+      /** Rationale */
+      rationale: string;
+      /**
+       * Resolution
+       * @enum {string}
+       */
+      resolution: "sent" | "dead_letter";
+    };
+    /** EmailRetryRequest */
+    EmailRetryRequest: {
+      /**
+       * Confirm Uncertain Retry
+       * @default false
+       */
+      confirm_uncertain_retry: boolean;
+    };
     /** ExpenseApproveRequest */
     ExpenseApproveRequest: {
       classification?: components["schemas"]["ExpenseClassification"] | null;
@@ -5008,6 +5457,139 @@ export interface components {
       detail?: components["schemas"]["ValidationError"][];
     };
     /**
+     * InvitationAcceptOut
+     * @description Result of accepting a Reviewer invitation.
+     */
+    InvitationAcceptOut: {
+      /**
+       * Idempotent Replay
+       * @default false
+       */
+      idempotent_replay: boolean;
+      invitation: components["schemas"]["OrganizationInvitationOut"];
+      membership: components["schemas"]["OrganizationMembership"];
+    };
+    /**
+     * InvitationAcceptRequest
+     * @description Acceptance payload: either raw invitation token or redeemed accept_proof.
+     */
+    InvitationAcceptRequest: {
+      /** Accept Proof */
+      accept_proof?: string | null;
+      /** Token */
+      token?: string | null;
+    };
+    /**
+     * InvitationAuthFlowCreateOut
+     * @description Short-lived opaque flow handle returned before OAuth/email verification.
+     */
+    InvitationAuthFlowCreateOut: {
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Flow Id */
+      flow_id: string;
+    };
+    /**
+     * InvitationAuthFlowRedeemOut
+     * @description Safe invitation context returned after redeeming an opaque flow_id.
+     */
+    InvitationAuthFlowRedeemOut: {
+      /** Accept Proof */
+      accept_proof: string;
+      /** Can Accept */
+      can_accept: boolean;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Invited Email Masked */
+      invited_email_masked: string;
+      /** @default reviewer */
+      invited_role: components["schemas"]["BusinessRole"];
+      /** Organization Name */
+      organization_name: string;
+      status: components["schemas"]["InvitationStatus"];
+    };
+    /**
+     * InvitationCreateRequest
+     * @description Owner-initiated Reviewer invitation request (never accepts role/org/inviter).
+     */
+    InvitationCreateRequest: {
+      /** Email */
+      email: string;
+      /**
+       * Expires In Hours
+       * @default 72
+       */
+      expires_in_hours: number;
+    };
+    /**
+     * InvitationDeliveryStatus
+     * @enum {string}
+     */
+    InvitationDeliveryStatus:
+      "queued" | "sent" | "uncertain" | "not_configured" | "failed" | "skipped";
+    /**
+     * InvitationFlowRedeemRequest
+     * @description Opaque flow_id payload for redeeming a post-auth invitation context.
+     */
+    InvitationFlowRedeemRequest: {
+      /** Flow Id */
+      flow_id: string;
+    };
+    /**
+     * InvitationInspectOut
+     * @description Minimal, non-disclosing invitation preview returned by token inspection.
+     */
+    InvitationInspectOut: {
+      /** Can Accept */
+      can_accept: boolean;
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /** Invited Email Masked */
+      invited_email_masked: string;
+      /** @default reviewer */
+      invited_role: components["schemas"]["BusinessRole"];
+      /** Is Expired */
+      is_expired: boolean;
+      /** Organization Name */
+      organization_name: string;
+      status: components["schemas"]["InvitationStatus"];
+    };
+    /**
+     * InvitationListOut
+     * @description List of invitations for the authenticated Client owner's organization.
+     */
+    InvitationListOut: {
+      /** Invitations */
+      invitations?: components["schemas"]["OrganizationInvitationOut"][];
+      /**
+       * Organization Id
+       * Format: uuid
+       */
+      organization_id: string;
+    };
+    /**
+     * InvitationStatus
+     * @enum {string}
+     */
+    InvitationStatus: "pending" | "accepted" | "cancelled" | "expired";
+    /**
+     * InvitationTokenRequest
+     * @description Token payload for inspecting or accepting a Reviewer invitation.
+     */
+    InvitationTokenRequest: {
+      /** Token */
+      token: string;
+    };
+    /**
      * InvoiceDocumentKind
      * @enum {string}
      */
@@ -5447,6 +6029,12 @@ export interface components {
      * @enum {string}
      */
     MatchTargetType: "invoice" | "expense" | "journal_entry";
+    /**
+     * MembershipStatus
+     * @description Lifecycle states for an organization membership.
+     * @enum {string}
+     */
+    MembershipStatus: "active" | "suspended" | "revoked";
     /**
      * MonthlyCloseApiRunRequest
      * @description Authenticated HTTP request payload for domain monthly close.
@@ -6000,6 +6588,103 @@ export interface components {
       /** Waiting Approval Tasks */
       waiting_approval_tasks: number;
     };
+    /**
+     * OrganizationInvitationOut
+     * @description Safe API representation of an organization invitation (never exposes token_hash/token).
+     */
+    OrganizationInvitationOut: {
+      /** Accepted At */
+      accepted_at?: string | null;
+      /** Accepted By */
+      accepted_by?: string | null;
+      /** Cancelled At */
+      cancelled_at?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Delivery Error */
+      delivery_error?: string | null;
+      delivery_status: components["schemas"]["InvitationDeliveryStatus"];
+      /**
+       * Expires At
+       * Format: date-time
+       */
+      expires_at: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Invited By
+       * Format: uuid
+       */
+      invited_by: string;
+      /** Invited Email */
+      invited_email: string;
+      /** @default reviewer */
+      invited_role: components["schemas"]["BusinessRole"];
+      /** Last Sent At */
+      last_sent_at?: string | null;
+      /**
+       * Organization Id
+       * Format: uuid
+       */
+      organization_id: string;
+      status: components["schemas"]["InvitationStatus"];
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+    };
+    /**
+     * OrganizationMembership
+     * @description Authoritative organization membership record.
+     */
+    OrganizationMembership: {
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Granted By */
+      granted_by?: string | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Is Owner
+       * @default false
+       */
+      is_owner: boolean;
+      /**
+       * Organization Id
+       * Format: uuid
+       */
+      organization_id: string;
+      /** Permissions */
+      permissions?: components["schemas"]["ReviewerPermission"][] | null;
+      /** Revoked At */
+      revoked_at?: string | null;
+      role: components["schemas"]["BusinessRole"];
+      /** @default active */
+      status: components["schemas"]["MembershipStatus"];
+      /**
+       * Updated At
+       * Format: date-time
+       */
+      updated_at: string;
+      /**
+       * User Id
+       * Format: uuid
+       */
+      user_id: string;
+    };
     /** PaginatedResponse[AccountingInvoiceOut] */
     PaginatedResponse_AccountingInvoiceOut_: {
       /** Items */
@@ -6133,6 +6818,34 @@ export interface components {
       | "skipped_not_requested"
       | "skipped_insufficient_role"
       | "failed";
+    /**
+     * ProfileSyncOut
+     * @description Response model for `/api/v1/auth/sync-profile`.
+     */
+    ProfileSyncOut: {
+      account_state: components["schemas"]["AccountAuthState"];
+      /** Display Name */
+      display_name?: string | null;
+      /** Email */
+      email?: string | null;
+      /**
+       * Email Verified
+       * @default false
+       */
+      email_verified: boolean;
+      /** Has Profile */
+      has_profile: boolean;
+      /**
+       * Updated
+       * @default false
+       */
+      updated: boolean;
+      /**
+       * User Id
+       * Format: uuid
+       */
+      user_id: string;
+    };
     /**
      * ProfileUpdateRequest
      * @description Strictly scoped editable fields for `PATCH /api/v1/profile` (`extra="forbid"`).
@@ -6889,6 +7602,13 @@ export interface components {
        */
       updated_at: string;
     };
+    /**
+     * ReviewerPermission
+     * @description Granular, independently enforced Reviewer permissions (Phase 6).
+     * @enum {string}
+     */
+    ReviewerPermission:
+      "review.correct" | "review.revalidate" | "review.approve" | "accounting.post";
     /** ReviewEvidenceDocumentOut */
     ReviewEvidenceDocumentOut: {
       /** Content Type */
@@ -8253,6 +8973,12 @@ export interface components {
       /** Error Type */
       type: string;
     };
+    /**
+     * WorkspaceType
+     * @description Target UI/API workspace types derived from active memberships.
+     * @enum {string}
+     */
+    WorkspaceType: "my_business" | "review_work";
   };
   responses: never;
   parameters: never;
@@ -8319,6 +9045,38 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AuthMeOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sync_profile_api_v1_auth_sync_profile_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProfileSyncOut"];
         };
       };
       /** @description Validation Error */
@@ -9141,6 +9899,43 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["InvoicePostResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  revalidate_invoice_endpoint_api_v1_bookkeeping_invoices__invoice_id__revalidate_post: {
+    parameters: {
+      query?: {
+        organization_id?: string | null;
+      };
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path: {
+        invoice_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccountingInvoiceOut"];
         };
       };
       /** @description Validation Error */
@@ -10369,6 +11164,230 @@ export interface operations {
       };
     };
   };
+  list_email_deliveries_route_api_v1_email_deliveries_get: {
+    parameters: {
+      query?: {
+        correlation_id?: string | null;
+        correlation_type?: string | null;
+        limit?: number;
+        offset?: number;
+        status?: components["schemas"]["EmailOutboxStatus"] | null;
+      };
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EmailDeliveryListOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_email_delivery_route_api_v1_email_deliveries__outbox_id__get: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path: {
+        outbox_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EmailDeliverySummaryOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_email_delivery_route_api_v1_email_deliveries__outbox_id__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path: {
+        outbox_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EmailCancelRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EmailDeliverySummaryOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  resolve_uncertain_email_route_api_v1_email_deliveries__outbox_id__resolve_uncertain_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path: {
+        outbox_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EmailResolveUncertainRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EmailDeliverySummaryOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  retry_email_delivery_route_api_v1_email_deliveries__outbox_id__retry_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path: {
+        outbox_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EmailRetryRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EmailDeliverySummaryOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_email_observability_route_api_v1_email_observability_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EmailObservabilityOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   health_api_v1_health_get: {
     parameters: {
       query?: never;
@@ -10415,6 +11434,7 @@ export interface operations {
       header?: {
         Authorization?: string | null;
         "X-Dev-Role"?: string | null;
+        "X-Ops-Token"?: string | null;
         "X-Organization-Id"?: string | null;
       };
       path?: never;
@@ -10458,6 +11478,286 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ReadinessOut"];
+        };
+      };
+    };
+  };
+  list_invitations_route_api_v1_invitations_get: {
+    parameters: {
+      query?: {
+        status?: components["schemas"]["InvitationStatus"] | null;
+      };
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InvitationListOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_invitation_route_api_v1_invitations_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InvitationCreateRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrganizationInvitationOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_invitation_route_api_v1_invitations__invitation_id__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path: {
+        invitation_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrganizationInvitationOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  resend_invitation_route_api_v1_invitations__invitation_id__resend_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+        "X-Organization-Id"?: string | null;
+      };
+      path: {
+        invitation_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OrganizationInvitationOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  accept_invitation_route_api_v1_invitations_accept_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InvitationAcceptRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InvitationAcceptOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_invitation_auth_flow_route_api_v1_invitations_auth_flow_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InvitationTokenRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InvitationAuthFlowCreateOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  redeem_invitation_auth_flow_route_api_v1_invitations_auth_flow_redeem_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        Authorization?: string | null;
+        "X-Dev-Role"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InvitationFlowRedeemRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InvitationAuthFlowRedeemOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  inspect_invitation_route_api_v1_invitations_inspect_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InvitationTokenRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["InvitationInspectOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

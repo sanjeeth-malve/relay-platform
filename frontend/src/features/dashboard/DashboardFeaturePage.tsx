@@ -37,9 +37,9 @@ import type { TaskRecord } from "../../types/api";
 import { formatInr } from "../../utils/inr";
 
 export function DashboardFeaturePage() {
-  const { role, user } = useAuthRole();
+  const { role, user, selectedOrganizationId } = useAuthRole();
   const { snapshot, selectedPeriod } = useWorkspaceShell();
-  const organizationId = user?.organization_id ?? undefined;
+  const organizationId = selectedOrganizationId ?? user?.organization_id ?? undefined;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const mockMode = isMockModeEnabled();
@@ -73,6 +73,7 @@ export function DashboardFeaturePage() {
   });
 
   const activePeriod =
+    periodsQuery.data?.find((period) => period.period_code === selectedPeriod) ??
     periodsQuery.data?.find((period) => period.status === "open") ??
     periodsQuery.data?.[0] ??
     null;

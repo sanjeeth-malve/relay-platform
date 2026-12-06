@@ -23,6 +23,7 @@ import {
   registerAuthSessionBridge,
   type WorkspaceSignInResult,
 } from "../utils/authSession";
+import { isValidInviteFlowId } from "../utils/invitationReturn";
 
 export interface SupabaseAuthConfig {
   configured: boolean;
@@ -314,17 +315,25 @@ export function isOAuthCallbackExchangeInFlight(): boolean {
   return inFlightCallbackExchanges.size > 0;
 }
 
-export function buildSafeOAuthRedirectUrl(originOverride?: string): string {
+export function buildSafeOAuthRedirectUrl(
+  originOverride?: string,
+  options?: { inviteFlowId?: string | null },
+): string {
   const rawOrigin =
     originOverride ??
     (typeof window !== "undefined" && window.location?.origin
       ? window.location.origin
       : "");
   const cleanOrigin = rawOrigin.trim().replace(/\/+$/, "");
-  if (!cleanOrigin || !isSafeHttpUrl(cleanOrigin)) {
-    return OAUTH_CALLBACK_PATH;
+  const basePath =
+    !cleanOrigin || !isSafeHttpUrl(cleanOrigin)
+      ? OAUTH_CALLBACK_PATH
+      : `${cleanOrigin}${OAUTH_CALLBACK_PATH}`;
+  const inviteFlowId = options?.inviteFlowId?.trim() ?? "";
+  if (inviteFlowId && isValidInviteFlowId(inviteFlowId)) {
+    return `${basePath}?invite_flow=${encodeURIComponent(inviteFlowId)}`;
   }
-  return `${cleanOrigin}${OAUTH_CALLBACK_PATH}`;
+  return basePath;
 }
 
 export function extractOAuthCallbackError(search: string, hash: string): string | null {
@@ -442,6 +451,8 @@ export async function signInWithSupabasePassword(
 export async function signUpWithSupabasePassword(
   email: string,
   password: string,
+  fullName?: string,
+  options?: { inviteFlowId?: string | null },
 ): Promise<PasswordSignUpOutcome> {
   const client = getSupabaseClient();
   if (!client) {
@@ -454,11 +465,15 @@ export async function signUpWithSupabasePassword(
   }
 
   try {
+    const cleanName = fullName?.trim();
     const { data, error } = await client.auth.signUp({
       email: email.trim(),
       password,
       options: {
-        emailRedirectTo: buildSafeOAuthRedirectUrl(),
+        emailRedirectTo: buildSafeOAuthRedirectUrl(undefined, {
+          inviteFlowId: options?.inviteFlowId,
+        }),
+        ...(cleanName ? { data: { full_name: cleanName } } : {}),
       },
     });
     if (error) {
@@ -525,6 +540,7 @@ export async function signUpWithSupabasePassword(
 
 export async function signInWithSupabaseGoogle(options?: {
   redirectTo?: string;
+  inviteFlowId?: string | null;
 }): Promise<GoogleOAuthOutcome> {
   if (oauthInFlight) {
     return {
@@ -560,7 +576,9 @@ export async function signInWithSupabaseGoogle(options?: {
 
   oauthInFlight = true;
   try {
-    const redirectTo = buildSafeOAuthRedirectUrl(options?.redirectTo);
+    const redirectTo = buildSafeOAuthRedirectUrl(options?.redirectTo, {
+      inviteFlowId: options?.inviteFlowId,
+    });
     const { data, error } = await client.auth.signInWithOAuth({
       provider: "google",
       options: {
@@ -783,8 +801,13 @@ registerAuthSessionBridge({
     }
     return { status: "error", message: outcome.message };
   },
-  signUpWithPassword: async (email, password): Promise<WorkspaceSignInResult> => {
-    const outcome = await signUpWithSupabasePassword(email, password);
+  signUpWithPassword: async (
+    email,
+    password,
+    fullName,
+    options,
+  ): Promise<WorkspaceSignInResult> => {
+    const outcome = await signUpWithSupabasePassword(email, password, fullName, options);
     if (outcome.ok) {
       if (outcome.requiresEmailVerification) {
         return { status: "verification_required", message: outcome.message };
@@ -795,6 +818,60 @@ registerAuthSessionBridge({
       return { status: "auth_unavailable", message: outcome.message };
     }
     return { status: "error", message: outcome.message };
+  },
+  resendVerificationEmail: async (
+    email,
+    options,
+  ): Promise<{ ok: boolean; message: string }> => {
+    const client = getSupabaseClient();
+    if (!client) {
+      return { ok: false, message: "Authentication service is unavailable." };
+    }
+    try {
+      const { error } = await client.auth.resend({
+        type: "signup",
+        email: email.trim(),
+        options: {
+          emailRedirectTo: buildSafeOAuthRedirectUrl(undefined, {
+            inviteFlowId: options?.inviteFlowId,
+          }),
+        },
+      });
+      if (error) {
+        return {
+          ok: false,
+          message:
+            error.message || "Unable to resend verification email. Please wait a moment.",
+        };
+      }
+      return {
+        ok: true,
+        message: "Verification email sent. Check your inbox and spam folder.",
+      };
+    } catch {
+      return {
+        ok: false,
+        message: "Unable to reach the authentication service right now.",
+      };
+    }
+  },
+  requestPasswordReset: async (email): Promise<{ ok: boolean; message: string }> => {
+    const client = getSupabaseClient();
+    if (!client) {
+      return { ok: false, message: "Authentication service is unavailable." };
+    }
+    try {
+      await client.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: buildSafeOAuthRedirectUrl(),
+      });
+    } catch {
+      // Anti-enumeration: return neutral confirmation regardless of account existence.
+    }
+    return {
+      ok: true,
+      message:
+        "If an account exists for that email address, a password reset link has been sent.",
+    };
   },
   signInWithGoogle: signInWithSupabaseGoogle,
 });

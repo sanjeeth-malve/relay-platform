@@ -23,6 +23,7 @@ from backend.core.errors import BadGatewayError
 from backend.core.events import sanitize_text
 from backend.core.logging import redact_secrets
 from backend.db.connection import collect_redaction_secrets
+from backend.db.email_outbox import reconcile_expired_email_outbox_leases
 from backend.db.runtime.reviews import expire_overdue_reviews
 from backend.db.runtime.tables import utcnow
 from backend.db.runtime.tasks import (
@@ -41,6 +42,7 @@ from backend.schemas.shared.enums import (
     format_unsupported_task_type_message,
     is_supported_task_type,
 )
+from backend.services.email.delivery import process_email_outbox_batch
 from backend.workflows.execute_task import execute_task
 
 logger = logging.getLogger(__name__)
@@ -128,6 +130,9 @@ async def run_worker_once(
     storage_client: Any = None,
     model_client: Any = None,
     extractor: Any = None,
+    email_provider: Any = None,
+    email_batch_size: int = 10,
+    stop_event: asyncio.Event | None = None,
     fault_injector: Callable[[str], None] | None = None,
     run_maintenance: bool = True,
 ) -> bool:
@@ -135,15 +140,39 @@ async def run_worker_once(
     cfg_worker = config or WorkerConfig()
     cfg_app = settings or get_settings()
     scoped_org_id = resolve_worker_organization_scope(cfg_worker, cfg_app)
+    email_enabled = email_provider is not None or cfg_app.EMAIL_PROVIDER != "disabled"
 
     if run_maintenance:
         async with session_factory() as sweep_session, sweep_session.begin():
             if scoped_org_id is not None:
                 await expire_overdue_reviews(sweep_session, organization_id=scoped_org_id)
                 await reconcile_expired_task_leases(sweep_session, organization_id=scoped_org_id)
+                if email_enabled:
+                    await reconcile_expired_email_outbox_leases(
+                        sweep_session, organization_id=scoped_org_id
+                    )
             else:
                 await expire_overdue_reviews(sweep_session)
                 await reconcile_expired_task_leases(sweep_session)
+                if email_enabled:
+                    await reconcile_expired_email_outbox_leases(sweep_session)
+
+    email_did_work = False
+    if email_enabled and (stop_event is None or not stop_event.is_set()):
+        email_outcome = await process_email_outbox_batch(
+            session_factory,
+            worker_id=cfg_worker.worker_id,
+            settings=cfg_app,
+            email_provider=email_provider,
+            batch_size=email_batch_size,
+            lease_seconds=cfg_worker.lease_seconds,
+            retry_base_seconds=cfg_worker.retry_base_seconds,
+            retry_max_seconds=cfg_worker.retry_max_seconds,
+            organization_id=scoped_org_id,
+            stop_event=stop_event,
+            run_maintenance=False,
+        )
+        email_did_work = email_outcome.claimed > 0
 
     async with session_factory() as claim_session, claim_session.begin():
         if scoped_org_id is not None:
@@ -161,7 +190,7 @@ async def run_worker_once(
             )
         claimed_dict = dict(claimed) if claimed is not None else None
         if claimed_dict is None:
-            return False
+            return email_did_work
 
         task_id = claimed_dict["id"]
         org_id = claimed_dict["organization_id"]
@@ -421,6 +450,7 @@ async def run_worker_loop(
     storage_client: Any = None,
     model_client: Any = None,
     extractor: Any = None,
+    email_provider: Any = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Continuously poll for queued/stale-lease tasks until stop_event is set."""
@@ -444,6 +474,8 @@ async def run_worker_loop(
                 storage_client=storage_client,
                 model_client=model_client,
                 extractor=extractor,
+                email_provider=email_provider,
+                stop_event=stop_event,
                 run_maintenance=should_run_maintenance,
             )
             if should_run_maintenance:

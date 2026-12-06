@@ -1,27 +1,11 @@
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
-import { getRegisteredFeatures } from "../../app/featureRegistry";
 import { useAuthRole } from "../../app/roleContext";
-import type { UserRole } from "../../types/api";
+import {
+  resolveRequiredRolesForPath,
+  resolveWorkspaceForRequiredRoles,
+} from "../../app/workspaceNavigation";
 import { OrganizationSelector } from "./OrganizationSelector";
-
-function resolveRequiredRolesForPath(pathname: string): readonly UserRole[] | null {
-  if (pathname === "/reviews" || pathname.startsWith("/reviews/")) {
-    return ["reviewer", "admin"];
-  }
-  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
-    return ["admin"];
-  }
-
-  const navItems = getRegisteredFeatures().navItems;
-  const matched = navItems.find(
-    (item) => pathname === item.path || pathname.startsWith(`${item.path}/`),
-  );
-  if (matched?.allowedRoles && matched.allowedRoles.length > 0) {
-    return matched.allowedRoles;
-  }
-  return null;
-}
 
 function StatusShellCard({
   eyebrow,
@@ -89,6 +73,8 @@ export function AuthRouteGuard({ children }: { children: ReactNode }) {
     isLoadingUser,
     isDevOrMockMode,
     requiresOrganizationSelection,
+    availableWorkspaces,
+    switchWorkspace,
     refreshAuthMe,
     requestLogout,
   } = useAuthRole();
@@ -110,6 +96,21 @@ export function AuthRouteGuard({ children }: { children: ReactNode }) {
   if (authStatus === "unauthenticated") {
     const returnTarget = `${location.pathname}${location.search}`;
     return <Navigate to="/login" state={{ from: returnTarget }} replace />;
+  }
+
+  if (authStatus === "email_verification_required") {
+    return (
+      <StatusShellCard
+        eyebrow="Email Verification Required"
+        title="Verify your email address"
+        description={
+          authError ||
+          "Check your inbox for a confirmation link before accessing RELAY workspaces or creating an organization."
+        }
+        onRetry={() => void refreshAuthMe()}
+        onSignOut={requestLogout}
+      />
+    );
   }
 
   if (authStatus === "onboarding_required") {
@@ -219,12 +220,30 @@ export function AuthRouteGuard({ children }: { children: ReactNode }) {
 
   const requiredRoles = resolveRequiredRolesForPath(location.pathname);
   if (requiredRoles && !requiredRoles.includes(role)) {
+    const targetWorkspace = resolveWorkspaceForRequiredRoles(requiredRoles);
+    const canRecoverWorkspace =
+      targetWorkspace !== null && availableWorkspaces.includes(targetWorkspace);
+    const targetLabel =
+      targetWorkspace === "review_work" ? "Review Work" : "My Business";
+
     return (
       <StatusShellCard
         eyebrow="Role Restricted"
         title="You do not have access to this workspace area"
         description={`The route ${location.pathname} requires ${requiredRoles.join(" or ")} permissions. Your active backend role is ${role}.`}
-      />
+      >
+        {canRecoverWorkspace && targetWorkspace && (
+          <button
+            type="button"
+            onClick={() => {
+              switchWorkspace(targetWorkspace);
+            }}
+            className="inline-flex h-9 items-center rounded-[var(--radius-control)] border border-brand-forest bg-brand-forest px-4 text-xs font-medium text-on-deep transition-colors hover:bg-brand-forest/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+          >
+            Switch to {targetLabel}
+          </button>
+        )}
+      </StatusShellCard>
     );
   }
 

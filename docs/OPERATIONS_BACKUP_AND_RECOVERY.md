@@ -18,7 +18,10 @@
 - [scripts/backup_storage.py](file:///c:/Users/sanje/Documents/GitHub/relay-platform/scripts/backup_storage.py):
   - Reads authoritative inventory from `<DB_SCHEMA>.documents` and `<DB_SCHEMA>.business_registrations`.
   - Validates tenant/user prefixes (`<DB_SCHEMA>/<organization_id>/<document_id>/...` and `<DB_SCHEMA>/onboarding/<user_id>/...`) to prevent path traversal and cross-tenant mixing.
-  - Downloads private objects incrementally (`skips` already-synced encrypted files matching `manifest.json` SHA-256 and `db_size_bytes` to preserve Supabase Free egress), encrypts objects at rest using AES-256-GCM + PBKDF2-HMAC-SHA256, and exits non-zero on missing objects, invalid paths, or size mismatches.
+  - Downloads private objects incrementally (`skips` already-synced encrypted files matching `manifest.json` SHA-256 and `db_size_bytes` to preserve Supabase Free egress), writes `.enc` payloads and `manifest.json` incrementally via atomic temp-file replacement so interrupted runs resume safely, encrypts objects at rest using AES-256-GCM + PBKDF2-HMAC-SHA256, enumerates bucket objects with pagination (`list_objects`) to report orphaned Storage objects separately, and exits non-zero on missing objects, invalid paths, or size mismatches.
+  - Supports `--verify` (and `--json`) for offline verification of `manifest.json`, encrypted SHA-256 hashes, AES-256-GCM decryption, plaintext SHA-256 hashes/sizes, duplicate keys/entries, invalid paths, and unreferenced `.enc` files.
+- [scripts/restore_storage.py](file:///c:/Users/sanje/Documents/GitHub/relay-platform/scripts/restore_storage.py):
+  - Restores verified encrypted Storage backups into an explicitly supplied `--target-url` and `--target-bucket` (never defaults to production), rejects any target URL matching the configured `SUPABASE_URL` (normalized by scheme, hostname, and port), fails closed unless `STORAGE_RESTORE_ALLOWED_ORIGINS` explicitly contains the exact target origin (`scheme://hostname[:port]`), reads secrets strictly from environment variables (`BACKUP_ENCRYPTION_KEY`, `TARGET_SUPABASE_SECRET_KEY`/`SUPABASE_SECRET_KEY`), never overwrites existing objects by default (`x-upsert: false`; requires both `--overwrite` and `--confirm-overwrite OVERWRITE_EXISTING_OBJECTS`), preserves exact object paths and `content_type`, and verifies restored object counts and SHA-256 checksums after upload.
 
 ### 1.2 Designed Procedures (Not Yet Live-Tested)
 - Isolated staging database restoration (`pg_restore`) + Storage object restoration + post-restore accounting & migration parity verification (§4).
@@ -99,8 +102,46 @@ A recoverable RELAY deployment requires **two synchronized classes of persistent
      --dbname="postgres" "/tmp/relay_restore.dump"
    rm -f "/tmp/relay_restore.dump"
    ```
-4. **Restore & Verify Supabase Storage Objects:**
-   - Decrypt objects verified in `manifest.json` and re-upload to the target private bucket preserving exact `<storage_path>` keys and `x-upsert: false` (or target isolated bucket/prefix), verifying 0 missing objects against `<DB_SCHEMA>.documents` and `<DB_SCHEMA>.business_registrations`.
+4. **Verify & Restore Supabase Storage Objects:**
+   - **Prerequisites:**
+     - `BACKUP_ENCRYPTION_KEY` (>= 16 chars, stored in operator password manager separate from backup host; never passed on CLI).
+     - Target isolated Supabase URL + private bucket + `TARGET_SUPABASE_SECRET_KEY` (never default to production).
+     - `STORAGE_RESTORE_ALLOWED_ORIGINS`: comma-separated exact target origins (`https://<host>[:port]`, no paths, queries, fragments, credentials, or wildcards; HTTPS required for all remote targets; e.g. `STORAGE_RESTORE_ALLOWED_ORIGINS="https://<isolated-project>.supabase.co"`). `scripts/restore_storage.py` fails closed if this env var is missing, empty, malformed, or does not contain the target origin, and always rejects any target matching `SUPABASE_URL`.
+   - **Backup Procedure (Authorized Execution Only):**
+     ```bash
+     export BACKUP_ENCRYPTION_KEY="<operator-backup-passphrase>"
+     python -m scripts.backup_storage --schema "<DB_SCHEMA>" --output-dir "/var/backups/relay/storage"
+     ```
+     *(Use `--dry-run` to validate DB inventory paths without downloading; `--skip-orphan-scan` to skip paginated bucket listing.)*
+   - **Offline Verification Procedure:**
+     ```bash
+     export BACKUP_ENCRYPTION_KEY="<operator-backup-passphrase>"
+     python -m scripts.backup_storage --verify --output-dir "/var/backups/relay/storage" --schema "<DB_SCHEMA>" --json
+     ```
+     *(Verifies `manifest.json`, duplicate keys/entries, encrypted SHA-256, AES-256-GCM tag decryption, plaintext SHA-256, sizes, and unreferenced `.enc` files.)*
+   - **Restore Procedure & Isolated Restore Drill:**
+     ```bash
+     export BACKUP_ENCRYPTION_KEY="<operator-backup-passphrase>"
+     export TARGET_SUPABASE_SECRET_KEY="<isolated-target-secret-key>"
+     export STORAGE_RESTORE_ALLOWED_ORIGINS="https://<isolated-project>.supabase.co"
+     # Dry-run first:
+     python -m scripts.restore_storage \
+       --backup-dir "/var/backups/relay/storage" \
+       --target-url "https://<isolated-project>.supabase.co" \
+       --target-bucket "<isolated-bucket>" \
+       --dry-run
+     # Execute restore (never overwrites existing objects without --overwrite --confirm-overwrite OVERWRITE_EXISTING_OBJECTS):
+     python -m scripts.restore_storage \
+       --backup-dir "/var/backups/relay/storage" \
+       --target-url "https://<isolated-project>.supabase.co" \
+       --target-bucket "<isolated-bucket>" \
+       --json
+     ```
+   - **Failure Handling:**
+     - *Interrupted backup:* Re-run `scripts.backup_storage`; completed objects already recorded atomically in `manifest.json` are verified by SHA-256 and skipped.
+     - *Corrupt ciphertext / wrong key / checksum mismatch:* `--verify` and `restore_storage` abort with non-zero exit before uploading.
+     - *Existing destination object:* Reported in `existing_conflicts` without overwriting unless `--overwrite --confirm-overwrite OVERWRITE_EXISTING_OBJECTS` is explicitly supplied.
+     - *DB-referenced object missing from Storage / orphaned Storage object:* Reported in `missing_objects` (exit 1) and `orphaned_objects` separately for operator triage.
 5. **Post-Restore Database & Accounting Integrity Checks:**
    - Migration continuity (`python -m scripts.migrate --dry-run` + `SELECT count(*) FROM <DB_SCHEMA>.schema_migrations;`).
    - Core table row counts vs. pre-incident / pre-backup records (`clients`, `documents`, `journal_entries`, `ledger_entries`, `tax_return_drafts`, `tasks`, `audit_events`).

@@ -5,6 +5,7 @@ import { AppShell } from "../layouts/AppShell";
 import { LandingPage } from "../pages/LandingPage";
 import { LoginPage } from "../pages/LoginPage";
 import { OAuthCallbackPage } from "../pages/OAuthCallbackPage";
+import { InvitationAcceptPage } from "../pages/InvitationAcceptPage";
 import { OnboardingPage } from "../pages/OnboardingPage";
 import { PlaceholderPage } from "../pages/PlaceholderPage";
 import { loadAutoDiscoveredFeatures } from "./featureLoader";
@@ -38,6 +39,7 @@ export function AppRoutesTree() {
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/auth/callback" element={<OAuthCallbackPage />} />
+      <Route path="/invitations/accept" element={<InvitationAcceptPage />} />
       <Route path="/onboarding" element={<OnboardingPage />} />
       <Route
         path="/silk-preview"
