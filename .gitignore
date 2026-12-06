@@ -50,5 +50,8 @@ test-results/
 *.log
 .supabase/
 
+# Encrypted local backups (never commit)
+.backups/
+
 # Python package metadata
 *.egg-info/
