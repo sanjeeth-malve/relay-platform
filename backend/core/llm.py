@@ -19,6 +19,11 @@ from typing import Any, Literal, Protocol, TypeVar
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+try:
+    import httpx2 as _httpx2
+except ImportError:  # pragma: no cover - optional transport used by google-genai
+    _httpx2 = None  # type: ignore[assignment]
+
 from backend.core.config import Settings, get_settings
 from backend.core.errors import BadGatewayError, ServiceUnavailableError
 from backend.core.events import collect_settings_secrets, sanitize_text
@@ -365,13 +370,25 @@ def extract_retry_after_seconds(
     return min(max_seconds, parsed)
 
 
+_TIMEOUT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
+    (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException, _httpx2.TimeoutException)
+    if _httpx2 is not None
+    else (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)
+)
+_TRANSPORT_ERROR_TYPES: tuple[type[BaseException], ...] = (
+    (httpx.TransportError, _httpx2.TransportError)
+    if _httpx2 is not None
+    else (httpx.TransportError,)
+)
+
+
 def classify_gemini_error(exc: Exception) -> LLMErrorClassification:
     """Classify Google GenAI exceptions cleanly without multiplying non-retryable errors."""
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)):
+    if isinstance(exc, _TIMEOUT_EXCEPTION_TYPES):
         return LLMErrorClassification(
             category="timeout", http_status=None, retryable=True, provider="gemini"
         )
-    if isinstance(exc, httpx.TransportError):
+    if isinstance(exc, _TRANSPORT_ERROR_TYPES):
         return LLMErrorClassification(
             category="transport_error", http_status=None, retryable=True, provider="gemini"
         )
